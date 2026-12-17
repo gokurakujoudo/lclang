@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.4 - 2026-12-17
+
 ### Changed
 
 - `define_workflow()` prefixes normalized titles with `WORKFLOW: ` once.
