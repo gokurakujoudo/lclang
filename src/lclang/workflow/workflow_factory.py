@@ -25,6 +25,10 @@ from lclang.workflow.status_manager import ExecutionStatusManager
 from lclang.workflow.task_id import TaskID
 from lclang.workflow.workflow_definition import ContextTask, TaskAction, TaskNode, Workflow
 
+# Unitless display marker from the CLI tree format. Store it with the normalized
+# title so static trees, status roots and call logs all identify workflows alike.
+WORKFLOW_TITLE_PREFIX = "WORKFLOW: "
+
 
 @guard_failure(LclWorkflowError, WorkflowErrorCode.E11_WORKFLOW_FACTORY_NATIVE_FAILURE)
 def define_context_task[ArgsT, OutputsT](
@@ -134,7 +138,7 @@ def define_workflow(
 ) -> Workflow:
     """Define and validate one reusable workflow tree.
 
-    :param title: Human-readable workflow title.
+    :param title: Human-readable title. A leading ``WORKFLOW:`` and space are preserved.
     :param root_task: Root task node.
     :param lcl_mixin: Optional shallow host bindings for configuration and tasks.
     :returns: Immutable validated workflow.
@@ -147,9 +151,10 @@ def define_workflow(
             code=WorkflowErrorCode.E11_WORKFLOW_ROOT_MUST_BE_A_TASKNODE,
         )
     validate_workflow_tree(root_task)
-    return Workflow(
-        require_title(title, "workflow title"), root_task, {} if lcl_mixin is None else lcl_mixin
-    )
+    title = require_title(title, "workflow title")
+    if not title.startswith(WORKFLOW_TITLE_PREFIX):
+        title = WORKFLOW_TITLE_PREFIX + title
+    return Workflow(title, root_task, {} if lcl_mixin is None else lcl_mixin)
 
 
 @guard_failure(LclValidationError, WorkflowErrorCode.E11_WORKFLOW_FACTORY_NATIVE_FAILURE)

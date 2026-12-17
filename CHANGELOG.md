@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- `define_workflow()` prefixes normalized titles with `WORKFLOW: ` once.
+  Update comparisons against `workflow.title`, execution root names, static
+  trees and nested call logs. Task IDs and dynamic call names stay the same.
+- Workflow CLI commands log one final INFO summary after command cleanup,
+  for example `workflow=settle root_status=FAILURE_COVERED exit_code=3`.
+  The code includes command cleanup failures and precedes logger shutdown.
+
 ## 1.1.3 - 2026-11-26
 
 ### Features

@@ -459,7 +459,9 @@ single-line warning; real context handling and cleanup failures keep their diagn
 Default lifecycle prefixes omit framework locations, while events retain application callers;
 `__task_id_branch__` exposes the owning branch inside task Frames. Verbose runs
 add aligned typed argument/output mappings. The final status tree is one
-severity-aware multi-line record.
+severity-aware multi-line record. Its root title starts with `WORKFLOW: `.
+After command cleanup the CLI logs the root status and command exit code
+in one INFO line.
 
 ### Business-day calendars
 

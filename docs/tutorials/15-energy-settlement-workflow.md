@@ -499,7 +499,7 @@ async def main() -> None:
     )
     assert (sunny_status, sunny_stdout) == (0, "")
     assert "validated usage=250.00 kWh" in sunny_stderr
-    assert "[SUCCESS] Energy settlement workflow" in sunny_stderr
+    assert "[SUCCESS] WORKFLOW: Energy settlement workflow" in sunny_stderr
     assert "[SUCCESS] calculate_usage$action" in sunny_stderr
     result_path = result_dir / "settlement.txt"
     assert result_path.read_text(encoding="utf-8") == (
@@ -514,7 +514,9 @@ async def main() -> None:
     assert "validated usage=250.00 kWh" in sunny_log
     assert "calculated subtotal=50.00 USD" in sunny_log
     assert "calculated tax=4.00 USD total=54.00 USD" in sunny_log
-    assert "[SUCCESS] Energy settlement workflow" in sunny_log
+    assert "[SUCCESS] WORKFLOW: Energy settlement workflow" in sunny_log
+    for output in (sunny_stderr, sunny_log):
+        assert output.splitlines()[-1].endswith("workflow=settle root_status=SUCCESS exit_code=0")
     assert "lunch option: noodles" in sunny_stderr
     assert "lunch option: noodles" in sunny_log
 
@@ -534,14 +536,16 @@ async def main() -> None:
     assert "[SKIPPED] calculate_subtotal$action" in rainy_stderr
     assert "Error in running workflow task 'settlement.calculate_usage' [LCL531811:" in rainy_stderr
     assert "ValueError: end reading 900.0" in rainy_stderr
-    assert "[ERROR] Energy settlement workflow" in rainy_stderr
+    assert "[ERROR] WORKFLOW: Energy settlement workflow" in rainy_stderr
     assert "lunch option: no lunch!" in rainy_stderr
     assert not (result_dir / "rainy.txt").exists()
     rainy_log = sorted(root.glob("settlement.*.log"))[-1].read_text(encoding="utf-8")
     assert "end reading 900.0 must exceed start reading 1000.0" in rainy_log
     assert "Error in running workflow task 'settlement.calculate_usage' [LCL531811:" in rainy_log
     assert "Workflow task completed: [settlement.calculate_usage] ERROR" in rainy_log
-    assert "[ERROR] Energy settlement workflow" in rainy_log
+    assert "[ERROR] WORKFLOW: Energy settlement workflow" in rainy_log
+    for output in (rainy_stderr, rainy_log):
+        assert output.splitlines()[-1].endswith("workflow=settle root_status=ERROR exit_code=2")
     assert "[SKIPPED] calculate_subtotal" in rainy_log
     assert "lunch option: no lunch!" in rainy_log
 
@@ -656,10 +660,11 @@ opened settlement report .../results/settlement.txt
 wrote settlement report for North Harbor Cold Storage
 closed settlement report .../results/settlement.txt
 Workflow completed: [settle] SUCCESS:
-[SUCCESS] Energy settlement workflow
+[SUCCESS] WORKFLOW: Energy settlement workflow
 └─ [SUCCESS] settlement: Settle one meter period
    ...
 lunch option: noodles
+workflow=settle root_status=SUCCESS exit_code=0
 ```
 
 Ordinary `INFO` application logs appear on stderr and in the configured file
@@ -686,7 +691,7 @@ Python traceback:
 ValueError: end reading 900.0 must exceed start reading 1000.0
 Workflow task completed: [settlement.calculate_usage] ERROR
 Workflow completed: [settle] ERROR:
-[ERROR] Energy settlement workflow: ...
+[ERROR] WORKFLOW: Energy settlement workflow: ...
    └─ [ERROR] settlement: ...
       ├─ [ERROR] calculate_usage: ...
       │  └─ [ERROR] calculate_usage$action: ...
@@ -699,8 +704,11 @@ Workflow completed: [settle] ERROR:
          ├─ [SKIPPED] open_report: Own the settlement output file
          └─ [SKIPPED] write_report$action: Write finance settlement
 lunch option: no lunch!
+workflow=settle root_status=ERROR exit_code=2
 ```
 
+The last task shows `SKIPPED`. The summary reports `ERROR` because calculating
+usage failed. The CLI returns `2` after cleanup.
 No rainy result file is created because execution stops before the file context
 is entered. A failure after that context opens the destination can leave an empty
 or partial file; the example does not implement rollback or atomic publication.

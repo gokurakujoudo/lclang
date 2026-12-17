@@ -109,6 +109,22 @@ Dry-run remains an explicit handler decision, so the framework never pretends
 to know whether an application-specific side effect is safe.
 
 
+## Workflow exit summary
+
+For commands from `workflow.to_cli()`, both `Command.run()` and
+`CliEntrance.run()` submit a final INFO record after command output and
+before the logger stops accepting records. The logger drains it in order
+with the other records. Normal formats, filters and thresholds apply.
+
+The summary keeps the workflow root status even if closing command Frames
+or writing output changes the command result. For example,
+`workflow=settle root_status=SUCCESS exit_code=2` means the workflow succeeded
+and the command failed afterward. A later logger shutdown error can still
+change the returned code. Use the process exit code for scheduling decisions.
+
+Nested calls, ordinary commands, help, version requests and invocations
+without a workflow result emit no summary. Cancellation still propagates.
+
 ## Parameter help
 
 Command help groups documented parameters by their full parent scope, with

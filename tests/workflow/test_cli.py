@@ -9,7 +9,7 @@ from datetime import date
 import pytest
 
 import lclang.workflow as wf
-from lclang.cli import CliContext, CliParams, CliResultStatus
+from lclang.cli import CliContext, CliParams, CliResult, CliResultStatus
 from lclang.error import LclCliUsageError, LclValidationError
 from lclang.lang import Module, ModuleName, define_frame, parse_expression
 from lclang.workflow.cli_adapter import cli_status, log_status_tree, status_lines
@@ -127,6 +127,11 @@ async def test_to_cli_infers_external_values_and_logs_tree_last(
             result = await command.handler(context)
 
     assert result.result_status is CliResultStatus.SUCCESS
+    expected = CliResult.success("")
+    assert result == expected and expected == result
+    assert hash(result) == hash(expected)
+    assert result != CliResult.fail("") and result != CliResult.success("other")
+    assert result != object()
     messages = [record.getMessage() for record in caplog.records]
     assert "normal action log" in messages
     assert messages[-2].startswith("Workflow completed: [admin.run] SUCCESS:\n")

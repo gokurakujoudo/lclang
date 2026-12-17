@@ -179,7 +179,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
   inspection, evaluation, and optional strict marked-RESULT parsing.
 - Workflow commands with inferred external parameters, help and masks,
   dot-branch lifecycle and verbose typed mapping logs, one-record final status
-  trees and recursive package discovery.
+  trees with `WORKFLOW: ` root titles, an INFO summary of the root status and
+  exit code after command cleanup, and recursive package discovery.
 
 ## Source quality
 

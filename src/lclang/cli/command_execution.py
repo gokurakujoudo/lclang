@@ -14,6 +14,7 @@ from lclang.cli.exception_logging import report_command_failure
 from lclang.cli.frame_binding import CliBinding, build_binding
 from lclang.cli.invocation_audit import emit_execution_start
 from lclang.cli.invocation_context import CliContext
+from lclang.cli.workflow_cli_result import WorkflowCliResult
 from lclang.error import CliErrorCode, LclCliError, LclError, LclErrorGroup
 from lclang.error.diagnostic_rendering import render_failure
 from lclang.error.exception_base import LclValidationError
@@ -87,6 +88,8 @@ async def run_bound_command(
             failure, "command execution", phase="executing command handler", stage="command"
         )
         result = CliResult(CliResultStatus.EXCEPTION, "")
+    # Cleanup and output failures can replace the result without changing the workflow.
+    workflow_result = result if isinstance(result, WorkflowCliResult) else None
     try:
         await binding.stack.close()
     except BaseException as error:
@@ -154,7 +157,10 @@ async def run_bound_command(
         print(output_diagnostic, file=sys.stderr)
         diagnostic = render_failure(failure, action="writing command output")
         result = CliResult(CliResultStatus.EXCEPTION, diagnostic)
-    return int(result.result_status)
+    exit_code = int(result.result_status)
+    if workflow_result is not None:
+        workflow_result.log_summary(logger, exit_code)
+    return exit_code
 
 
 @guard_async_failure(LclCliError, CliErrorCode.E51_COMMAND_EXECUTION_NATIVE_FAILURE)

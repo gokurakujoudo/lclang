@@ -46,6 +46,7 @@ def test_framework_console_stream_remains_borrowed_after_invocation() -> None:
     assert asyncio.run(entrance.run(["python", "tool.py", "logger"])) == 0
     assert not stream.closed
     assert "command-record" in stream.getvalue()
+    assert "root_status=" not in stream.getvalue()
     stream.write("still borrowed")
 
 
