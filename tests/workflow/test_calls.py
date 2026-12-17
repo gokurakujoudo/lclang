@@ -49,18 +49,21 @@ async def test_call_results_live_frame_isolation_and_detached_status(
             result = await run_parent(parent, frame)
         assert await frame.get("parent_only") == 17
     assert result.execution_status.status is wf.ExecutionStatus.SUCCESS
+    assert result.execution_status.task_name == "WORKFLOW: Parent workflow"
+    assert results[0].execution_status.task_name == "WORKFLOW: Child workflow"
     assert results[0].execution_status is not results[1].execution_status
     native_root = results[0].execution_status.sub_tasks[0]
     native_leaf = native_root.sub_tasks[0] if grouped else native_root
     assert native_leaf.task_description == "Child"
     calls = result.execution_status.sub_tasks[0].sub_tasks[0].sub_tasks
+    assert [node.task_name for node in calls] == ["call-0", "call-1"]
     assert [node.sub_tasks[0].task_name for node in calls] == ["child", "child"]
     assert any(
-        "Workflow call started: [parent.call-0] Child workflow (dryrun)" in m
+        "Workflow call started: [parent.call-0] WORKFLOW: Child workflow (dryrun)" in m
         for m in caplog.messages
     )
     assert any(
-        "Workflow call completed: [parent.call-0] Child workflow SUCCESS" in m
+        "Workflow call completed: [parent.call-0] WORKFLOW: Child workflow SUCCESS" in m
         for m in caplog.messages
     )
 

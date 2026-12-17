@@ -24,6 +24,13 @@ For runtime-sized batches, use
 It provides an isolated Frame, native results, detached status attachment and
 explicit resource lifetime.
 
+`define_workflow()` normalizes whitespace in the title and adds `WORKFLOW: `
+unless the title already starts with that prefix. For example, both
+`"Daily settlement"` and `"WORKFLOW: Daily settlement"` give
+`workflow.title == "WORKFLOW: Daily settlement"`. The static tree, execution
+root and nested call logs use this title. The parent tree identifies a nested
+call by its call name.
+
 `define_workflow(title, root_task, lcl_mixin=None)` accepts a `dict[str, Any]`
 of host values and callables, for example `lcl_mixin={"service": service}`.
 The mapping is copied shallowly when defined; objects remain shared by reference.
@@ -557,7 +564,16 @@ labelled as LCL variables, defaults, literals, or unused outputs.
 
 The finalized workflow tree is one severity-aware multi-line record headed
 `Workflow completed: [command.path] STATUS:` and includes the existing tree root.
-Exit codes are success `0`, failure `1`, error `2`, and covered failure `3`.
+To locate the root in that record, match `^\[([A-Z_]+)\] WORKFLOW: (.+)$`
+in multiline mode. Child lines start with indentation or a tree connector.
+
+After command cleanup and output, the CLI logs one INFO summary for the
+top-level invocation, including dry runs. A recovered failure can leave
+a successful task at the bottom of the tree and still produce
+`workflow=admin.run root_status=FAILURE_COVERED exit_code=3`.
+The command path matches the tree heading. The usual codes are success `0`,
+failure `1`, error `2`, and covered failure `3`. See the
+[CLI cleanup rules](cli.md#workflow-exit-summary) for exceptions.
 
 `lclang.cli.scan_commands(module, name, description)` imports a package and its
 submodules deterministically, collects public module-level `Command` objects,

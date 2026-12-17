@@ -76,12 +76,14 @@ task = define_task(
 workflow = define_workflow("Double workflow", task)
 
 assert workflow.to_lines() == [
-    'Workflow "Double workflow"',
+    'Workflow "WORKFLOW: Double workflow"',
     '└─ task double "Double" args=Inputs{value <- $source} '
     'outputs=Outputs{value -> $result}',
 ]
 ```
 
+`define_workflow()` adds `WORKFLOW: ` to the title so you can recognize the
+root in a log. The task ID and title stay `double` and `Double`.
 The argument arrow points from `$source` into `Inputs.value`. The output arrow
 points from `Outputs.value` into `$result`. Literal field values are passed
 directly, and dataclass defaults fill fields that the mapping leaves at their
@@ -463,7 +465,9 @@ aligned argument and output mappings.
 The CLI prints the complete final status tree as one severity-aware multi-line
 record. A valid configured `lunch.options` list adds a random option after a
 successful workflow or `no lunch!` after a non-success; unusable lunch settings
-are simply omitted.
+are omitted. After cleanup the CLI logs one INFO line with the command path,
+root status and exit code. A later task can succeed after a covered failure,
+so read that summary to check the outcome of the whole run.
 Use `lclang.cli.scan_commands(...)` when a package publishes several commands.
 
 ## Where to go next

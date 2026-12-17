@@ -105,7 +105,7 @@ def test_workflow_to_lines_renders_context_scope_and_field_flows() -> None:
     assert context_lines[-1].startswith("     └─ exit context resource_context")
 
     assert workflow.to_lines() == [
-        'Workflow "Example workflow"',
+        'Workflow "WORKFLOW: Example workflow"',
         '└─ task root "Root task" args=RootArgs{source <- $source!, literal <- 100} '
         "outputs=RootOutputs{result -> $result, ignored -> <unmapped>}",
         '   └─ enter context resource_context "Provide resource" '
@@ -116,6 +116,16 @@ def test_workflow_to_lines_renders_context_scope_and_field_flows() -> None:
         "args=ContextArgs{seed <- $source!} "
         "outputs=ContextOutputs{resource -> $resource}",
     ]
+
+
+@pytest.mark.parametrize("title", [" Daily\n settlement ", "  WORKFLOW:\tDaily  settlement "])
+def test_workflow_title_has_one_prefix_after_normalization(title: str) -> None:
+    """Reusing a workflow title preserves its marker and the task's own title."""
+    task = wf.define_task("run", "Daily settlement")
+    workflow = wf.define_workflow(title, task)
+    assert workflow.title == "WORKFLOW: Daily settlement"
+    assert wf.define_workflow(workflow.title, task).title == workflow.title
+    assert task.title == "Daily settlement"
 
 
 def test_workflow_definition_rejects_duplicate_ids_and_cycles() -> None:

@@ -10,6 +10,7 @@ from typing import cast
 
 from lclang.cli import CliContext, CliResult, CliResultStatus, Command, ParameterDoc
 from lclang.cli.logger_parameter import logger_parameter
+from lclang.cli.workflow_cli_result import WorkflowCliResult
 from lclang.error import LclCliUsageError, LclWorkflowError, WorkflowErrorCode
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_failure
@@ -125,7 +126,7 @@ def workflow_command(
         """Execute the captured workflow through one CLI invocation.
 
         :param context: Current CLI invocation.
-        :returns: Empty logger-only workflow result.
+        :returns: CLI result retaining the root status through command cleanup.
         :raises LclCliUsageError: If an override is not an external variable.
         """
         unknown = {
@@ -149,12 +150,11 @@ def workflow_command(
         )
         workflow_id = ".".join(context.raw_params.command)
         log_status_tree(context.logger, result.execution_status, workflow_id, dryrun=context.dryrun)
-        await log_lunch_option(
-            context.logger,
-            context.frame,
-            result.execution_status.status,
+        status = result.execution_status.status
+        await log_lunch_option(context.logger, context.frame, status)
+        return WorkflowCliResult(
+            cli_status(status), "", workflow_id=workflow_id, root_status=status.value
         )
-        return CliResult(cli_status(result.execution_status.status), "")
 
     return Command(
         name,

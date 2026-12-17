@@ -1854,7 +1854,7 @@ Error in calling workflow 'root.nested' [LCL535911: execution and cleanup failed
    └─ Error in handling failure [LCL541813: call Frame close]
       └─ Cause
          └─ OSError: call Frame close
-Workflow call completed: [root.nested] Child ERROR
+Workflow call completed: [root.nested] WORKFLOW: Child ERROR
 Workflow task error: [root] ERROR
 Error in running workflow task 'root' [LCL535911: execution and cleanup failed]
 ├─ Context: workflow task root
