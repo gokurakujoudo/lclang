@@ -108,6 +108,7 @@ CATEGORY_OVERRIDES = {
     "8613": "Record attributes",
 }
 CAUSE_OVERRIDES = {
+    "15589": "Annotation or signature lookup",
     "98171": "File not found",
     "98172": "Permission denied",
     "98173": "Text decoding",

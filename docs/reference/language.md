@@ -38,6 +38,46 @@ document. It raises `LclValidationError` for out-of-range coordinates, a
 position between CR and LF, or a position inside a UTF-16 surrogate pair.
 The line, column and offset of a supplied `SourcePosition` must agree.
 
+## Editing unfinished expressions
+
+Use `parse_expression_tolerant(text, *, origin=None, version=LCL_V1, revision="")`
+when a user is still typing. The result describes a single revision of the
+original document. It never evaluates an expression. For execution, parse
+the finished text with `parse_expression()`.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.lang import parse_expression_tolerant
+
+text = 'dep.task("prices").require(TaskState.'
+result = parse_expression_tolerant(text, revision="edit-7")
+cursor = result.source.get_position_at(len(text))
+context = result.get_context_at(cursor)
+assert result.kind == "expression" and result.revision == "edit-7"
+assert result.diagnostics and result.incomplete_nodes
+assert context is not None and context.receiver_span is not None
+receiver = context.receiver_span
+assert text[receiver.start.offset:receiver.end.offset] == "TaskState"
+assert context.member_prefix == "" and context.argument_index == 0
+assert context.replacement_span.start == context.replacement_span.end == cursor
+```
+
+`TolerantParseResult.document` is a `SyntaxNode`. Its `kind`, `span`,
+`children` and `expected` fields describe the structure and any missing input.
+Complete nodes follow the strict tree's child order. An incomplete call can
+still contain a valid callee and earlier arguments. The result keeps legal
+`tokens`, `comments` and `newlines` separately. The source, tokens and syntax
+tree contain caller input. Keep these out of public diagnostics.
+
+Pass a `SourcePosition` from the result's `source` index to `get_context_at`.
+The returned `SyntaxContext` identifies the selected node, its parents,
+the receiver, call and callee ranges, the zero-based argument index, argument
+ranges, keyword names and the range to replace. In `prices.req`, completion
+replaces only `req`. Inside a comment the query returns `None`.
+Invalid API arguments and inconsistent positions raise `LclValidationError`.
+Syntax mistakes appear in `diagnostics`. Recovery has a fixed budget per
+expression, so a deeply damaged suffix can appear as one error node.
+
 ## Lexical structure
 
 Source is Unicode text. Positions use one-based lines/columns and zero-based

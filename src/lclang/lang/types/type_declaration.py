@@ -72,7 +72,7 @@ class MemberSpec:
             "invalid member name or operator",
         )
         require_declaration(
-            self.kind not in METHOD_KINDS or self.type.kind == "callable",
+            self.kind not in METHOD_KINDS or self.type.kind in ("callable", "unknown"),
             "methods and operators require a callable descriptor",
         )
         require_declaration(
@@ -173,6 +173,9 @@ class TypeBinding:
             "namespace": "namespace",
         }
         require_declaration(
-            self.kind in ("variable", "constant") or required.get(self.kind) == self.type.kind,
+            self.kind in ("variable", "constant")
+            or required.get(self.kind) == self.type.kind
+            or self.kind == "function"
+            and self.type.kind == "unknown",
             "incompatible binding kind and type",
         )

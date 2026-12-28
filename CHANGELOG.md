@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Expression editing
+
+- `lclang.lang.parse_expression_tolerant()` keeps the syntax and source
+  ranges of unfinished expressions. Query the cursor for the active member,
+  call, keyword or replacement range. Strict parsing remains available for
+  execution.
+
 ### Related locations and editor diagnostics
 
 - Syntax errors can point back to the opening delimiter when a closer is
@@ -14,6 +21,8 @@
 
 ### Host type declarations
 
+- Use trusted Python annotations to declare host types and overloaded
+  functions. Explicit signatures and members take precedence.
 - Declare host variables, classes, enums, callable signatures and operators in
   `lclang.lang.types`. Freeze the declarations for reuse without runtime values.
 - Share a frozen type catalog with an editor using `export_type_metadata()`.

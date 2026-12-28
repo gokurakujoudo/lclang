@@ -81,6 +81,7 @@ OPERATIONS = {
     "124": "Primaries",
     "128": "Records",
     "141": "Print expressions",
+    "155": "Read Python annotations",
     "622": "Initialize logger scope",
     "623": "Install exception hooks",
     "611": "Config",

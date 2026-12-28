@@ -8,7 +8,8 @@ Exports ``LCL_BUILTINS``, ``LCL_IMPORTS``, ``LCL_ROOT``, ``LCL_RUNTIME``, ``defi
 ``LclRecord``, ``LCL_V1``, ``LanguageVersion``, ``NEED_OVERRIDE``, ``RUNTIME_OVERRIDE``,
 ``OverrideMarker``, ``FRAME_PROXY``, ``FrameProxyMarker``, ``VarName``, ``ModuleName``,
 ``FrameId``, ``SourceName``, ``SourceOrigin``, ``SourcePosition``, ``SourceSnapshot``,
-``SourceSpan``, ``SourceIndex``, ``Utf16Position``.
+``SourceSpan``, ``SourceIndex``, ``Utf16Position``, ``parse_expression_tolerant``,
+``SyntaxNode``, ``SyntaxContext`` and ``TolerantParseResult``.
 """
 
 from lclang.lang.ast import LclAstNode, LclConstant, LclName, LclTuple, LclVisitor
@@ -25,6 +26,10 @@ from lclang.lang.common.source_location import (
     SourceSpan,
 )
 from lclang.lang.engine import Token, TokenKind, parse_expression, scan_tokens, to_source
+from lclang.lang.engine.parser.syntax_context import SyntaxContext
+from lclang.lang.engine.parser.syntax_node import SyntaxNode
+from lclang.lang.engine.parser.tolerant_parse_result import TolerantParseResult
+from lclang.lang.engine.parser.tolerant_parser import parse_expression_tolerant
 from lclang.lang.runtime import (
     NO_FALLBACK,
     DependencySnapshot,
@@ -62,6 +67,10 @@ __all__ = [
     "TokenKind",
     "scan_tokens",
     "parse_expression",
+    "parse_expression_tolerant",
+    "SyntaxNode",
+    "SyntaxContext",
+    "TolerantParseResult",
     "to_source",
     "NO_FALLBACK",
     "DependencySnapshot",

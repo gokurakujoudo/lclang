@@ -1,0 +1,257 @@
+"""Translate trusted Python annotations into detached host type descriptors.
+
+Defines ``AnnotationReader``, ``read_hints``, ``read_class_name``, ``has_forward_hint``
+and ``is_annotation``.
+"""
+
+from annotationlib import Format, ForwardRef, get_annotations
+from collections.abc import Awaitable, Callable, Coroutine
+from dataclasses import dataclass, field
+from enum import Enum
+from inspect import Signature, getattr_static
+from types import FunctionType, SimpleNamespace
+from typing import (
+    Annotated,
+    Any,
+    ClassVar,
+    Final,
+    Literal,
+    Self,
+    TypeVar,
+    Union,
+    cast,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
+
+from lclang.error.native_wrap import is_ordinary_failure
+from lclang.lang.types.callable_signature import CallableSignature, ParameterSpec
+from lclang.lang.types.declaration_validation import Scalar
+from lclang.lang.types.type_declaration import TypeDeclaration
+from lclang.lang.types.type_descriptor import TypeDescriptor
+
+
+def read_class_name(cls: type) -> str:
+    """Bypass any replacement name property on a host metaclass.
+
+    :param cls: Class whose declared name identifies the type.
+    :returns: The name stored by Python itself.
+    """
+    return cast(str, getattr_static(type, "__name__").__get__(cls))
+
+
+def read_hints(
+    reader: AnnotationReader,
+    target: Any,
+    owner: type | None = None,
+    hints: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Resolve annotations only during explicit registration of a trusted object.
+
+    :param reader: Collector for unavailable hints.
+    :param target: Function, method or class supplied by the host.
+    :param owner: Class available for local recursive references.
+    :param hints: Annotations already read from the selected Python signature.
+    :returns: Hints including unresolved forward references, or an empty map on failure.
+    """
+    localns: dict[str, object] = {}
+    if owner is not None:
+        localns[read_class_name(owner)] = owner
+        for variable in getattr_static(type, "__type_params__").__get__(owner):
+            localns[variable.__name__] = variable
+    if type(target) is FunctionType:
+        for parameter in target.__type_params__:
+            localns[parameter.__name__] = parameter
+    metaclass = type(cast(object, target))
+    if issubclass(metaclass, type) and any(
+        type(getattr_static(metaclass, key, None)) is property
+        for key in ("__type_params__", "__annotations__", "__module__", "__mro__", "__dict__")
+    ):
+        reader.incomplete = True
+        return {}
+    try:
+        annotations = (
+            hints if hints is not None else get_annotations(target, format=Format.FORWARDREF)
+        )
+        unresolved = {k: v for k, v in annotations.items() if has_forward_hint(v)}
+        if unresolved:
+            # Supplying resolved classes to get_type_hints would inspect their metaclass.
+            if issubclass(metaclass, type):
+                # A class resolves hints in its defining module. Keep only the
+                # unresolved fields on a plain class with no host metaclass.
+                subject: object = type(
+                    "Hints",
+                    (),
+                    {
+                        "__module__": getattr_static(type, "__module__").__get__(target),
+                        "__annotations__": unresolved,
+                    },
+                )
+                namespace = None
+            else:
+                subject = SimpleNamespace(__annotations__=unresolved)
+                namespace = target.__globals__
+            annotations.update(
+                get_type_hints(
+                    subject,
+                    globalns=namespace,
+                    localns=localns,
+                    format=Format.FORWARDREF,
+                )
+            )
+        return annotations
+    except Exception as error:
+        if not is_ordinary_failure(error):
+            raise
+        reader.incomplete = True
+        return {}
+
+
+def is_annotation(value: object) -> bool:
+    """Recognize host annotation inputs without accepting arbitrary instances.
+
+    :param value: Candidate annotation.
+    :returns: Whether it is a type or typing construct accepted for registration.
+    """
+    return (
+        value is None
+        or value is Self
+        or issubclass(type(value), type)
+        or type(value) in (TypeVar, ForwardRef, str)
+        or getattr_static(type, "__module__").__get__(type(value))
+        in ("typing", "types", "collections.abc")
+        and get_origin(value) is not None
+    )
+
+
+def has_forward_hint(value: object) -> bool:
+    """Detect postponed hints without inspecting a host class or instance.
+
+    :param value: One annotation or a list of Callable parameters.
+    :returns: Whether a nested reference requires Python's hint resolution.
+    """
+    if type(value) is list:
+        return any(has_forward_hint(v) for v in cast(list[object], value))
+    if type(value) in (str, ForwardRef):
+        return True
+    if issubclass(type(value), type) or not is_annotation(value):
+        return False
+    return any(has_forward_hint(v) for v in get_args(value))
+
+
+@dataclass(slots=True)
+class AnnotationReader:
+    """Collect nominal references and missing hints for one registration.
+
+    :param references: Opaque declarations filled in by explicit registration.
+    :param incomplete: Whether a supported annotation was unavailable.
+    :param receiver: Actual owner of a separately registered bound method.
+    :param missing_members: Names of members with unresolved annotations.
+    """
+
+    references: dict[str, TypeDeclaration] = field(default_factory=dict[str, TypeDeclaration])
+    incomplete: bool = False
+    receiver: type | None = None
+    missing_members: set[str] = field(default_factory=set[str])
+
+    def mark_unknown(self) -> TypeDescriptor:
+        """Mark a gap without saving the annotation, exception or default value.
+
+        :returns: An unknown type for the affected position.
+        """
+        self.incomplete = True
+        return TypeDescriptor("unknown")
+
+    def read_type(self, annotation: object, *, result: bool = False) -> TypeDescriptor:
+        """Convert one annotation and its arguments without materializing a value.
+
+        :param annotation: Resolved Python annotation or an explicit descriptor.
+        :param result: Whether LCL automatically awaits this result.
+        :returns: The corresponding type, with unknowns for unsupported shapes.
+        """
+        if type(annotation) is TypeDescriptor:
+            return annotation
+        if annotation is None or annotation is type(None):
+            return TypeDescriptor("none")
+        if annotation is Self:
+            if self.receiver is not None:
+                return self.read_class(self.receiver)
+            return TypeDescriptor("self")
+        if annotation is Ellipsis:
+            return TypeDescriptor("named", name="Ellipsis")
+        if annotation is Signature.empty or annotation is Any:
+            return self.mark_unknown()
+        if issubclass(type(annotation), type):
+            return self.read_class(cast(type, annotation))
+        if type(annotation) is TypeVar:
+            return TypeDescriptor("typevar", name=annotation.__name__)
+        origin = get_origin(annotation)
+        args = get_args(annotation)
+        if origin in (Annotated, ClassVar, Final):
+            return self.read_type(args[0], result=result)
+        if result and origin in (Awaitable, Coroutine) and args:
+            return self.read_type(args[-1], result=True)
+        if origin is Union:
+            return TypeDescriptor(
+                "union", args=tuple(self.read_type(a, result=result) for a in args)
+            )
+        if origin is Literal:
+            if all(type(v) in (str, int, bool, float, type(None)) for v in args):
+                return TypeDescriptor("literal", literals=cast(tuple[Scalar, ...], args))
+            return self.mark_unknown()
+        if origin is Callable and args:
+            return self.read_callable(args[0], args[1])
+        if origin is type and args and isinstance(args[0], type):
+            return self.read_class(args[0], as_class=True)
+        if isinstance(origin, type) and args:
+            return TypeDescriptor(
+                "generic",
+                name=read_class_name(cast(Any, origin)),
+                args=tuple(self.read_type(a) for a in args),
+            )
+        return self.mark_unknown()
+
+    def read_class(self, cls: type, *, as_class: bool = False) -> TypeDescriptor:
+        """Keep custom classes and enums distinct from primitive types.
+
+        :param cls: Annotated Python class.
+        :param as_class: Whether a class object is expected.
+        :returns: A named reference with no retained class object.
+        """
+        name = read_class_name(cls)
+        if getattr_static(type, "__module__").__get__(cls) in (
+            "builtins",
+            "datetime",
+            "decimal",
+            "pathlib",
+        ):
+            primitive = TypeDescriptor("named", name=name)
+            return (
+                TypeDescriptor("generic", name="type", args=[primitive]) if as_class else primitive
+            )
+        kind = "enum" if issubclass(cls, Enum) else "class"
+        self.references[name] = TypeDeclaration(name, kind)
+        if kind == "class" and not as_class:
+            kind = "instance"
+        return TypeDescriptor(kind, name=name)
+
+    def read_callable(self, arguments: object, result: object) -> TypeDescriptor:
+        """Build a positional signature from a Callable annotation.
+
+        :param arguments: Declared positional inputs or an unspecified parameter list.
+        :param result: Return annotation.
+        :returns: A callable descriptor.
+        """
+        if isinstance(arguments, list):
+            parameters = [
+                ParameterSpec(f"arg{i}", self.read_type(a), kind="positional_only")
+                for i, a in enumerate(cast(list[object], arguments))
+            ]
+        else:
+            parameters = [
+                ParameterSpec("args", TypeDescriptor("unknown"), kind="var_positional"),
+                ParameterSpec("kwargs", TypeDescriptor("unknown"), kind="var_keyword"),
+            ]
+        signature = CallableSignature(parameters, self.read_type(result, result=True))
+        return TypeDescriptor("callable", signatures=(signature,))

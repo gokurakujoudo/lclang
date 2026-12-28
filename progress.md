@@ -11,6 +11,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
 
 ## Language
 
+- Python annotation import for trusted functions, classes, namespaces and
+  enums, with explicit member and signature overrides.
 - Manual host type declarations, overloads, operators and immutable type snapshots
   in `lclang.lang.types`.
 - Versioned JSON metadata for editors through `export_type_metadata()`, with
@@ -22,6 +24,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
   UTF-16 editor positions on the original text.
 - An internal symbol index tracks lexical scopes, references and single-file
   configuration overrides by source position and document revision.
+- `parse_expression_tolerant` returns editor syntax, diagnostic ranges and
+  cursor context for incomplete expressions without evaluating them.
 - Immutable AST, versioned parser, structured syntax diagnostics, and
   precedence-aware canonical source rendering.
 - Arithmetic, comparisons, boolean short-circuiting, conditionals, null
