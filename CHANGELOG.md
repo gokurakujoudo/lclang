@@ -4,6 +4,8 @@
 
 ### Features
 
+- `SourceIndex` and `Utf16Position` in `lclang.lang` convert between source
+  offsets, LCL line and column numbers, and UTF-16 editor coordinates.
 - In `.lclcfg` files, expressions now continue automatically inside open
   delimiters and after operators. You can add a trailing comment on each line.
   Existing backslash continuations still work. Use one style per definition.

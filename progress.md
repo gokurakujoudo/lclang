@@ -13,6 +13,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
 
 - Unicode lexer with source spans, comments, literals, bytes, raw strings, and
   semantic f-strings.
+- `SourceIndex` converts between Unicode offsets, LCL positions and zero-based
+  UTF-16 editor positions on the original text.
 - Immutable AST, versioned parser, structured syntax diagnostics, and
   precedence-aware canonical source rendering.
 - Arithmetic, comparisons, boolean short-circuiting, conditionals, null

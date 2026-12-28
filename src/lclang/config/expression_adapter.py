@@ -1,13 +1,14 @@
 """Configuration-aware expression token adaptation and parsing.
 
 Defines ``parse_config_expression``, ``adapt_magic_tokens``, ``replace_magic_nodes``,
-``replace_magic_value``.
+``replace_magic_value``, ``scan_config_tokens``.
 """
 
 from dataclasses import fields, replace
 from pathlib import Path
 from typing import cast
 
+from lclang.config.logical_line import mask_config_markers
 from lclang.error import ConfigurationErrorCode, LclConfigError, LclSyntaxError
 from lclang.error.configuration_exception import LclConfigSyntaxError
 from lclang.error.operation_guard import guard_failure
@@ -15,8 +16,23 @@ from lclang.error.verbose_failure import trace_verbose_failure
 from lclang.lang.ast import LclAstNode, LclConstant, LclName
 from lclang.lang.common.source_location import SourceOrigin, SourcePosition, SourceSnapshot
 from lclang.lang.engine.lexer import Token, TokenKind, scan_tokens
+from lclang.lang.engine.lexer.source_tokens import SourceTokens, scan_source_tokens
 from lclang.lang.engine.parser.parse_tracing import trace_parse_result
 from lclang.lang.engine.parser.pratt_parser import parse_tokens
+
+
+def scan_config_tokens(text: str, *, origin: SourceOrigin, revision: str = "") -> SourceTokens:
+    """Retain names, layout and unexpanded file magic from a configuration document.
+
+    :param text: Complete original configuration source.
+    :param origin: Physical or synthetic source identity.
+    :param revision: Host-supplied document revision.
+    :returns: Source tokens with physical spans before expression adaptation.
+    :raises LclSyntaxError: If the source contains an invalid token.
+    """
+    return scan_source_tokens(
+        text, origin=origin, revision=revision, masked_text=mask_config_markers(text)
+    )
 
 
 @guard_failure(

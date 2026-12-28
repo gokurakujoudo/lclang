@@ -8,7 +8,7 @@ Exports ``LCL_BUILTINS``, ``LCL_IMPORTS``, ``LCL_ROOT``, ``LCL_RUNTIME``, ``defi
 ``LclRecord``, ``LCL_V1``, ``LanguageVersion``, ``NEED_OVERRIDE``, ``RUNTIME_OVERRIDE``,
 ``OverrideMarker``, ``FRAME_PROXY``, ``FrameProxyMarker``, ``VarName``, ``ModuleName``,
 ``FrameId``, ``SourceName``, ``SourceOrigin``, ``SourcePosition``, ``SourceSnapshot``,
-``SourceSpan``.
+``SourceSpan``, ``SourceIndex``, ``Utf16Position``.
 """
 
 from lclang.lang.ast import LclAstNode, LclConstant, LclName, LclTuple, LclVisitor
@@ -17,6 +17,7 @@ from lclang.lang.common.identifiers import FrameId, ModuleName, SourceName, VarN
 from lclang.lang.common.language_version import LCL_V1, LanguageVersion
 from lclang.lang.common.lcl_record import LclRecord
 from lclang.lang.common.override_marker import NEED_OVERRIDE, RUNTIME_OVERRIDE, OverrideMarker
+from lclang.lang.common.source_index import SourceIndex, Utf16Position
 from lclang.lang.common.source_location import (
     SourceOrigin,
     SourcePosition,
@@ -87,4 +88,6 @@ __all__ = [
     "SourcePosition",
     "SourceSnapshot",
     "SourceSpan",
+    "SourceIndex",
+    "Utf16Position",
 ]

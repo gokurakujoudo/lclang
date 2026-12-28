@@ -1,7 +1,7 @@
 """Physical and logical lines in `.lclcfg` text.
 
 Defines ``LogicalLine``, ``scan_logical_lines``, ``split_physical_lines``,
-``mask_physical_line``, ``comment_offset``, ``collect_declaration``.
+``mask_physical_line``, ``mask_config_markers``, ``comment_offset``, ``collect_declaration``.
 """
 
 from __future__ import annotations
@@ -164,10 +164,11 @@ def split_physical_lines(text: str) -> list[tuple[str, str, int, int]]:
 
 
 @guard_failure(LclConfigError, ConfigurationErrorCode.E12_CONFIG_LINE_SCANNING_NATIVE_FAILURE)
-def mask_physical_line(content: str) -> tuple[str, bool]:
+def mask_physical_line(content: str, *, keep_comments: bool = False) -> tuple[str, bool]:
     """Mask comments and a final outside-literal continuation marker.
 
     :param content: One physical line without its newline.
+    :param keep_comments: Leave comments visible to the source token scanner.
     :returns: Same-length masked content and whether it continues.
 
     .. note::
@@ -181,9 +182,29 @@ def mask_physical_line(content: str) -> tuple[str, bool]:
     chars = list(content)
     if marker:
         chars[len(trimmed) - 1] = " "
-    if comment is not None:
+    if comment is not None and not keep_comments:
         chars[comment:] = " " * (len(chars) - comment)
     return "".join(chars), marker
+
+
+def mask_config_markers(text: str) -> str:
+    """Blank configuration punctuation outside the expression token vocabulary.
+
+    :param text: Original configuration document.
+    :returns: Same-width source retaining comments, names and physical line breaks.
+    """
+    pieces: list[str] = []
+    for content, newline, _, _ in split_physical_lines(text):
+        line, _ = mask_physical_line(content, keep_comments=True)
+        if starts_definition(line, nested=True):
+            marker = len(line.partition(":")[0].rstrip(" \t\f")) - 1
+            line = line[:marker] + " " + line[marker + 1 :]
+        else:
+            word = line.lstrip(" \t\f").split(maxsplit=1)
+            if word and word[0] in ("using?", "import?"):
+                line = line.replace("?", " ", 1)
+        pieces.append(line + newline)
+    return "".join(pieces)
 
 
 @guard_failure(LclConfigError, ConfigurationErrorCode.E12_CONFIG_LINE_SCANNING_NATIVE_FAILURE)
