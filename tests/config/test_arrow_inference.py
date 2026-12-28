@@ -1,0 +1,154 @@
+"""Check static arrow inference across forward references and cyclic definitions."""
+
+from datetime import date
+
+import pytest
+
+from lclang.config import parse_config
+from lclang.config.analysis.declaration_index import index_config
+from lclang.config.expression_adapter import scan_config_tokens
+from lclang.lang.analysis.analysis_options import AnalysisOptions
+from lclang.lang.analysis.function_inference import prepare_functions
+from lclang.lang.analysis.inference_state import InferenceState
+from lclang.lang.analysis.type_compatibility import UNKNOWN, make_generic, make_named, make_union
+from lclang.lang.ast import LclAstNode
+from lclang.lang.stdlib import get_standard_types
+from lclang.lang.types import TypeDescriptor, TypeEnvironment
+
+INTEGER = make_named("int")
+TEXT = make_named("str")
+DATE = make_named("date")
+
+
+def infer_config(text: str) -> tuple[dict[str, TypeDescriptor], tuple[LclAstNode, ...]]:
+    """Solve effective definitions and keep bindings from the same snapshot."""
+    document = parse_config(text)
+    environment = TypeEnvironment()
+    environment.define_variable("business_day", date)
+    environment.define_variable("task_id", str)
+    environment.define_variable("portfolio", str)
+    standard = get_standard_types()
+    tokens = scan_config_tokens(text, origin=document.origin)
+    index = index_config(
+        document, source=tokens, environment=environment.freeze(), standard_types=standard
+    )
+    definitions = {
+        site.symbol.symbol_id: site.expression
+        for name, site in index.effective.items()
+        if index.scope.bindings[name] is site.symbol
+    }
+    state = InferenceState(index.scope, standard.declarations, AnalysisOptions())
+    limited = prepare_functions(state, index.scope.roots, definitions)
+    assert state.diagnostics == []
+    return {
+        name: state.symbols[site.symbol.symbol_id].type for name, site in index.effective.items()
+    }, limited
+
+
+def test_forward_business_day_and_command_template() -> None:
+    """Resolve calls before declarations and retain typed arguments in formatted strings."""
+    values, limits = infer_config(
+        "trade_day: previous(calendars.ALL_WEEKDAYS, business_day)\n"
+        "tasks.prices.argv: demo(task_id,portfolio,trade_day)\n"
+        "previous:(cal,d)->cal.prev_bd(d)\n"
+        'demo:(name,book,day)->["python",name,book,f"{day}"]'
+    )
+    assert not limits
+    previous = values["previous"].signatures[0]
+    assert [p.type for p in previous.parameters] == [
+        TypeDescriptor("instance", name="BDCalendar"),
+        DATE,
+    ]
+    assert previous.return_type == values["trade_day"] == DATE
+    demo = values["demo"].signatures[0]
+    assert [p.type for p in demo.parameters] == [TEXT, TEXT, DATE]
+    assert demo.return_type == values["tasks.prices.argv"] == make_generic("list", TEXT)
+
+
+def test_polymorphic_projections_specialize_per_call() -> None:
+    """Preserve type relationships when several valid inputs give different results."""
+    values, limits = infer_config(
+        "identity: x->x\n"
+        "wrap: x->[x]\n"
+        "a: identity(1)\n"
+        'b: identity("b")\n'
+        "c: wrap(a)\n"
+        "d: wrap(b)"
+    )
+    assert not limits
+    for name in ("identity", "wrap"):
+        assert values[name].signatures[0].parameters[0].type.kind == "typevar"
+    assert (values["a"], values["b"]) == (INTEGER, TEXT)
+    assert values["c"] == make_generic("list", INTEGER)
+    assert values["d"] == make_generic("list", TEXT)
+
+
+def test_non_projected_inputs_preserve_union_and_ignore_overridden_function() -> None:
+    """Do not treat the first observation as a declared constraint on later callers."""
+    values, limits = infer_config("f: x->x\n" "a: f(1)\n" "b: f(x=1.5)\n" "f: x->x+1")
+    assert not limits
+    combined = make_union((INTEGER, make_named("float")))
+    signature = values["f"].signatures[0]
+    assert signature.parameters[0].type == signature.return_type == combined
+
+
+def test_stable_mutual_recursion_does_not_consume_the_budget() -> None:
+    """Retain the argument type even when recursive results have no base case."""
+    values, limits = infer_config("f:x->g(x)\ng:y->f(y)\nresult:f(1)")
+    assert not limits and values["result"] == UNKNOWN
+    for name in ("f", "g"):
+        signature = values[name].signatures[0]
+        assert signature.parameters[0].type == INTEGER
+        assert signature.return_type == UNKNOWN
+
+
+@pytest.mark.parametrize("body", ["f([x])", "[f(x)]"])
+def test_recursive_type_growth_is_local(body: str) -> None:
+    """Report one source for a growing cycle while retaining independent results."""
+    values, limits = infer_config(f"f:x->{body}\nresult:f(1)\nother:y->y+1\nvalid:other(2)")
+    assert len(limits) == 1
+    assert limits[0].span.start.line == 1
+    assert values["valid"] == INTEGER and values["result"] == UNKNOWN
+
+
+def test_long_forward_chain_and_many_calls_share_one_signature() -> None:
+    """A long acyclic chain should not hit a fixed document-wide iteration limit."""
+    depth = 200
+    values, limits = infer_config(
+        "\n".join(
+            [
+                "result:f(a0)",
+                *(f"a{i}:a{i+1}" for i in range(depth)),
+                f"a{depth}:1",
+                "f:x->x+1",
+                *(f"value{i}:f({i})" for i in range(300)),
+            ]
+        )
+    )
+    assert not limits
+    assert values["result"] == values["value299"] == INTEGER
+    assert values["f"].signatures[0].parameters[0].type == INTEGER
+
+
+def test_alias_calls_share_the_declaring_function_and_stop_at_cycles() -> None:
+    """Resolve aliases from lexical bindings even when they precede the function."""
+    values, limits = infer_config(
+        "result:forward(1)\nforward:another\nanother:increment\nincrement:x->x+1\n" "a:b\nb:a"
+    )
+    assert not limits
+    assert values["forward"] == values["increment"]
+    assert values["result"] == INTEGER
+    assert values["a"] == values["b"] == UNKNOWN
+
+
+def test_nested_calls_forward_only_declared_requirements() -> None:
+    """Propagate a declared date type without treating an invalid string as evidence."""
+    values, limits = infer_config(
+        "previous: x->inner(x)\ninner: d->calendars.ALL_WEEKDAYS.prev_bd(d)\n"
+        'bad: previous("not a day")'
+    )
+    assert not limits
+    for name in ("inner", "previous"):
+        signature = values[name].signatures[0]
+        assert signature.parameters[0].type == signature.return_type == DATE
+    assert values["bad"] == UNKNOWN
