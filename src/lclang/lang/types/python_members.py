@@ -71,12 +71,12 @@ def read_declaration(
     fields: dict[str, MemberSpec] = {}
     parameters: tuple[TypeDescriptor, ...] = ()
     if cls is not None:
-        require_declaration(isinstance(cls, type), "expected a Python class")
+        require_declaration(issubclass(type(cls), type), "expected a Python class")
         if kind == "enum":
             require_declaration(issubclass(cls, Enum), "expected a Python enum class")
-            enum = cast(type[Enum], cls)
+            member_names: dict[str, Enum] = type.__dict__["__dict__"].__get__(cls)["_member_map_"]
             target = TypeDescriptor("enum", name=name)
-            fields.update((n, MemberSpec(n, target, kind="enum_member")) for n in enum.__members__)
+            fields.update((n, MemberSpec(n, target, kind="enum_member")) for n in member_names)
         else:
             fields = read_members(reader, cls, {m.name for m in overrides})
             variables: tuple[object, ...] = type.__dict__["__type_params__"].__get__(
@@ -117,7 +117,7 @@ def read_members(reader: AnnotationReader, cls: type, skip: set[str]) -> dict[st
         if type(value) is property:
             result = (
                 read_hints(reader, value.fget, cls).get("return", object())
-                if value.fget
+                if type(value.fget) is FunctionType
                 else object()
             )
             fields[name] = MemberSpec(name, reader.read_type(result, result=True), kind="property")
@@ -149,11 +149,11 @@ def read_method(
     :param operator: Whether the name is a supported operator.
     :returns: One member with detached overloads.
     """
-    kind = "operator" if operator else "method"
+    kind = "method"
     if isinstance(value, (staticmethod, classmethod)):
         kind = "staticmethod" if isinstance(value, staticmethod) else "classmethod"
         value = cast(Any, value).__func__
     method = read_function(
         reader, cast(Callable[..., object], value), owner=cls, bound=kind != "staticmethod"
     )
-    return MemberSpec(name, method, kind=kind)
+    return MemberSpec(name, method, kind="operator" if operator else kind)

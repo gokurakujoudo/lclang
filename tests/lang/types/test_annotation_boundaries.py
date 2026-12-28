@@ -3,8 +3,11 @@
 from collections.abc import Awaitable
 from datetime import date
 from enum import StrEnum
-from typing import overload
+from typing import Any, cast, overload
 
+import pytest
+
+from lclang.error import LclValidationError
 from lclang.lang.types import TypeDescriptor, TypeEnvironment
 
 
@@ -38,6 +41,10 @@ def test_callable_descriptors_never_run_instance_getters() -> None:
     env = TypeEnvironment()
     env.define_function("valid", value)
     env.define_class(Container)
+    with pytest.raises(LclValidationError):
+        env.define_variable("mistaken_value", value)
+    with pytest.raises(LclValidationError):
+        env.define_class(cast(Any, value))
     assert reads == []
     assert env.freeze().bindings["valid"].type.signatures[0].parameters[0].name == "d"
 
@@ -180,3 +187,13 @@ def test_enum_alias_and_parameter_preserve_the_same_declaration() -> None:
     assert param.type == snapshot.bindings["TaskState"].type == snapshot.bindings["status"].type
     assert tuple(snapshot.declarations) == ("State",)
     assert snapshot.declarations["State"].members[0].name == "SUCCESS"
+
+
+@pytest.mark.parametrize("bad", [None, False, "", {}])
+def test_invalid_signature_collections_cannot_silently_enable_inspection(bad: object) -> None:
+    """Reject untyped arguments even when the callable has a usable signature."""
+    env = TypeEnvironment()
+    with pytest.raises(LclValidationError) as failure:
+        env.define_function("function", len, signatures=cast(Any, bad))
+    assert failure.value.code == "LCL881271"
+    assert not env.freeze().bindings

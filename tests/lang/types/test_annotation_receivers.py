@@ -1,0 +1,121 @@
+"""Named annotations, bound methods and unusual host descriptors."""
+
+from datetime import date
+from enum import EnumType, StrEnum
+from typing import Any, Self, cast, overload
+
+from lclang.lang.types import TypeDescriptor, TypeEnvironment
+
+
+class State(StrEnum):
+    """Task state referenced inside a quoted annotation."""
+
+    DONE = "done"
+
+
+def test_forward_names_inside_generic_arguments_and_overloads() -> None:
+    """A quoted type inside a generic resolves like the same top-level hint."""
+
+    class Host:
+        @overload
+        def lookup(self, rows: list["State"]) -> dict[str, "Host"]: ...  # noqa: UP037
+        @overload
+        def lookup(self, rows: int) -> int: ...
+        def lookup(self, rows: list[State] | int) -> dict[str, Host] | int:
+            raise AssertionError
+
+    env = TypeEnvironment()
+    env.define_class(Host)
+    signature = env.freeze().declarations["Host"].members[0].type.signatures[0]
+    assert signature.parameters[0].type.args[0] == TypeDescriptor("enum", name="State")
+    assert signature.return_type.args[1] == TypeDescriptor("instance", name="Host")
+
+
+def test_individually_bound_functions_resolve_the_local_owner() -> None:
+    """A standalone method has a concrete Self even without a class registration."""
+
+    class Local:
+        @classmethod
+        def create(cls) -> Self:
+            raise AssertionError
+
+        def choose(self, values: list[Local]) -> Local:
+            raise AssertionError
+
+    Local.choose.__annotations__ = {"values": "list[Local]", "return": "Local"}
+    env = TypeEnvironment()
+    env.define_function("choose", Local().choose)
+    env.define_function("create", Local.create)
+    bindings = env.freeze().bindings
+    owner = TypeDescriptor("instance", name="Local")
+    assert bindings["create"].type.signatures[0].return_type == owner
+    signature = bindings["choose"].type.signatures[0]
+    assert signature.return_type == owner and signature.parameters[0].type.args == (owner,)
+
+
+def test_non_function_getters_and_enum_overrides_are_not_run() -> None:
+    """Custom metadata properties and the truth value of a getter are untrusted."""
+    reads: list[str] = []
+
+    class Getter:
+        def __bool__(self) -> bool:
+            reads.append("bool")
+            return True
+
+        def __call__(self, obj: object) -> date:
+            raise AssertionError
+
+    def get_annotations(obj: object) -> dict[str, type]:
+        reads.append("annotations")
+        return {"return": date}
+
+    getter = type("ReadingGetter", (Getter,), {"__annotations__": property(get_annotations)})()
+
+    class Host:
+        day = property(cast(Any, getter))
+
+    def members(cls: type) -> object:
+        reads.append("members")
+        raise AssertionError
+
+    class Meta(EnumType):
+        @property
+        def __members__(cls) -> Any:
+            return members(cls)
+
+    class Custom(StrEnum, metaclass=Meta):
+        OK = "ok"
+
+    env = TypeEnvironment()
+    env.define_class(Host)
+    env.define_enum("Custom", Custom)
+    assert reads == []
+    snap = env.freeze()
+    assert snap.declarations["Custom"].members[0].name == "OK"
+    assert snap.declarations["Host"].members[0].type.kind == "unknown"
+
+
+def test_static_operator_retains_its_argument_and_kind() -> None:
+    """Operator spelling is independent of the receiver convention."""
+
+    class Flag:
+        @staticmethod
+        def __and__(other: int) -> int:
+            raise AssertionError
+
+    env = TypeEnvironment()
+    env.define_class(Flag)
+    op = env.freeze().declarations["Flag"].members[0]
+    assert (op.kind, op.name) == ("operator", "&")
+    assert op.type.signatures[0].parameters[0].type.name == "int"
+
+
+def test_primitive_class_object_is_distinct_from_an_instance() -> None:
+    """Ordinary types and references to the classes themselves retain distinct shapes."""
+    env = TypeEnvironment()
+    env.define_variable("day", date)
+    env.define_variable("factory", type[date])
+    bindings = env.freeze().bindings
+    assert bindings["factory"].type == TypeDescriptor(
+        "generic", name="type", args=[bindings["day"].type]
+    )

@@ -30,6 +30,10 @@ def read_function(
     :param bound: Whether to remove the implicit receiver.
     :returns: All declared overloads, or an unknown type if inspection fails.
     """
+    if type(function) is MethodType:
+        instance = cast(object, cast(Any, function).__self__)
+        owner = cast(type, instance) if issubclass(type(instance), type) else type(instance)
+        reader.receiver = owner
     try:
         target, owner, bound, constructor = resolve_callable(function, owner, bound)
         if type(target) is not FunctionType and (
@@ -99,8 +103,7 @@ def read_signature(
     shape = signature(function, annotation_format=Format.FORWARDREF, follow_wrapped=False)
     hints = {name: p.annotation for name, p in shape.parameters.items()}
     hints["return"] = shape.return_annotation
-    if any(isinstance(v, str) for v in hints.values()):
-        hints.update(read_hints(reader, function, owner))
+    hints.update(read_hints(reader, function, owner))
     parameters = read_parameters(reader, shape, hints, bound)
     result = owner if constructor else hints["return"]
     return CallableSignature(parameters, reader.read_type(result, result=True))

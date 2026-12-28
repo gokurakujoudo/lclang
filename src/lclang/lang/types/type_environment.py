@@ -6,12 +6,17 @@ Defines ``TypeEnvironment``, ``publish_visible_type``, ``register_annotation`` a
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from enum import Enum
+from typing import cast
 
 from lclang.error import DataModelErrorCode, LclValidationError
 from lclang.error.operation_guard import guard_constructor, guard_failure
 from lclang.lang.common.binding_names import validate_real_conflicts
 from lclang.lang.types.callable_signature import CallableSignature
-from lclang.lang.types.declaration_validation import require_declaration, validate_unique_names
+from lclang.lang.types.declaration_validation import (
+    freeze_sequence,
+    require_declaration,
+    validate_unique_names,
+)
 from lclang.lang.types.python_annotations import AnnotationReader, is_annotation, read_class_name
 from lclang.lang.types.python_members import read_declaration
 from lclang.lang.types.python_signatures import read_function
@@ -128,8 +133,11 @@ class TypeEnvironment:
             "expected a callable",
             DataModelErrorCode.E81_INVALID_SIGNATURE,
         )
-        if function is None or signatures:
-            target = TypeDescriptor("callable", signatures=signatures)
+        overloads = freeze_sequence(
+            signatures, CallableSignature, DataModelErrorCode.E81_INVALID_SIGNATURE
+        )
+        if function is None or overloads:
+            target = TypeDescriptor("callable", signatures=overloads)
         else:
             target = read_function(reader, function)
         self.define_binding(TypeBinding(name, target, kind="function", description=description))
@@ -147,8 +155,11 @@ class TypeEnvironment:
         :raises LclValidationError: If the declaration is invalid or conflicts.
         """
         reader = AnnotationReader()
-        name = cls if isinstance(cls, str) else read_class_name(cls)
-        owner = None if isinstance(cls, str) else cls
+        require_declaration(
+            type(cls) is str or issubclass(type(cls), type), "expected a class name or Python class"
+        )
+        name = cls if type(cls) is str else read_class_name(cast(type, cls))
+        owner = None if type(cls) is str else cast(type, cls)
         self.define_type(read_declaration(reader, name, "class", owner, members, description))
         record_hints(self._inferred, self._gaps, name, reader)
 

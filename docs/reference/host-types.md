@@ -95,6 +95,13 @@ properties, static and class methods, and operators such as `__and__`.
 For a class mentioned only in an annotation, the catalog keeps its name
 and kind. Register the class itself to supply its members.
 
+If you register a bound method as a standalone function, the reader
+uses the bound class to resolve `Self` and local references. For a method
+on a class declaration, `Self` keeps the receiving type open until the
+method is used. A property backed by a custom callable object can have
+an unknown type. Supply an explicit member to describe it without
+inspecting the getter object.
+
 The type reader recognizes unions, generic containers, `Literal` scalars,
 `Callable`, `Self` and type variables. A fixed tuple lists each element type.
 A variable-length `tuple[str, ...]` has two arguments, `str` and the named

@@ -74,8 +74,11 @@ def is_annotation(value: object) -> bool:
     return (
         value is None
         or value is Self
-        or isinstance(value, (type, TypeVar, ForwardRef, str))
-        or get_origin(value) is not None
+        or issubclass(type(value), type)
+        or type(value) in (TypeVar, ForwardRef, str)
+        or type.__dict__["__module__"].__get__(type(value))
+        in ("typing", "types", "collections.abc")
+        and get_origin(value) is not None
     )
 
 
@@ -85,10 +88,12 @@ class AnnotationReader:
 
     :param references: Opaque declarations filled in by explicit registration.
     :param incomplete: Whether a supported annotation was unavailable.
+    :param receiver: Actual owner of a separately registered bound method.
     """
 
     references: dict[str, TypeDeclaration] = field(default_factory=dict[str, TypeDeclaration])
     incomplete: bool = False
+    receiver: type | None = None
 
     def mark_unknown(self) -> TypeDescriptor:
         """Mark a gap without saving the annotation, exception or default value.
@@ -110,6 +115,8 @@ class AnnotationReader:
         if annotation is None or annotation is type(None):
             return TypeDescriptor("none")
         if annotation is Self:
+            if self.receiver is not None:
+                return self.read_class(self.receiver)
             return TypeDescriptor("self")
         if annotation is Ellipsis:
             return TypeDescriptor("named", name="Ellipsis")
@@ -159,7 +166,10 @@ class AnnotationReader:
             "decimal",
             "pathlib",
         ):
-            return TypeDescriptor("named", name=name)
+            primitive = TypeDescriptor("named", name=name)
+            return (
+                TypeDescriptor("generic", name="type", args=[primitive]) if as_class else primitive
+            )
         kind = "enum" if issubclass(cls, Enum) else "class"
         self.references[name] = TypeDeclaration(name, kind)
         if kind == "class" and not as_class:
