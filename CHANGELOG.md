@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Host type declarations
+
+- Declare host variables, classes, enums, callable signatures and operators in
+  `lclang.lang.types`. Freeze the declarations for reuse without runtime values.
+
 ### Features
 
 - In `.lclcfg` files, expressions now continue automatically inside open

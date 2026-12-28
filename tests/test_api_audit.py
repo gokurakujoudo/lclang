@@ -20,6 +20,7 @@ import lclang.lang.engine
 import lclang.lang.runtime
 import lclang.lang.runtime.frame
 import lclang.lang.stdlib
+import lclang.lang.types
 import lclang.logger
 import lclang.utils
 import lclang.workflow
@@ -39,6 +40,7 @@ PUBLIC_MODULES = (
     lclang.workflow,
     lclang.utils,
     lclang.lang.stdlib,
+    lclang.lang.types,
     lclang.logger,
 )
 API_NAMESPACE = {

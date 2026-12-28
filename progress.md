@@ -11,6 +11,9 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
 
 ## Language
 
+- Manual host type declarations, overloads, operators and immutable type snapshots
+  in `lclang.lang.types`.
+
 - Unicode lexer with source spans, comments, literals, bytes, raw strings, and
   semantic f-strings.
 - Immutable AST, versioned parser, structured syntax diagnostics, and
