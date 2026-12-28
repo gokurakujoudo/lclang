@@ -6,14 +6,6 @@ Defines ``analyze_expression``, ``select_expression``, ``collect_declarations``,
 
 from dataclasses import replace
 
-from lclang.lang.analysis.scope_resolution import ScopeResolver
-from lclang.lang.engine.parser.tolerant_parse_result import (
-    TolerantParseResult,
-    get_expression_fragments,
-    get_source_tokens,
-)
-from lclang.lang.engine.parser.tolerant_parser import parse_expression_tolerant
-
 from lclang.error import LanguageErrorCode, LclValidationError
 from lclang.lang.analysis.analysis_document import AnalysisDocument
 from lclang.lang.analysis.analysis_options import (
@@ -23,9 +15,16 @@ from lclang.lang.analysis.analysis_options import (
 )
 from lclang.lang.analysis.analysis_result import AnalysisResult
 from lclang.lang.analysis.inference_state import InferenceState
+from lclang.lang.analysis.scope_resolution import ScopeResolver
 from lclang.lang.analysis.type_inference import infer_expression
 from lclang.lang.common.language_version import LCL_V1, LanguageVersion
 from lclang.lang.common.source_location import SourceOrigin
+from lclang.lang.engine.parser.tolerant_parse_result import (
+    TolerantParseResult,
+    get_expression_fragments,
+    get_source_tokens,
+)
+from lclang.lang.engine.parser.tolerant_parser import parse_expression_tolerant
 from lclang.lang.types import TypeDeclaration, TypeSnapshot
 
 

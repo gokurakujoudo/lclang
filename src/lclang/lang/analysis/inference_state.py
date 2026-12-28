@@ -7,12 +7,11 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import Literal
 
-from lclang.lang.analysis.symbols import Reference, Symbol, SymbolIndex
-
 from lclang.error import AnalysisDiagnostic, LanguageErrorCode
 from lclang.error.diagnostic_records import detach_diagnostic_span
 from lclang.lang.analysis.analysis_document import TypedExpression
 from lclang.lang.analysis.analysis_options import AnalysisOptions
+from lclang.lang.analysis.symbols import Reference, Symbol, SymbolIndex
 from lclang.lang.analysis.type_compatibility import UNKNOWN
 from lclang.lang.ast import LclAstNode
 from lclang.lang.common.source_location import SourceSpan

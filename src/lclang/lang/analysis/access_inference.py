@@ -3,12 +3,11 @@
 Defines ``infer_access``, ``infer_member``, ``infer_subscription``.
 """
 
-from lclang.lang.analysis.symbols import Reference
-
 from lclang.error import LanguageErrorCode
 from lclang.lang.analysis.container_inference import infer_index
 from lclang.lang.analysis.inference_state import InferenceState
 from lclang.lang.analysis.member_resolution import expand_literals, resolve_member
+from lclang.lang.analysis.symbols import Reference
 from lclang.lang.analysis.type_compatibility import NONE, UNKNOWN, make_union
 from lclang.lang.ast import (
     LclAttribute,

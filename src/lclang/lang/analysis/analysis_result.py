@@ -5,10 +5,9 @@ Defines ``AnalysisResult``, ``get_document``.
 
 from dataclasses import dataclass
 
-from lclang.lang.analysis.symbols import Reference, Symbol
-
 from lclang.error import AnalysisDiagnostic, DataModelErrorCode, LclValidationError
 from lclang.lang.analysis.analysis_document import AnalysisDocument, TypedExpression
+from lclang.lang.analysis.symbols import Reference, Symbol
 from lclang.lang.common.source_location import SourcePosition
 from lclang.lang.types import TypeDescriptor
 

@@ -5,9 +5,8 @@ Defines ``AnalysisDocument``, ``TypedExpression``.
 
 from dataclasses import dataclass
 
-from lclang.lang.engine.parser.tolerant_parse_result import TolerantParseResult
-
 from lclang.lang.common.source_location import SourceSpan
+from lclang.lang.engine.parser.tolerant_parse_result import TolerantParseResult
 from lclang.lang.types import TypeDescriptor
 
 
