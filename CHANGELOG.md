@@ -29,6 +29,8 @@
 
 - Inspect expression types and references with `analyze_expression()` in
   `lclang.lang.analysis`. Type queries use the exact source revision.
+- Check arguments against host signatures and overloads. The analyzer
+  respects enum identity and declared operator results.
 
 - Use trusted Python annotations to declare host types and overloaded
   functions. Explicit signatures and members take precedence.

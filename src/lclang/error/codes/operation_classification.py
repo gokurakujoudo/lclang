@@ -82,6 +82,7 @@ OPERATIONS = {
     "128": "Records",
     "141": "Print expressions",
     "151": "Resolve symbols",
+    "152": "Check calls",
     "153": "Analyze operators",
     "154": "Infer expression types",
     "155": "Read Python annotations",
