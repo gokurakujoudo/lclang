@@ -6,6 +6,8 @@ Defines ``infer_item``, ``infer_sequence``, ``infer_dictionary``, ``get_integer_
 
 from collections.abc import Callable
 
+from lclang.lang.analysis.member_resolution import expand_literals
+from lclang.lang.analysis.operator_inference import NUMERIC, TEMPORAL, get_builtin_name
 from lclang.lang.analysis.type_compatibility import (
     UNKNOWN,
     get_alternatives,
@@ -39,7 +41,7 @@ def infer_item(value: TypeDescriptor) -> TypeDescriptor:
         return make_union(infer_item(option) for option in get_alternatives(value))
     if value.name == "str":
         return make_named("str")
-    if value.name in ("bytes", "range"):
+    if value.name in ("bytes", "bytearray", "range"):
         return make_named("int")
     if value.name == "tuple":
         return make_union(arg for arg in value.args if arg.name != "Ellipsis")
@@ -138,17 +140,28 @@ def infer_index(
     :param index: Syntax used to distinguish slices and literal tuple positions.
     :returns: Result type or None for a definite indexing error.
     """
+    label = get_builtin_name(key)
     if value.name in ("dict", "Mapping") and len(value.args) == 2:
+        if label in ("dict", "list", "set", "bytearray"):
+            return None
+        allowed = {get_builtin_name(t) for t in expand_literals(value.args[0])}
+        if (
+            label
+            and "" not in allowed
+            and label not in allowed
+            and not (label in NUMERIC and allowed.intersection(NUMERIC))
+        ):
+            return None
         return value.args[1]
-    if value.kind == "none" or value.name in ("bool", "int", "float", "set", "frozenset"):
+    if get_builtin_name(value) in ("None", *NUMERIC, *TEMPORAL, "set", "frozenset"):
         return None
-    if value.name not in ("str", "bytes", "list", "tuple", "range", "Sequence"):
+    if value.name not in ("str", "bytes", "bytearray", "list", "tuple", "range", "Sequence"):
         return UNKNOWN
     if isinstance(index, LclSlice):
         if value.name == "tuple":
             return make_generic("tuple", infer_item(value), make_named("Ellipsis"))
         return value
-    if key.kind == "none" or key.name in ("str", "bytes", "list", "tuple", "dict", "set", "float"):
+    if label not in ("", "int", "bool"):
         return None
     if value.name == "tuple" and value.args and value.args[-1].name != "Ellipsis":
         position = get_integer_index(index)

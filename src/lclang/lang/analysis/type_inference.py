@@ -168,10 +168,16 @@ def infer_coalescing(left: TypeDescriptor, right: TypeDescriptor) -> TypeDescrip
     :param right: Fallback when the first operand is None.
     :returns: Non-null alternatives and the reachable fallback.
     """
-    options = get_alternatives(left)
-    if NONE not in options:
-        return left
-    return make_union(right if value == NONE else value for value in options)
+    results: list[TypeDescriptor] = []
+    for option in get_alternatives(left):
+        if option.kind == "literal" and None in option.literals:
+            remaining = tuple(v for v in option.literals if v is not None)
+            if remaining:
+                results.append(TypeDescriptor("literal", literals=remaining))
+            results.append(right)
+        else:
+            results.append(right if option == NONE else option)
+    return make_union(results)
 
 
 def infer_operation(state: InferenceState, node: LclBinary | LclUnary) -> TypeDescriptor:

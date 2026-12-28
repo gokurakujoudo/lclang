@@ -73,7 +73,8 @@ assert issue.span is not None and issue.span.start.offset == 7
 A list needs an integer index or a slice. The diagnostic points to the
 string used as the index. For a tuple with known positions a literal index
 can select the exact element type. For dictionaries the result uses the
-declared or inferred value type. Mixed displays preserve distinct
+declared or inferred value type. An incompatible key or an unhashable
+list, dictionary or set produces an index diagnostic. Mixed displays preserve distinct
 alternatives, and an empty list starts with an unknown element type.
 
 ## Type evidence and options
