@@ -661,6 +661,7 @@ inspect common failures.
 | `LCL141192` | Language → Printer → Print expressions → Input type → Other input type → unsupported ast node | Unsupported AST node: the supplied value. | Call `internal_render` with `required input=None` for the required unsupported ast node: the supplied value. | Supply the declared input type. | LclValidationError |
 | `LCL141193` | Language → Printer → Print expressions → Input type → Other input type → call contains an unsupported argument node | Call contains an unsupported argument node. | Call `internal_argument` with `required input=None` for the required call contains an unsupported argument node. | Supply the declared input type. | LclValidationError |
 | `LCL141890` | Language → Printer → Print expressions → External operation → Native boundary failure → No further refinement | A native operation failed after entering this boundary. | A supplied value or implementation raises during `render_atom`. | Inspect the native cause and the operation note. | LclErrorGroup (grouped failures) / LclEvaluationError |
+| `LCL155891` | Language → Static analysis → Read Python annotations → External operation → Annotation or signature lookup → annotation unavailable | A Python annotation or callable signature is unavailable. | Register a callable with no inspectable signature. | Supply an explicit signature or member declaration. | AnalysisDiagnostic (warning) |
 
 ### 2: Runtime
 

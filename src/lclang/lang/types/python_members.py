@@ -1,0 +1,159 @@
+"""Read public class declarations without binding descriptors to instances.
+
+Defines ``read_declaration``, ``read_members``, ``read_method`` and ``OPERATORS``.
+"""
+
+from collections.abc import Callable, Sequence
+from enum import Enum
+from inspect import getattr_static
+from types import FunctionType
+from typing import Any, cast
+
+from lclang.lang.types.declaration_validation import (
+    freeze_sequence,
+    require_declaration,
+    validate_unique_names,
+)
+from lclang.lang.types.python_annotations import AnnotationReader, read_hints
+from lclang.lang.types.python_signatures import read_function
+from lclang.lang.types.type_declaration import MemberSpec, TypeDeclaration
+from lclang.lang.types.type_descriptor import TypeDescriptor
+
+# The unitless Python data model names map to the LCL operators that dispatch to them.
+# Positive and negative share their spelling with binary addition and subtraction.
+OPERATORS = {
+    "__and__": "&",
+    "__or__": "|",
+    "__xor__": "^",
+    "__invert__": "~",
+    "__add__": "+",
+    "__sub__": "-",
+    "__pos__": "+",
+    "__neg__": "-",
+    "__mul__": "*",
+    "__matmul__": "@",
+    "__truediv__": "/",
+    "__floordiv__": "//",
+    "__mod__": "%",
+    "__pow__": "**",
+    "__lshift__": "<<",
+    "__rshift__": ">>",
+    "__lt__": "<",
+    "__le__": "<=",
+    "__gt__": ">",
+    "__ge__": ">=",
+    "__eq__": "==",
+    "__ne__": "!=",
+}
+
+
+def read_declaration(
+    reader: AnnotationReader,
+    name: str,
+    kind: str,
+    cls: type | None,
+    members: Sequence[MemberSpec],
+    description: str,
+) -> TypeDeclaration:
+    """Merge explicit member overrides with declarations from a trusted class.
+
+    :param reader: Collector for this registration.
+    :param name: Stable declaration name.
+    :param kind: Class, enum or namespace.
+    :param cls: Trusted class, if one was supplied.
+    :param members: Manually declared members, which take precedence.
+    :param description: Public help text.
+    :returns: Standalone declaration with no live class.
+    :raises LclValidationError: If registration inputs are invalid.
+    """
+    overrides = freeze_sequence(members, MemberSpec)
+    validate_unique_names(m.name for m in overrides)
+    fields: dict[str, MemberSpec] = {}
+    parameters: tuple[TypeDescriptor, ...] = ()
+    if cls is not None:
+        require_declaration(isinstance(cls, type), "expected a Python class")
+        if kind == "enum":
+            require_declaration(issubclass(cls, Enum), "expected a Python enum class")
+            enum = cast(type[Enum], cls)
+            target = TypeDescriptor("enum", name=name)
+            fields.update((n, MemberSpec(n, target, kind="enum_member")) for n in enum.__members__)
+        else:
+            fields = read_members(reader, cls, {m.name for m in overrides})
+            variables: tuple[object, ...] = cls.__type_params__ or getattr_static(
+                cls, "__parameters__", ()
+            )
+            if type(variables) is tuple:
+                parameters = tuple(reader.read_type(v) for v in variables)
+    fields.update((member.name, member) for member in overrides)
+    return TypeDeclaration(
+        name,
+        kind,
+        members=tuple(fields.values()),
+        type_parameters=parameters,
+        description=description,
+    )
+
+
+def read_members(reader: AnnotationReader, cls: type, skip: set[str]) -> dict[str, MemberSpec]:
+    """Read declared attributes and unbound methods in inheritance order.
+
+    :param reader: Collector for this registration.
+    :param cls: Trusted Python class.
+    :param skip: Names with hand-written replacements.
+    :returns: Member records keyed by their LCL names.
+    """
+    fields = {
+        name: MemberSpec(name, reader.read_type(value))
+        for name, value in read_hints(reader, cls, cls).items()
+        if not name.startswith("_") and name not in skip
+    }
+    table: dict[str, object] = {}
+    for base in reversed(cls.__mro__[:-1]):
+        table.update(type.__getattribute__(base, "__dict__"))
+    for key, value in table.items():
+        name = OPERATORS.get(key, key)
+        if name.startswith("_") or name in skip:
+            continue
+        if type(value) is property:
+            result = (
+                read_hints(reader, value.fget, cls).get("return", object())
+                if value.fget
+                else object()
+            )
+            fields[name] = MemberSpec(name, reader.read_type(result, result=True), kind="property")
+        elif type(value) in (FunctionType, staticmethod, classmethod):
+            method = read_method(reader, cls, name, value, key in OPERATORS)
+            if method.kind == "operator" and name in fields:
+                previous = fields[name].type.signatures
+                combined = TypeDescriptor(
+                    "callable", signatures=(*previous, *method.type.signatures)
+                )
+                method = MemberSpec(name, combined, kind="operator")
+            fields[name] = method
+    return fields
+
+
+def read_method(
+    reader: AnnotationReader,
+    cls: type,
+    name: str,
+    value: Any,
+    operator: bool,
+) -> MemberSpec:
+    """Describe a method with the receiver already bound where appropriate.
+
+    :param reader: Collector for this registration.
+    :param cls: Class containing the method.
+    :param name: Public member or operator spelling.
+    :param value: Static class dictionary entry.
+    :param operator: Whether the name is a supported operator.
+    :returns: One member with detached overloads.
+    """
+    kind = "operator" if operator else "method"
+    if isinstance(value, (staticmethod, classmethod)):
+        kind = "staticmethod" if isinstance(value, staticmethod) else "classmethod"
+        value = cast(Any, value).__func__
+    method = read_function(
+        reader, cast(Callable[..., object], value), owner=cls, bound=kind != "staticmethod"
+    )
+    return MemberSpec(name, method, kind=kind)

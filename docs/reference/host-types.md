@@ -34,9 +34,95 @@ matching kind of declaration, including references in nested signatures.
 The same check applies when you construct a `TypeSnapshot` directly.
 Use `named` for types such as `date` that need no member declaration.
 
-Registration takes explicit descriptors and leaves any runtime preset
-untouched. Pass the actual values under the same names
+Registration accepts explicit descriptors and trusted Python annotations.
+It leaves any runtime preset untouched. Pass the actual values under the same names
 when you [create a Frame](runtime.md#preferred-definitions-and-canonical-hierarchy).
+
+## Read trusted Python annotations
+
+Register the classes and functions whose type information you want to
+share. Python can run arbitrary code when it resolves an annotation. Only
+register objects you trust. Use explicit descriptors for all other inputs.
+Registration inspects the class definition without creating an instance,
+calling a property getter or running a business method. Freezing a catalog
+does not inspect the original objects again.
+
+<!-- lclang-doc-exec -->
+```python
+from datetime import date
+from enum import StrEnum
+from typing import Self
+
+from lclang.lang.types import TypeEnvironment
+
+class State(StrEnum):
+    SUCCESS = "Success"
+    ERROR = "Error"
+
+class Reference:
+    def require(self, state: State | list[State]) -> Self:
+        raise AssertionError("Registration must never call this method.")
+
+    async def prev_bd(self, day: date) -> date:
+        raise AssertionError("Registration must never start a query.")
+
+env = TypeEnvironment()
+env.define_enum("State", State)
+env.define_class(Reference)
+env.define_variable("prices", Reference)
+env.define_variable("as_of_date", date)
+snapshot = env.freeze()
+members = {m.name: m for m in snapshot.declarations["Reference"].members}
+require = members["require"].type.signatures[0]
+assert require.parameters[0].name == "state"
+assert require.parameters[0].type.args[0].name == "State"
+assert require.return_type.kind == "self"
+assert members["prev_bd"].type.signatures[0].return_type.name == "date"
+assert snapshot.bindings["prices"].type.kind == "instance"
+```
+
+The signature for `require` starts at `state` because the receiver is already
+bound. The result of `prev_bd` is the date that LCL gets after awaiting
+the call. `define_enum` reads the member names. Publish a stored value only
+by passing an explicit `MemberSpec` with `public_value`. If you register
+`define_enum("TaskState", State)`, the binding is named `TaskState` and
+the declaration retains the Python name `State`. This keeps annotations
+and member references tied to the same enum.
+
+The reader handles ordinary and keyword-only parameters, positional-only
+parameters, both variadic forms, overloads, inherited annotations,
+properties, static and class methods, and operators such as `__and__`.
+For a class mentioned only in an annotation, the catalog keeps its name
+and kind. Register the class itself to supply its members.
+
+The type reader recognizes unions, generic containers, `Literal` scalars,
+`Callable`, `Self` and type variables. A fixed tuple lists each element type.
+A variable-length `tuple[str, ...]` has two arguments, `str` and the named
+marker `Ellipsis`. A Python `Awaitable[T]` result exposes `T`. The reader
+unwraps nested awaitables in each alternative of a result union.
+
+For a callable without an inspectable signature, supply one directly.
+Explicit signatures bypass callable inspection. A manually supplied
+member replaces just that member and leaves the rest of the class intact.
+
+<!-- lclang-doc-exec -->
+```python
+from datetime import timedelta
+
+from lclang.lang.types import CallableSignature, ParameterSpec, TypeDescriptor, TypeEnvironment
+
+minutes = ParameterSpec(
+    "minutes", TypeDescriptor("named", name="int"), kind="keyword_only", required=False
+)
+duration = CallableSignature([minutes], TypeDescriptor("named", name="timedelta"))
+env = TypeEnvironment()
+env.define_function("duration", timedelta, signatures=[duration])
+assert env.freeze().bindings["duration"].type.signatures == (duration,)
+```
+
+This declaration describes the subset of `timedelta` exposed by the host.
+It stores only whether `minutes` may be omitted. The runtime callable
+remains responsible for choosing the default.
 
 ## Declare a type and expose a name
 
@@ -149,9 +235,9 @@ after waiting for an asynchronous call.
 | `define_type(declaration)` | A `TypeDeclaration(name, kind)` for a `class`, `enum` or `namespace`. Optional keywords are `members`, `type_parameters`, `description` and `span`. |
 | `define_binding(binding)` | A `TypeBinding(name, type)`. Optional keywords are `kind`, `description`, `masked` and `span`. The default kind is `variable`. |
 | `define_variable(name, annotation)`, `define_constant(name, annotation)` | A variable or constant with the supplied type descriptor. |
-| `define_function(name, signatures=...)` | A visible function with one signature or several overloads. |
-| `define_class(cls, members=...)` | A class declaration identified by its name. |
-| `define_enum(name, members=...)`, `define_namespace(name, members=...)` | A named declaration and its corresponding binding. |
+| `define_function(name, function=None, *, signatures=...)` | A visible function with one signature or several overloads. |
+| `define_class(cls, *, members=...)` | A class declaration from its name or a trusted class. |
+| `define_enum(name, enum_type=None, *, members=...)`, `define_namespace(name, namespace_type=None, *, members=...)` | A named declaration and its corresponding binding, optionally read from a trusted class. |
 | `define_member(owner, member)` | A new member or a replacement for the member with that name. |
 | `define_operator(owner, operator, signatures)` | An operator such as `&` and the signatures its owner supports. |
 

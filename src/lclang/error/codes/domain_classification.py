@@ -24,6 +24,7 @@ SUBSYSTEMS = {
     "12": "Parser",
     "13": "Evaluator",
     "14": "Printer",
+    "15": "Static analysis",
     "21": "Modules",
     "22": "Presets",
     "23": "Frames",

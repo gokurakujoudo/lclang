@@ -1,16 +1,20 @@
 """Collect host type declarations before freezing them for analysis.
 
-Defines ``TypeEnvironment`` and ``publish_visible_type``.
+Defines ``TypeEnvironment``, ``publish_visible_type``, ``register_annotation`` and ``record_hints``.
 """
 
 from collections.abc import Callable, Sequence
 from dataclasses import replace
+from enum import Enum
 
 from lclang.error import DataModelErrorCode, LclValidationError
 from lclang.error.operation_guard import guard_constructor, guard_failure
 from lclang.lang.common.binding_names import validate_real_conflicts
 from lclang.lang.types.callable_signature import CallableSignature
 from lclang.lang.types.declaration_validation import require_declaration, validate_unique_names
+from lclang.lang.types.python_annotations import AnnotationReader, is_annotation
+from lclang.lang.types.python_members import read_declaration
+from lclang.lang.types.python_signatures import read_function
 from lclang.lang.types.type_declaration import MemberSpec, TypeBinding, TypeDeclaration
 from lclang.lang.types.type_descriptor import TypeDescriptor
 from lclang.lang.types.type_snapshot import TypeSnapshot
@@ -34,6 +38,8 @@ class TypeEnvironment:
         self._base = base or TypeSnapshot({}, {})
         self._declarations: dict[str, TypeDeclaration] = {}
         self._bindings: dict[str, TypeBinding] = {}
+        self._inferred: dict[str, TypeDeclaration] = {}
+        self._gaps: set[str] = set()
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_type(self, declaration: TypeDeclaration) -> None:
@@ -62,65 +68,103 @@ class TypeEnvironment:
         self._bindings[binding.name] = binding
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
-    def define_variable(
-        self, name: str, annotation: TypeDescriptor, *, description: str = ""
-    ) -> None:
+    def define_variable(self, name: str, annotation: object, *, description: str = "") -> None:
         """Declare a variable before the host has its value.
 
         :param name: Visible binding name.
-        :param annotation: Variable type.
+        :param annotation: Explicit descriptor or trusted Python annotation.
         :param description: Public help text.
         :raises LclValidationError: If the binding is invalid or conflicts.
         """
-        self.define_binding(TypeBinding(name, annotation, description=description))
+        register_annotation(
+            self.define_binding,
+            self._inferred,
+            self._gaps,
+            name,
+            "variable",
+            annotation,
+            description,
+        )
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
-    def define_constant(
-        self, name: str, annotation: TypeDescriptor, *, description: str = ""
-    ) -> None:
+    def define_constant(self, name: str, annotation: object, *, description: str = "") -> None:
         """Declare a constant by type alone.
 
         :param name: Visible binding name.
-        :param annotation: Constant type.
+        :param annotation: Explicit descriptor or trusted Python annotation.
         :param description: Public help text.
         :raises LclValidationError: If the binding is invalid or conflicts.
         """
-        self.define_binding(TypeBinding(name, annotation, kind="constant", description=description))
+        register_annotation(
+            self.define_binding,
+            self._inferred,
+            self._gaps,
+            name,
+            "constant",
+            annotation,
+            description,
+        )
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_SIGNATURE)
     def define_function(
-        self, name: str, *, signatures: Sequence[CallableSignature] = (), description: str = ""
+        self,
+        name: str,
+        function: Callable[..., object] | None = None,
+        *,
+        signatures: Sequence[CallableSignature] = (),
+        description: str = "",
     ) -> None:
         """Record all overloads of a visible function together.
 
         :param name: Visible binding name.
-        :param signatures: One or more overloads.
+        :param function: Trusted Python callable to inspect when no signatures are supplied.
+        :param signatures: Explicit overloads that take precedence over inspection.
         :param description: Public help text.
         :raises LclValidationError: If the name or signatures are invalid.
         """
-        target = TypeDescriptor("callable", signatures=signatures)
+        reader = AnnotationReader()
+        require_declaration(
+            function is None or callable(function),
+            "expected a callable",
+            DataModelErrorCode.E81_INVALID_SIGNATURE,
+        )
+        if function is None or signatures:
+            target = TypeDescriptor("callable", signatures=signatures)
+        else:
+            target = read_function(reader, function)
         self.define_binding(TypeBinding(name, target, kind="function", description=description))
+        record_hints(self._inferred, self._gaps, name, reader)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_class(
-        self, cls: str, *, members: Sequence[MemberSpec] = (), description: str = ""
+        self, cls: str | type, *, members: Sequence[MemberSpec] = (), description: str = ""
     ) -> None:
         """Declare a class without implicitly publishing its constructor.
 
-        :param cls: Stable class name.
-        :param members: Public instance and class members.
+        :param cls: Stable class name or trusted Python class.
+        :param members: Explicit declarations overriding inferred members of the same name.
         :param description: Public help text.
         :raises LclValidationError: If the declaration is invalid or conflicts.
         """
-        self.define_type(TypeDeclaration(cls, "class", members=members, description=description))
+        reader = AnnotationReader()
+        name = cls if isinstance(cls, str) else cls.__name__
+        owner = None if isinstance(cls, str) else cls
+        self.define_type(read_declaration(reader, name, "class", owner, members, description))
+        record_hints(self._inferred, self._gaps, name, reader)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_enum(
-        self, name: str, *, members: Sequence[MemberSpec] = (), description: str = ""
+        self,
+        name: str,
+        enum_type: type[Enum] | None = None,
+        *,
+        members: Sequence[MemberSpec] = (),
+        description: str = "",
     ) -> None:
         """Publish a named enum and its visible member namespace together.
 
-        :param name: Enum identifier and binding name.
+        :param name: Visible name and, for a manual enum, the type identifier.
+        :param enum_type: Trusted enum class whose member names may be published.
         :param members: Named members with their own enum type.
         :param description: Public help text.
         :raises LclValidationError: If the declaration or binding is invalid.
@@ -128,25 +172,41 @@ class TypeEnvironment:
         publish_visible_type(
             self._declarations,
             self.define_binding,
-            TypeDeclaration(name, "enum", members=members, description=description),
+            read_declaration(
+                AnnotationReader(),
+                name if enum_type is None else enum_type.__name__,
+                "enum",
+                enum_type,
+                members,
+                description,
+            ),
+            alias=name,
         )
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_namespace(
-        self, name: str, *, members: Sequence[MemberSpec] = (), description: str = ""
+        self,
+        name: str,
+        namespace_type: type | None = None,
+        *,
+        members: Sequence[MemberSpec] = (),
+        description: str = "",
     ) -> None:
         """Publish a namespace together with its members.
 
         :param name: Visible namespace identifier.
+        :param namespace_type: Trusted class that describes the exposed object.
         :param members: Member declarations.
         :param description: Public help text.
         :raises LclValidationError: If the declaration or binding is invalid.
         """
+        reader = AnnotationReader()
         publish_visible_type(
             self._declarations,
             self.define_binding,
-            TypeDeclaration(name, "namespace", members=members, description=description),
+            read_declaration(reader, name, "namespace", namespace_type, members, description),
         )
+        record_hints(self._inferred, self._gaps, name, reader)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_member(self, owner: str, member: MemberSpec) -> None:
@@ -159,7 +219,11 @@ class TypeEnvironment:
         require_declaration(
             type(member) is MemberSpec and type(owner) is str, "expected a type name and member"
         )
-        declaration = self._declarations.get(owner) or self._base.declarations.get(owner)
+        declaration = (
+            self._declarations.get(owner)
+            or self._base.declarations.get(owner)
+            or self._inferred.get(owner)
+        )
         if declaration is None:
             raise LclValidationError(
                 "unknown member owner", code=DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR
@@ -190,7 +254,7 @@ class TypeEnvironment:
         :raises LclValidationError: If a reference has no matching declaration.
         """
         return TypeSnapshot(
-            {**self._base.declarations, **self._declarations},
+            {**self._inferred, **self._base.declarations, **self._declarations},
             {**self._base.bindings, **self._bindings},
         )
 
@@ -199,16 +263,70 @@ def publish_visible_type(
     declarations: dict[str, TypeDeclaration],
     bind: Callable[[TypeBinding], None],
     declaration: TypeDeclaration,
+    *,
+    alias: str | None = None,
 ) -> None:
     """Validate both tables before publishing an enum or namespace.
 
     :param declarations: Mutable table of local definitions.
     :param bind: Binding operation that validates before publishing.
     :param declaration: Named type to expose.
+    :param alias: Optional visible name for a Python enum.
     :raises LclValidationError: If either name already exists.
     """
     name = declaration.name
     validate_unique_names((*declarations, name))
     value = TypeDescriptor(declaration.kind, name=name)
-    bind(TypeBinding(name, value, kind=declaration.kind, description=declaration.description))
+    bind(
+        TypeBinding(
+            name if alias is None else alias,
+            value,
+            kind=declaration.kind,
+            description=declaration.description,
+        )
+    )
     declarations[name] = declaration
+
+
+def register_annotation(
+    bind: Callable[[TypeBinding], None],
+    inferred: dict[str, TypeDeclaration],
+    gaps: set[str],
+    name: str,
+    kind: str,
+    annotation: object,
+    description: str,
+) -> None:
+    """Read a type without inspecting any runtime value for the binding.
+
+    :param bind: Registration operation for the resulting binding.
+    :param inferred: Fallback declarations for nominal references.
+    :param gaps: Names whose annotations could not be resolved.
+    :param name: Visible binding name.
+    :param kind: Variable or constant.
+    :param annotation: Manual type descriptor or Python type hint.
+    :param description: Public help text.
+    :raises LclValidationError: If the input is not an annotation.
+    """
+    require_declaration(
+        type(annotation) is TypeDescriptor or is_annotation(annotation),
+        "expected a type annotation",
+    )
+    reader = AnnotationReader()
+    bind(TypeBinding(name, reader.read_type(annotation), kind=kind, description=description))
+    record_hints(inferred, gaps, name, reader)
+
+
+def record_hints(
+    inferred: dict[str, TypeDeclaration], gaps: set[str], name: str, reader: AnnotationReader
+) -> None:
+    """Retain only detached metadata after successful registration.
+
+    :param inferred: Fallback declarations for nominal references.
+    :param gaps: Names with unresolved annotations.
+    :param name: Registered name.
+    :param reader: Hints collected for this registration.
+    """
+    inferred.update(reader.references)
+    if reader.incomplete:
+        gaps.add(name)
