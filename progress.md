@@ -22,6 +22,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
   semantic f-strings.
 - `SourceIndex` converts between Unicode offsets, LCL positions and zero-based
   UTF-16 editor positions on the original text.
+- `parse_expression_tolerant` returns editor syntax, diagnostic ranges and
+  cursor context for incomplete expressions without evaluating them.
 - Immutable AST, versioned parser, structured syntax diagnostics, and
   precedence-aware canonical source rendering.
 - Arithmetic, comparisons, boolean short-circuiting, conditionals, null
