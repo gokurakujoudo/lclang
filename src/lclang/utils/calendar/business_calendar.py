@@ -159,6 +159,24 @@ class BDCalendar(ABC):
         """
         return d if await self.get_day_type(d) is DayType.BusinessDay else await self.prev_bd(d)
 
+    async def shift_bd(self, d: date, n: int) -> date:
+        """Apply :meth:`shift_n_days` to one date.
+
+        Positive counts start after *d* and negative counts start before it.
+        Zero keeps a business day or advances to the next one.
+
+        :param d: Starting date.
+        :param n: Signed number of business days to move.
+        :returns: The business date given by this calendar's shift mapping.
+        :raises LclValidationError: If *n* is a boolean, a non-integer, or outside
+            the mapping's count limit.
+        :raises DateOperationOutOfScopeException: If the target is unavailable
+            or exceeds the mapping's calendar-day limit.
+        :raises UnappliedCalendarOperationException: If the source calendar is unbound.
+        :raises CalendarLogicException: If calendar navigation fails unexpectedly.
+        """
+        return await self.shift_n_days(n).map_date(d)
+
     @guard_async_failure(
         LclUtilityError, UtilityErrorCode.E11_CALENDAR_CLASSIFICATION_NATIVE_FAILURE
     )

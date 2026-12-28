@@ -7,6 +7,9 @@
 - In `.lclcfg` files, expressions now continue automatically inside open
   delimiters and after operators. You can add a trailing comment on each line.
   Existing backslash continuations still work. Use one style per definition.
+- Use `BDCalendar.shift_bd(d, n)` to move a date by a signed number of business
+  days in Python or LCL. A zero shift keeps a business day or advances to the
+  next one.
 
 ## 1.1.4 - 2026-12-17
 
