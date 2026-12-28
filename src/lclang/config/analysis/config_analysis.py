@@ -10,8 +10,9 @@ from lclang.config.analysis.config_schema import ConfigSchema, get_registered_fi
 from lclang.config.analysis.config_sources import ConfigSources, snapshot_sources
 from lclang.config.analysis.declaration_inference import infer_definitions
 from lclang.config.analysis.expanded_declarations import get_expansions, join_path
-from lclang.config.analysis.expansion_index import defer_accesses, index_expansion
+from lclang.config.analysis.expansion_index import index_expansion
 from lclang.config.analysis.import_graph import ImportGraph
+from lclang.config.analysis.pending_imports import PendingImports
 from lclang.config.document_parser import normalize_source_path
 from lclang.config.loading_limit import ConfigLoadLimits
 from lclang.config.tolerant_parser import (
@@ -171,7 +172,8 @@ def analyze_config(
     state = InferenceState(index.scope, collect_declarations(standard, environment), policy)
     state.diagnostics.extend(graph.diagnostics)
     imports = tuple(graph.edges.values())
-    defer_accesses(state, graph, scopes)
+    pending = PendingImports(graph, scopes)
+    pending.defer_accesses(state)
     infer_definitions(index, state, schema)
     for scope in scopes:
         state.document_id = scope.document.document_id
@@ -190,7 +192,7 @@ def analyze_config(
     queries = tuple(
         freeze_query_index(
             state.scope,
-            state.symbols,
+            pending.get_visible_types(owner, state),
             state.declarations,
             state.expressions,
             state.expected_types,

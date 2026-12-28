@@ -31,8 +31,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
   semantic f-strings.
 - `SourceIndex` converts between Unicode offsets, LCL positions and zero-based
   UTF-16 editor positions on the original text.
-- An internal symbol index tracks lexical scopes, references and single-file
-  configuration overrides by source position and document revision.
+- `find_definition_at()` and `find_references_of()` resolve local names, members
+  and configuration overrides within a revision, including repeated imports.
 - `parse_expression_tolerant` returns editor syntax, diagnostic ranges and
   cursor context for incomplete expressions without evaluating them.
 - Immutable AST, versioned parser, structured syntax diagnostics, and

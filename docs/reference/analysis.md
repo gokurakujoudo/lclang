@@ -301,3 +301,108 @@ Edit ranges omit the source snapshot. The parser's syntax context still
 belongs to the original source. A host can use its `callee_span` and
 `argument_spans` to locate a string passed to `dep.task("publish_prices")`
 and decide how to navigate to that task.
+
+## Connect a configuration editor
+
+Register the host's types once and share the exported catalog with the
+editor. The host can analyze an unfinished call, locate a definition and
+show other errors from the same revision.
+
+<!-- lclang-doc-case: editor-integration -->
+
+<!-- lclang-doc-file: tasks.lclcfg -->
+```lclcfg
+prices: dep.task("publish_prices")
+tasks.nav.depends: prices.require(TaskState.
+tasks.nav.priority: "3000"
+```
+
+<!-- lclang-doc-exec -->
+```python
+from enum import StrEnum
+from pathlib import Path
+
+from lclang.config import ConfigSchema, analyze_config, parse_config_tolerant
+from lclang.lang.types import TypeEnvironment, export_type_metadata
+
+
+class TaskState(StrEnum):
+    SUCCESS = "Success"
+    FAILURE = "Failure"
+
+
+class TaskDependency:
+    pass
+
+
+class TaskReference:
+    def require(self, state: TaskState) -> TaskDependency:
+        raise AssertionError("No task lookup is needed.")
+
+
+class Dependencies:
+    def task(self, name: str) -> TaskReference:
+        raise AssertionError("The editor needs only the signature.")
+
+
+types = TypeEnvironment()
+types.define_class(TaskDependency)
+types.define_class(TaskReference)
+types.define_enum("TaskState", TaskState)
+types.define_namespace("dep", Dependencies)
+environment = types.freeze()
+metadata = export_type_metadata(environment)
+assert metadata["schema_version"] == 1
+
+schema = ConfigSchema()
+schema.define_field("tasks.*.depends", TaskDependency | None)
+schema.define_field("tasks.*.priority", int)
+text = Path("tasks.lclcfg").read_text(encoding="utf-8")
+draft = parse_config_tolerant(text, source_name="tasks.lclcfg", revision="7")
+result = analyze_config(draft, environment=environment, schema=schema)
+position = draft.source.get_position_at
+cursor = position(text.index("TaskState.") + len("TaskState."))
+assert {item.label for item in result.get_completions_at(cursor)} == {
+    "SUCCESS", "FAILURE"
+}
+signature = result.get_signature_at(cursor)
+assert signature and signature.argument_index == 0
+assert any(d.code == "LCL341191" for d in result.diagnostics)
+
+use = position(text.index("prices.require"))
+symbol = result.find_definition_at(use)
+assert symbol and symbol.span and symbol.span.start.line == 1
+references = result.find_references_of(symbol.span.start)
+assert len(references) == 1 and references[0].span.start == use
+
+argument = result.get_context_at(position(text.index("publish_prices")))
+assert argument and argument.syntax.callee_span
+callee = argument.syntax.callee_span
+assert text[callee.start.offset:callee.end.offset] == "dep.task"
+value, = argument.syntax.argument_spans
+assert text[value.start.offset:value.end.offset] == '"publish_prices"'
+```
+
+<!-- /lclang-doc-case -->
+
+The editor can offer the two enum members at the cursor and mark the
+priority string on the next line. The definition of `prices` is in the
+first line. The host decides whether the string argument identifies a task
+in another system.
+
+`find_definition_at(position, *, document_id=0)` returns the selected
+`Symbol`. A host declaration without a source location has a name and type
+but no span. Check the span before jumping. `find_references_of()` returns
+only uses of that exact declaration. Both queries follow bindings across
+import instances, local parameters and overrides.
+
+The full dotted name on the left side of a definition shares one range,
+including its separators. Each segment of a reference has its own range.
+Positions use the original source revision. After an edit, analyze the
+new revision and use its document IDs and positions together.
+
+If a pending file may replace a declaration, the editor can still offer
+its name. The candidate has an unknown type and the reference has no
+jump destination. For an enum, member suggestions return once the
+declaration is known. Analyze again after mapping the target or
+confirming that an optional file is missing.

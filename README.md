@@ -304,7 +304,7 @@ or groups with `#` comments. Qualified leaves infer their prefixes, so explicit
 `FRAME_PROXY` declarations remain supported but are not recommended for an
 ordinary file layout.
 
-### Dependency analysis and runtime inspection
+### Static analysis and editor support
 
 For type checking before evaluation, start with
 [`analyze_expression()`](docs/reference/analysis.md). It accepts a host type
@@ -320,8 +320,13 @@ to include unsaved revisions of other files. For paths that depend on business
 data, [select a target](docs/reference/configuration.md#select-a-dynamic-target)
 for each import or include.
 
-lclang can explain calculated configuration instead of treating it as a black
-box.
+The [configuration editor example](docs/reference/analysis.md#connect-a-configuration-editor)
+shows how to inspect an unfinished call, find the selected definition and
+list its uses across source files.
+
+### Dependency analysis and runtime inspection
+
+Use the dependency graph to plan evaluation and the trace to inspect a run.
 
 - Static analysis classifies eager, conditional, and deferred references.
 - Module and Frame graphs support filtered queries and deterministic

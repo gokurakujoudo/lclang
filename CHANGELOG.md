@@ -4,6 +4,10 @@
 
 ### Configuration editing
 
+- Use `find_definition_at()` and `find_references_of()` on expression or
+  configuration analysis results to follow the selected binding across
+  scopes and imported files. Hosts can use the call and argument ranges
+  to link a string to a business record.
 - `lclang.config.parse_config_tolerant()` reports errors across a draft,
   keeps later definitions available and identifies the field under the cursor.
   Strict parsing and loading retain their existing continuation rules.
