@@ -6,6 +6,8 @@
   inspection, limits, lifecycle, and public import layers.
 - [Host type declarations](host-types.md) explains how to describe bindings,
   members and call signatures before runtime values are available.
+- [Static analysis](analysis.md) shows how to inspect types and diagnostics
+  without executing an expression.
 - [Configuration format and API](configuration.md): `.lclcfg` grammar, sources,
   includes, precedence, origins, diagnostics, and runtime conversion.
 - [Standard and workflow utilities](utilities.md): builtin inventory, standard

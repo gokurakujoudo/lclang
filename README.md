@@ -302,6 +302,10 @@ ordinary file layout.
 
 ### Dependency analysis and runtime inspection
 
+For type checking before evaluation, start with
+[`analyze_expression()`](docs/reference/analysis.md). It accepts a host type
+snapshot and reports inferred types at the original source locations.
+
 lclang can explain calculated configuration instead of treating it as a black
 box.
 

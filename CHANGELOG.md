@@ -14,6 +14,9 @@
 
 ### Host type declarations
 
+- Inspect expression types and references with `analyze_expression()` in
+  `lclang.lang.analysis`. Type queries use the exact source revision.
+
 - Use trusted Python annotations to declare host types and overloaded
   functions. Explicit signatures and members take precedence.
 - Declare host variables, classes, enums, callable signatures and operators in
