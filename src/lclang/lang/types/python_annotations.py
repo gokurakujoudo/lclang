@@ -147,11 +147,13 @@ class AnnotationReader:
     :param references: Opaque declarations filled in by explicit registration.
     :param incomplete: Whether a supported annotation was unavailable.
     :param receiver: Actual owner of a separately registered bound method.
+    :param missing_members: Names of members with unresolved annotations.
     """
 
     references: dict[str, TypeDeclaration] = field(default_factory=dict[str, TypeDeclaration])
     incomplete: bool = False
     receiver: type | None = None
+    missing_members: set[str] = field(default_factory=set[str])
 
     def mark_unknown(self) -> TypeDescriptor:
         """Mark a gap without saving the annotation, exception or default value.

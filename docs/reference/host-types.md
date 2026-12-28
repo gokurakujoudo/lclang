@@ -139,6 +139,8 @@ type has `kind="unknown"`. Check `snapshot.diagnostics` for an
 [`LCL155891` warning](errors.md). A warning identifies the registration
 by name and omits the exception and private data. A derived environment
 can replace the registration without changing the original snapshot.
+Overriding a member clears warnings for that member alone. A binding with
+the same name as a class does not replace its type declaration.
 
 ## Declare a type and expose a name
 

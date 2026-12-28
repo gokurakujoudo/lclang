@@ -1,6 +1,6 @@
 """Collect host type declarations before freezing them for analysis.
 
-Defines ``TypeEnvironment``, ``publish_visible_type``, ``register_annotation`` and ``record_hints``.
+Defines ``TypeEnvironment``.
 """
 
 from collections.abc import Callable, Sequence
@@ -17,11 +17,16 @@ from lclang.lang.types.declaration_validation import (
     require_declaration,
     validate_unique_names,
 )
-from lclang.lang.types.python_annotations import AnnotationReader, is_annotation, read_class_name
+from lclang.lang.types.python_annotations import AnnotationReader, read_class_name
 from lclang.lang.types.python_members import read_declaration
 from lclang.lang.types.python_signatures import read_function
 from lclang.lang.types.type_declaration import MemberSpec, TypeBinding, TypeDeclaration
 from lclang.lang.types.type_descriptor import TypeDescriptor
+from lclang.lang.types.type_registration import (
+    publish_visible_type,
+    record_hints,
+    register_annotation,
+)
 from lclang.lang.types.type_snapshot import TypeSnapshot, collect_unavailable
 
 
@@ -44,7 +49,7 @@ class TypeEnvironment:
         self._declarations: dict[str, TypeDeclaration] = {}
         self._bindings: dict[str, TypeBinding] = {}
         self._inferred: dict[str, TypeDeclaration] = {}
-        self._gaps: set[str] = set()
+        self._gaps = collect_unavailable(self._base)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_type(self, declaration: TypeDeclaration) -> None:
@@ -56,6 +61,7 @@ class TypeEnvironment:
         require_declaration(type(declaration) is TypeDeclaration, "expected a type declaration")
         validate_unique_names((*self._declarations, declaration.name))
         self._declarations[declaration.name] = declaration
+        self._gaps = {s for s in self._gaps if s[0] != declaration.name or s[1] is None}
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_binding(self, binding: TypeBinding) -> None:
@@ -71,6 +77,7 @@ class TypeEnvironment:
         if inherited is not None and inherited.masked:
             binding = replace(binding, masked=True)
         self._bindings[binding.name] = binding
+        self._gaps.discard((binding.name, None))
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_variable(self, name: str, annotation: object, *, description: str = "") -> None:
@@ -161,7 +168,7 @@ class TypeEnvironment:
         name = cls if type(cls) is str else read_class_name(cast(type, cls))
         owner = None if type(cls) is str else cast(type, cls)
         self.define_type(read_declaration(reader, name, "class", owner, members, description))
-        record_hints(self._inferred, self._gaps, name, reader)
+        record_hints(self._inferred, self._gaps, name, reader, declaration=True)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_enum(
@@ -183,6 +190,7 @@ class TypeEnvironment:
         publish_visible_type(
             self._declarations,
             self.define_binding,
+            self._gaps,
             read_declaration(
                 AnnotationReader(),
                 name if enum_type is None else read_class_name(enum_type),
@@ -215,9 +223,10 @@ class TypeEnvironment:
         publish_visible_type(
             self._declarations,
             self.define_binding,
+            self._gaps,
             read_declaration(reader, name, "namespace", namespace_type, members, description),
         )
-        record_hints(self._inferred, self._gaps, name, reader)
+        record_hints(self._inferred, self._gaps, name, reader, declaration=True)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_member(self, owner: str, member: MemberSpec) -> None:
@@ -242,6 +251,7 @@ class TypeEnvironment:
         entries = {m.name: m for m in declaration.members}
         entries[member.name] = member
         self._declarations[owner] = replace(declaration, members=tuple(entries.values()))
+        self._gaps.discard((owner, member.name))
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_SIGNATURE)
     def define_operator(
@@ -267,80 +277,5 @@ class TypeEnvironment:
         return TypeSnapshot(
             {**self._inferred, **self._base.declarations, **self._declarations},
             {**self._base.bindings, **self._bindings},
-            _unavailable=collect_unavailable(
-                self._base, self._declarations, self._bindings, self._gaps
-            ),
+            _unavailable=frozenset(self._gaps),
         )
-
-
-def publish_visible_type(
-    declarations: dict[str, TypeDeclaration],
-    bind: Callable[[TypeBinding], None],
-    declaration: TypeDeclaration,
-    *,
-    alias: str | None = None,
-) -> None:
-    """Validate both tables before publishing an enum or namespace.
-
-    :param declarations: Mutable table of local definitions.
-    :param bind: Binding operation that validates before publishing.
-    :param declaration: Named type to expose.
-    :param alias: Optional visible name for a Python enum.
-    :raises LclValidationError: If either name already exists.
-    """
-    name = declaration.name
-    validate_unique_names((*declarations, name))
-    value = TypeDescriptor(declaration.kind, name=name)
-    bind(
-        TypeBinding(
-            name if alias is None else alias,
-            value,
-            kind=declaration.kind,
-            description=declaration.description,
-        )
-    )
-    declarations[name] = declaration
-
-
-def register_annotation(
-    bind: Callable[[TypeBinding], None],
-    inferred: dict[str, TypeDeclaration],
-    gaps: set[str],
-    name: str,
-    kind: str,
-    annotation: object,
-    description: str,
-) -> None:
-    """Read a type without inspecting any runtime value for the binding.
-
-    :param bind: Registration operation for the resulting binding.
-    :param inferred: Fallback declarations for nominal references.
-    :param gaps: Names whose annotations could not be resolved.
-    :param name: Visible binding name.
-    :param kind: Variable or constant.
-    :param annotation: Manual type descriptor or Python type hint.
-    :param description: Public help text.
-    :raises LclValidationError: If the input is not an annotation.
-    """
-    require_declaration(
-        type(annotation) is TypeDescriptor or is_annotation(annotation),
-        "expected a type annotation",
-    )
-    reader = AnnotationReader()
-    bind(TypeBinding(name, reader.read_type(annotation), kind=kind, description=description))
-    record_hints(inferred, gaps, name, reader)
-
-
-def record_hints(
-    inferred: dict[str, TypeDeclaration], gaps: set[str], name: str, reader: AnnotationReader
-) -> None:
-    """Retain only detached metadata after successful registration.
-
-    :param inferred: Fallback declarations for nominal references.
-    :param gaps: Names with unresolved annotations.
-    :param name: Registered name.
-    :param reader: Hints collected for this registration.
-    """
-    inferred.update(reader.references)
-    if reader.incomplete:
-        gaps.add(name)

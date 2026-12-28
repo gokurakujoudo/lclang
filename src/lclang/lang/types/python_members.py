@@ -114,25 +114,28 @@ def read_members(reader: AnnotationReader, cls: type, skip: set[str]) -> dict[st
     annotations: dict[str, Any] = {}
     for base in bases:
         annotations.update(read_hints(reader, base, base))
-    fields = {
-        name: MemberSpec(name, reader.read_type(value))
-        for name, value in annotations.items()
-        if not name.startswith("_") and name not in skip
-    }
+    fields: dict[str, MemberSpec] = {}
+    for label, hint in annotations.items():
+        if not label.startswith("_") and label not in skip:
+            member = AnnotationReader(reader.references)
+            fields[label] = MemberSpec(label, member.read_type(hint))
+            if member.incomplete:
+                reader.missing_members.add(label)
     for key in type.__dir__(cls):
         name = OPERATORS.get(key, key)
         if name.startswith("_") or name in skip:
             continue
         value: object = getattr_static(cls, key)
+        member = AnnotationReader(reader.references)
         if type(value) is property:
             result = (
-                read_hints(reader, value.fget, cls).get("return", object())
+                read_hints(member, value.fget, cls).get("return", object())
                 if type(value.fget) is FunctionType
                 else object()
             )
-            fields[name] = MemberSpec(name, reader.read_type(result, result=True), kind="property")
+            fields[name] = MemberSpec(name, member.read_type(result, result=True), kind="property")
         elif type(value) in (FunctionType, staticmethod, classmethod):
-            method = read_method(reader, cls, name, value, key in OPERATORS)
+            method = read_method(member, cls, name, value, key in OPERATORS)
             if method.kind == "operator" and name in fields:
                 previous = fields[name].type.signatures
                 combined = TypeDescriptor(
@@ -140,6 +143,12 @@ def read_members(reader: AnnotationReader, cls: type, skip: set[str]) -> dict[st
                 )
                 method = MemberSpec(name, combined, kind="operator")
             fields[name] = method
+        else:
+            continue
+        if key not in OPERATORS:
+            reader.missing_members.discard(name)
+        if member.incomplete:
+            reader.missing_members.add(name)
     return fields
 
 

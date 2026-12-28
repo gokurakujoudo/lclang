@@ -375,4 +375,37 @@ def test_implicit_annotation_warnings_respect_masks_and_inheritance() -> None:
     assert "diagnostics" not in export_type_metadata(snapshot)
     assert TypeEnvironment(base=snapshot).freeze().diagnostics == snapshot.diagnostics
     with pytest.raises(LclValidationError):
-        TypeSnapshot({}, {}, _unavailable=frozenset({"unknown"}))
+        TypeSnapshot({}, {}, _unavailable=frozenset({("unknown", None)}))
+
+
+def test_annotation_warnings_track_the_affected_member_and_table() -> None:
+    """Changing another member or a same-named binding cannot fix an annotation."""
+
+    class Missing:
+        key: Any
+
+    text = TypeDescriptor("named", name="str")
+    fix = MemberSpec("key", text)
+    env = TypeEnvironment()
+    env.define_class(Missing)
+    snapshot = env.freeze()
+    assert len(snapshot.diagnostics) == 1
+    env.define_member("Missing", fix)
+    assert not env.freeze().diagnostics
+    derived = TypeEnvironment(base=snapshot)
+    derived.define_variable("Missing", str)
+    assert derived.freeze().diagnostics == snapshot.diagnostics
+    derived.define_member("Missing", MemberSpec("other", text))
+    assert derived.freeze().diagnostics == snapshot.diagnostics
+    derived.define_member("Missing", fix)
+    assert not derived.freeze().diagnostics
+    unrelated = TypeEnvironment()
+    unrelated.define_variable("Missing", Any)
+    other = TypeEnvironment(base=unrelated.freeze())
+    other.define_class("Missing")
+    assert len(other.freeze().diagnostics) == 1
+    other.define_variable("Missing", str)
+    assert not other.freeze().diagnostics
+    replaced = TypeEnvironment(base=snapshot)
+    replaced.define_class("Missing")
+    assert not replaced.freeze().diagnostics
