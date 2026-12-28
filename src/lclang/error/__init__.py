@@ -14,9 +14,11 @@ Exports ``WorkflowException``, ``EscapeDecodeError``, ``InternalLiteralScanError
 ``LclConfigLifecycleError``, ``LclConfigLimitError``, ``LclConfigSyntaxError``,
 ``LclConfigUsingError``, ``LclConfigVersionError``, ``LclCliError``, ``LclCliUsageError``,
 ``LclWorkflowError``, ``LclLoggerError``, ``LclUtilityError``, ``LclStandardError``,
-``ConfigLoadFrame``, ``DiagnosticValue``, ``EvaluationContextFrame``.
+``ConfigLoadFrame``, ``DiagnosticValue``, ``EvaluationContextFrame``,
+``AnalysisDiagnostic``, ``RelatedLocation`` and ``TextEdit``.
 """
 
+from lclang.error.analysis_diagnostic import AnalysisDiagnostic, TextEdit
 from lclang.error.calendar_exception import (
     CalendarCannotLoadException,
     CalendarLogicException,
@@ -43,7 +45,12 @@ from lclang.error.configuration_exception import (
     LclConfigUsingError,
     LclConfigVersionError,
 )
-from lclang.error.diagnostic_records import ConfigLoadFrame, DiagnosticValue, EvaluationContextFrame
+from lclang.error.diagnostic_records import (
+    ConfigLoadFrame,
+    DiagnosticValue,
+    EvaluationContextFrame,
+    RelatedLocation,
+)
 from lclang.error.diagnostic_rendering import render_error, render_failure
 from lclang.error.exception_base import (
     LclAttributeError,
@@ -128,4 +135,7 @@ __all__ = [
     "ConfigLoadFrame",
     "DiagnosticValue",
     "EvaluationContextFrame",
+    "AnalysisDiagnostic",
+    "RelatedLocation",
+    "TextEdit",
 ]

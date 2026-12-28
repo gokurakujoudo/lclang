@@ -1,6 +1,6 @@
 """Immutable token kinds and source-aware token values.
 
-Defines ``TokenKind``, ``Token``.
+Defines ``TokenKind``, ``Token``, ``CLOSERS`` and ``build_opening_location``.
 """
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from lclang.error import LanguageErrorCode
+from lclang.error import LanguageErrorCode, RelatedLocation
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_constructor
 from lclang.lang.common.source_location import SourceSpan
@@ -84,6 +84,25 @@ class TokenKind(StrEnum):
     # punctuation and stream-boundary tokens.
     NEWLINE = "newline"
     EOF = "end of input"
+
+
+# These unitless grammar token pairs also govern configuration continuation
+# and delimiters inside interpolated strings.
+CLOSERS = {
+    TokenKind.LPAREN: TokenKind.RPAREN,
+    TokenKind.LBRACKET: TokenKind.RBRACKET,
+    TokenKind.LBRACE: TokenKind.RBRACE,
+}
+
+
+def build_opening_location(kind: TokenKind, span: SourceSpan) -> RelatedLocation:
+    """Explain a missing or mismatched closer using only known punctuation.
+
+    :param kind: Kind of the unpaired opening token.
+    :param span: Range of the opening character in the original source.
+    :returns: A detached range naming the expected closing token.
+    """
+    return RelatedLocation(span, f"Opening '{kind}' expects '{CLOSERS[kind]}'.")
 
 
 @guard_constructor(LclValidationError, LanguageErrorCode.E15_TOKEN_CONSTRUCTION_NATIVE_FAILURE)

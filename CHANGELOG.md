@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Related locations and editor diagnostics
+
+- Syntax errors can point back to the opening delimiter when a closer is
+  missing or mismatched. `lclang.error` now exports `RelatedLocation`,
+  `AnalysisDiagnostic` and `TextEdit` for reporting issues and proposing edits
+  without retaining the source text.
+
 ### Host type declarations
 
 - Declare host variables, classes, enums, callable signatures and operators in

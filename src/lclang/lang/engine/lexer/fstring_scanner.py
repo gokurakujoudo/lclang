@@ -16,6 +16,7 @@ from lclang.lang.engine.lexer.fstring_parts import (
 )
 from lclang.lang.engine.lexer.literal_escape import decode_content
 from lclang.lang.engine.lexer.source_character import character_at
+from lclang.lang.engine.lexer.token import CLOSERS, TokenKind
 
 
 @guard_constructor(LclValidationError, LanguageErrorCode.E14_FSTRING_SCANNING_NATIVE_FAILURE)
@@ -45,6 +46,7 @@ class InternalFStringScanner:
         self.triple = text.startswith(self.quote * 3, quote_at)
         self.delimiter = self.quote * (3 if self.triple else 1)
         self.cursor = quote_at + len(self.delimiter)
+        self.openings: list[tuple[TokenKind, int]] = []
 
     @guard_failure(LclSyntaxError, LanguageErrorCode.E14_FSTRING_SCANNING_NATIVE_FAILURE)
     def scan(self) -> FStringMatch:
@@ -56,7 +58,12 @@ class InternalFStringScanner:
            The scanner's cursor remains at the first source offset after the
            closing delimiter.
         """
-        parts = self.internal_parts(top_level=True)
+        try:
+            parts = self.internal_parts(top_level=True)
+        except FStringScanError as error:
+            if self.openings:
+                error.attach_opening_offset(self.openings[-1][1])
+            raise
         return FStringMatch(FStringValue(tuple(parts), self.raw), self.cursor)
 
     def internal_parts(self, *, top_level: bool) -> list[FStringText | FStringField]:
@@ -132,9 +139,9 @@ class InternalFStringScanner:
            Bracket nesting is balanced lexically so braces inside nested
            literals do not terminate the field prematurely.
         """
+        self.openings.append((TokenKind.RBRACE, self.cursor))
         self.cursor += 1
         start = self.cursor
-        stack: list[str] = []
         debug = False
         while self.cursor < len(self.text):
             character = self.text[self.cursor]
@@ -142,23 +149,24 @@ class InternalFStringScanner:
                 self.cursor = self.internal_skip_quoted(self.cursor)
                 continue
             if character in "([{":
-                stack.append({"(": ")", "[": "]", "{": "}"}[character])
+                self.openings.append((CLOSERS[TokenKind(character)], self.cursor))
                 self.cursor += 1
                 continue
-            if stack and character == stack[-1]:
-                stack.pop()
+            expected, opening = self.openings[-1]
+            if opening >= start and character == expected:
+                self.openings.pop()
                 self.cursor += 1
                 continue
-            if character in ")]" and (not stack or character != stack[-1]):
+            if character in ")]":
                 raise FStringScanError(
                     "mismatched delimiter in f-string field",
                     self.cursor + 1,
                     code=LanguageErrorCode.E14_MISMATCHED_DELIMITER_IN_F_STRING_FIELD,
                 )
             is_not_equal = character == "!" and self.text[self.cursor : self.cursor + 2] == "!="
-            if not stack and character in "!:}" and not is_not_equal:
+            if opening < start and character in "!:}" and not is_not_equal:
                 break
-            if not stack and character == "=" and self.internal_is_debug_equal(start):
+            if opening < start and character == "=" and self.internal_is_debug_equal(start):
                 debug = True
                 break
             if character == "\\":
@@ -200,6 +208,7 @@ class InternalFStringScanner:
                 end,
                 code=LanguageErrorCode.E14_UNTERMINATED_F_STRING_FIELD,
             )
+        self.openings.pop()
         return FStringField(
             expression, conversion, format_spec, debug, expression_offset=expression_offset
         )

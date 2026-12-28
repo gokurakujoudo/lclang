@@ -1,0 +1,79 @@
+"""Precise related locations without changing primary expression diagnostics."""
+
+from copy import copy
+
+import pytest
+
+from lclang.error import FStringScanError, InternalLiteralScanError, LclSyntaxError
+from lclang.lang import SourceIndex, parse_expression
+
+
+@pytest.mark.parametrize(
+    ("text", "opening", "closer", "code"),
+    [
+        ('([1, "])", # [\r\n2)', "[", "]", "LCL121414"),
+        ("f([1], {'x': [1, 2]}]", "(", ")", "LCL121414"),
+        ("[{'k': (1, 2)]", "{", "}", "LCL121414"),
+        ("f([1,", "[", "]", "LCL121491"),
+        ("[1, 2", "[", "]", "LCL121414"),
+        ("obj[1:2", "[", "]", "LCL121414"),
+        ("f(", "(", ")", "LCL121491"),
+        ("[1,}", "[", "]", "LCL121491"),
+    ],
+)
+def test_nearest_opening(text: str, opening: str, closer: str, code: str) -> None:
+    """Only consumed, unpaired delimiters count, regardless of text and comments."""
+    with pytest.raises(LclSyntaxError) as caught:
+        parse_expression(text)
+    error = caught.value
+    assert error.code == code
+    assert error.span is not None and error.span.end.offset == len(text)
+    (location,) = error.related_locations
+    index = SourceIndex(text)
+    offset = text.index(opening)
+    assert location.span.start == index.get_position_at(offset)
+    assert location.span.end == index.get_position_at(offset + 1)
+    assert location.span.snapshot is None
+    assert opening in location.message and closer in location.message
+
+
+@pytest.mark.parametrize("text", [")", "x +", "f(a=)", "[x + ]", "f(+*)", 'f"{a!b}"', 'f"}"'])
+def test_unrelated_failures_have_no_opening(text: str) -> None:
+    """Do not suggest that a balanced call needs another closing parenthesis."""
+    with pytest.raises(LclSyntaxError) as caught:
+        parse_expression(text)
+    assert caught.value.related_locations == ()
+
+
+@pytest.mark.parametrize(
+    ("text", "opening", "code"),
+    [
+        ('f"{[1)}"', "[", "LCL114496"),
+        ('f"{[1}"', "[", "LCL114492"),
+        ('f"{[1', "[", "LCL114499"),
+        ('f"{[', "[", "LCL114499"),
+        ('f"{day"', "{", "LCL114492"),
+        ('f"{day:', "{", "LCL114491"),
+        ('f"{day:{[width)}}"', "[", "LCL114496"),
+        ('f"""😀\r\n{obj(1]}"""', "(", "LCL114496"),
+        ("f\"{f'{[1)}'}\"", "[", "LCL126491"),
+        ('f"{[1 2]}"', "[", "LCL126491"),
+    ],
+)
+def test_fstring_field_locations(text: str, opening: str, code: str) -> None:
+    """The enclosing string still owns the error while a field names its own opener."""
+    with pytest.raises(LclSyntaxError) as caught:
+        parse_expression(text)
+    error = caught.value
+    assert error.code == code and error.span is not None
+    assert error.span.start.offset == 0
+    (location,) = error.related_locations
+    start = text.index(opening)
+    assert location.span.start == SourceIndex(text).get_position_at(start)
+    assert location.span.end.offset == start + 1
+    assert str(error).count("Related:") == 1
+    if isinstance(error.__cause__, InternalLiteralScanError):
+        assert copy(error.__cause__).opening_offset == start
+        original = error.__cause__.__cause__
+        assert isinstance(original, FStringScanError)
+        assert copy(original).opening_offset == start

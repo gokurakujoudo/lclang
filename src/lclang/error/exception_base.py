@@ -15,7 +15,11 @@ from lclang.error.codes.e0_general_error_code import GeneralErrorCode
 from lclang.error.mask_scope import ACTIVE_MASKED_VALUE
 
 if TYPE_CHECKING:
-    from lclang.error.diagnostic_records import ConfigLoadFrame, EvaluationContextFrame
+    from lclang.error.diagnostic_records import (
+        ConfigLoadFrame,
+        EvaluationContextFrame,
+        RelatedLocation,
+    )
     from lclang.lang.common.source_location import SourceSpan
 
 
@@ -59,6 +63,7 @@ class LclError(Exception, metaclass=ErrorType):
     :param variable_stack: Ordered definition owners active at failure time.
     :param config_stack: Immutable file-introduction frames, outermost first.
     :param evaluation_context: Detached active expression and used-value snapshots.
+    :param related_locations: Detached source ranges that explain the failure.
     :ivar binding_names: Conflicting declaration names, or an empty tuple.
     :ivar verbose_failure_id: Optional process-local correlation ID assigned by tracing.
     :raises LclValidationError: If *variable_stack* is not a tuple of strings.
@@ -79,6 +84,7 @@ class LclError(Exception, metaclass=ErrorType):
         variable_stack: tuple[str, ...] = (),
         config_stack: tuple[ConfigLoadFrame, ...] = (),
         evaluation_context: tuple[EvaluationContextFrame, ...] = (),
+        related_locations: tuple[RelatedLocation, ...] = (),
     ) -> None:
         """Create a structured error.
 
@@ -88,12 +94,14 @@ class LclError(Exception, metaclass=ErrorType):
         :param variable_stack: Ordered definition owners active at failure time.
         :param config_stack: Immutable file-introduction frames, outermost first.
         :param evaluation_context: Detached active expression and used-value snapshots.
+        :param related_locations: Detached source ranges that explain the failure.
         :raises LclValidationError: If *variable_stack* is not a tuple of strings.
         :raises LclValidationError: If the message, code, or a variable name is empty.
         """
         from lclang.error.diagnostic_records import (
             ConfigLoadFrame,
             EvaluationContextFrame,
+            RelatedLocation,
             validate_record_tuple,
         )
 
@@ -112,6 +120,7 @@ class LclError(Exception, metaclass=ErrorType):
                 )
         validate_record_tuple(config_stack, ConfigLoadFrame, "config stack")
         validate_record_tuple(evaluation_context, EvaluationContextFrame, "evaluation context")
+        validate_record_tuple(related_locations, RelatedLocation, "related locations")
         if not message:
             raise LclValidationError(
                 "LCL error message cannot be empty", code=GeneralErrorCode.E11_MESSAGE_EMPTY
@@ -138,6 +147,7 @@ class LclError(Exception, metaclass=ErrorType):
         self.variable_stack = variable_stack
         self.config_stack = config_stack
         self.evaluation_context = evaluation_context
+        self.related_locations = related_locations
         self.masked = ACTIVE_MASKED_VALUE.get()
         self.native_cause: str | None = None
         self.binding_names: tuple[str, ...] = ()
@@ -307,6 +317,7 @@ def copy_diagnostic_context(source: LclError, target: LclError) -> None:
     target.variable_stack = source.variable_stack
     target.config_stack = source.config_stack
     target.evaluation_context = source.evaluation_context
+    target.related_locations = source.related_locations
     target.masked = source.masked
     target.native_cause = source.native_cause
     target.binding_names = source.binding_names
