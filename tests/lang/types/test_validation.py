@@ -22,6 +22,19 @@ from lclang.lang.types import (
 TEXT = TypeDescriptor("named", name="str")
 
 
+def test_enum_class_reference_requires_a_compatible_declaration() -> None:
+    """Only a class reference can describe an enum class object."""
+    namespace = {"State": TypeDeclaration("State", "namespace")}
+    states = {"State": TypeDeclaration("State", "enum")}
+    classes = {"cls": TypeBinding("cls", TypeDescriptor("class", name="State"))}
+    instances = {"x": TypeBinding("x", TypeDescriptor("instance", name="State"))}
+    with pytest.raises(LclValidationError):
+        TypeSnapshot(namespace, classes)
+    with pytest.raises(LclValidationError):
+        TypeSnapshot(states, instances)
+    assert TypeSnapshot(states, classes).bindings["cls"].type.kind == "class"
+
+
 def test_deferred_callable_annotations_resolve_without_a_custom_namespace() -> None:
     """A host can inspect recursive declarations through normal Python type hints."""
     assert get_args(get_type_hints(TypeDescriptor)["signatures"]) == (CallableSignature,)

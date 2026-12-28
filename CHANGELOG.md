@@ -7,6 +7,9 @@
 - `lclang.config.parse_config_tolerant()` reports errors across a draft,
   keeps later definitions available and identifies the field under the cursor.
   Strict parsing and loading retain their existing continuation rules.
+- `lclang.config.analyze_config()` checks the final value of each field
+  against a host-defined `ConfigSchema`. It resolves forward references and
+  reports mismatches at the original source locations without running the draft.
 
 ### Expression editing
 

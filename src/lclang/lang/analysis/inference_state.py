@@ -1,9 +1,9 @@
 """Per-analysis type evidence for syntax nodes and lexical bindings.
 
-Defines ``describe_type``, ``InferenceState``.
+Defines ``describe_type``, ``iter_type_labels``, ``InferenceState``.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from typing import Literal
 
@@ -18,6 +18,36 @@ from lclang.lang.ast import LclAstNode
 from lclang.lang.common.source_location import SourceSpan
 from lclang.lang.types import MemberSpec, TypeDeclaration, TypeDescriptor
 
+# Limits for human-readable labels, in nested components and Unicode code
+# points. Stop before expanding repeated subtrees into unreadable messages.
+TYPE_LABEL_DEPTH = 32
+TYPE_LABEL_LENGTH = 512
+
+
+def iter_type_labels(value: TypeDescriptor, depth: int) -> Iterator[str]:
+    """Yield only the requested prefix of a structural type.
+
+    :param value: Detached type, possibly sharing a subtree in several positions.
+    :param depth: Number of enclosing type constructors.
+    :returns: Labels and punctuation in display order.
+    """
+    if depth >= TYPE_LABEL_DEPTH:
+        yield "…"
+    elif value.kind in ("union", "generic"):
+        generic = value.kind == "generic"
+        if generic:
+            yield f"{value.name}["
+        for index, arg in enumerate(value.args):
+            if index:
+                yield ", " if generic else " | "
+            yield from iter_type_labels(arg, depth + 1)
+        if generic:
+            yield "]"
+    elif value.kind == "class":
+        yield f"type[{value.name}]"
+    else:
+        yield value.name or {"unknown": "Unknown", "none": "None"}.get(value.kind, value.kind)
+
 
 def describe_type(value: TypeDescriptor) -> str:
     """Display a structural type without source text or runtime values.
@@ -25,11 +55,15 @@ def describe_type(value: TypeDescriptor) -> str:
     :param value: Type to explain.
     :returns: Compact type label for diagnostics.
     """
-    if value.kind == "union":
-        return " | ".join(describe_type(arg) for arg in value.args)
-    if value.kind == "generic":
-        return f"{value.name}[{', '.join(describe_type(arg) for arg in value.args)}]"
-    return value.name or {"unknown": "Unknown", "none": "None"}.get(value.kind, value.kind)
+    parts: list[str] = []
+    remaining = TYPE_LABEL_LENGTH
+    for label in iter_type_labels(value, 0):
+        if len(label) > remaining:
+            parts.append(label[:remaining])
+            return "".join(parts)[:-1] + "…"
+        parts.append(label)
+        remaining -= len(label)
+    return "".join(parts)
 
 
 class InferenceState:
@@ -51,6 +85,7 @@ class InferenceState:
         self.options = options
         self.declarations = declarations
         self.document_id = scope.document.document_id
+        self.deferred_accesses: set[int] = set()
         self.symbols = list(scope.symbols)
         self.references = dict(scope.node_references)
         self.member_ids: dict[tuple[str, str], int] = {}

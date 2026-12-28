@@ -232,9 +232,9 @@ class AnnotationReader:
             )
         kind = "enum" if issubclass(cls, Enum) else "class"
         self.references[name] = TypeDeclaration(name, kind)
-        if kind == "class" and not as_class:
-            kind = "instance"
-        return TypeDescriptor(kind, name=name)
+        if as_class:
+            return TypeDescriptor("class", name=name)
+        return TypeDescriptor("instance" if kind == "class" else kind, name=name)
 
     def read_callable(self, arguments: object, result: object) -> TypeDescriptor:
         """Build a positional signature from a Callable annotation.

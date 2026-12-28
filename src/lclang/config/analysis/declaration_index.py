@@ -7,7 +7,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from lclang.config.config_document import ConfigDefinition, ConfigDocument
+from lclang.config.config_document import ConfigDefinition, ConfigDocument, ConfigImport
+from lclang.config.tolerant_parser import ConfigFragment
 from lclang.lang.analysis.scope_resolution import ScopeResolver
 from lclang.lang.analysis.symbols import Symbol, SymbolIndex
 from lclang.lang.ast import LclAstNode, LclFunction
@@ -78,6 +79,8 @@ def index_config(
     standard_types: TypeSnapshot | None = None,
     parent_id: int | None = None,
     introduction_span: SourceSpan | None = None,
+    fragments: tuple[ConfigFragment, ...] = (),
+    include_import_aliases: bool = False,
 ) -> DeclarationIndex:
     """Collect all local definitions, then resolve every use against the final names.
 
@@ -91,6 +94,8 @@ def index_config(
     :param standard_types: Optional default binding catalog.
     :param parent_id: Introducing document instance, if any.
     :param introduction_span: Source range of the introduction in the parent.
+    :param fragments: Partial definitions with reliable names and usable expressions.
+    :param include_import_aliases: Keep source namespaces whose targets are still open.
     :returns: Declaration history, selected definitions and their expression scopes.
     """
     resolver = ScopeResolver(
@@ -111,8 +116,31 @@ def index_config(
         sites.append(site)
         effective[declaration.name] = site
 
-    resolver.select_bindings({name: site.symbol for name, site in effective.items()})
-    roots = tuple(site.expression for site in sites)
+    bindings = {name: site.symbol for name, site in effective.items()}
+    for fragment in fragments:
+        name = fragment.name
+        start = fragment.span.start.offset
+        segments = resolver.get_name_spans(start, fragment.span.end.offset)
+        location = SourceSpan(document.origin, segments[0].start, segments[name.count(".")].end)
+        provisional = resolver.add_symbol(name, "incomplete", location, fragment.masked)
+        previous = effective.get(name)
+        if previous is None or previous.name_spans[0].start.offset < start:
+            bindings[name] = provisional
+            effective.pop(name, None)
+    if include_import_aliases:
+        for directive in document.declarations:
+            if isinstance(directive, ConfigImport) and directive.alias not in bindings:
+                alias = directive.alias
+                segments = resolver.get_name_spans(
+                    directive.span.start.offset, directive.span.end.offset
+                )
+                first = segments[-1 - alias.count(".")]
+                location = SourceSpan(document.origin, first.start, segments[-1].end)
+                bindings[alias] = resolver.add_symbol(alias, "proxy", location)
+    resolver.select_bindings(bindings)
+    roots = tuple(site.expression for site in sites) + tuple(
+        node for fragment in fragments for node in fragment.fragments
+    )
     for root in roots:
         resolver.visit(root, {})
     return DeclarationIndex(resolver.freeze(roots), tuple(sites), MappingProxyType(effective))
