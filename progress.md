@@ -11,6 +11,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
 
 ## Language
 
+- Python annotation import for trusted functions, classes, namespaces and
+  enums, with explicit member and signature overrides.
 - Manual host type declarations, overloads, operators and immutable type snapshots
   in `lclang.lang.types`.
 - Versioned JSON metadata for editors through `export_type_metadata()`, with

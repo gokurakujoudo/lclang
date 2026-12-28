@@ -132,6 +132,7 @@ class LanguageErrorCode(StrEnum):
     E41_UNSUPPORTED_AST_NODE = "LCL141192"
     E41_CALL_CONTAINS_AN_UNSUPPORTED_ARGUMENT_NODE = "LCL141193"
     E41_SOURCE_PRINTING_NATIVE_FAILURE = "LCL141890"
+    E55_ANNOTATION_UNAVAILABLE = "LCL155891"
 
 
 # Unitless export names expose this reviewed error vocabulary.

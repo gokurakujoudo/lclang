@@ -14,6 +14,8 @@
 
 ### Host type declarations
 
+- Use trusted Python annotations to declare host types and overloaded
+  functions. Explicit signatures and members take precedence.
 - Declare host variables, classes, enums, callable signatures and operators in
   `lclang.lang.types`. Freeze the declarations for reuse without runtime values.
 - Share a frozen type catalog with an editor using `export_type_metadata()`.
