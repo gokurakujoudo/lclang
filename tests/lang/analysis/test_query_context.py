@@ -62,6 +62,8 @@ def make_catalog() -> TypeEnvironment:
     env.define_variable("tasks.nav.item", TEXT)
     env.define_variable("tasks.nav.limit", INTEGER)
     env.define_binding(TypeBinding("secret", TEXT, masked=True))
+    env.define_binding(TypeBinding("hidden", PRICE, masked=True))
+    env.define_binding(TypeBinding("token", call, kind="function", masked=True))
     env.define_function(
         "pack",
         signatures=(
@@ -191,6 +193,44 @@ def test_visible_symbols_and_document_ids() -> None:
 
 
 @pytest.mark.parametrize(
+    "source",
+    [
+        "hidden.¦",
+        "hidden.require(TaskState.SUCCESS).¦",
+        "token(TaskState.ERROR).¦",
+        "[hidden][0].¦",
+    ],
+)
+def test_masked_receivers_never_publish_members(source: str) -> None:
+    """A derived value of a masked binding carries no completion metadata."""
+    index, cursor = query(source)
+    assert cursor and cursor.context.receiver_type is None
+    assert not get_completions(index, cursor)
+
+
+@pytest.mark.parametrize("source", ["token(¦", "token(¦TaskState.ERROR)", "hidden.require(¦"])
+def test_masked_callees_do_not_publish_signatures(source: str) -> None:
+    """The masks cover labels and argument expectations on complete and partial calls."""
+    index, cursor = query(source)
+    assert cursor and cursor.context.signature is None and cursor.context.expected_type is None
+    assert all(c.kind != "keyword" for c in get_completions(index, cursor))
+
+
+def test_masked_spelling_is_still_available_for_a_distinct_local() -> None:
+    """Resolve privacy by declaration identity so a new local can shadow a hidden name."""
+    index, cursor = query("[hidden.¦ for hidden in [prices]]")
+    assert cursor and cursor.context.receiver_type == PRICE
+    assert [c.label for c in get_completions(index, cursor)] == ["require"]
+
+
+@pytest.mark.parametrize("receiver", ["tasks . nav", "(tasks.nav)", "tasks?.nav", "tasks['nav']"])
+def test_proxy_receiver_keeps_its_resolved_path(receiver: str) -> None:
+    """Different valid spellings of a scope proxy offer the same child bindings."""
+    index, cursor = query(receiver + ".¦")
+    assert [item.label for item in get_completions(index, cursor)] == ["item", "limit"]
+
+
+@pytest.mark.parametrize(
     ("text", "available"),
     [
         ("calc(¦", ["value=", "offset="]),
@@ -306,6 +346,70 @@ def test_imported_root_is_visible_inside_a_partial_loop_source() -> None:
     infer_fragments(state, roots, iterations)
     assert not state.diagnostics and state.read(roots[0]) == PRICE
     assert state.scope.resolve_node(roots[-1]) == items
+
+
+@pytest.mark.parametrize(
+    ("source", "kind"),
+    [
+        ("with opaque as prices: prices.¦", "with"),
+        ("with opaque, value as prices: prices.¦", "with"),
+        ("try: opaque except value as prices: prices.¦", "except"),
+    ],
+)
+def test_context_and_exception_bindings_shadow_globals(source: str, kind: str) -> None:
+    """Preserve lexical aliases even when the body is incomplete."""
+    index, cursor = query(source)
+    assert cursor and cursor.context.receiver_type == UNKNOWN
+    assert [s.kind for s in cursor.context.visible_symbols if s.name == "prices"] == [kind]
+    assert not get_completions(index, cursor)
+
+
+@pytest.mark.parametrize(
+    "source", ["try: opaque except value: prices.¦", "try: opaque except: prices.¦"]
+)
+def test_without_exception_target_the_outer_scope_stays_visible(source: str) -> None:
+    """An unbound handler cannot hide a surrounding declaration."""
+    index, cursor = query(source)
+    assert [c.label for c in get_completions(index, cursor)] == ["require"]
+
+
+def test_recovered_iteration_target_stops_before_the_closing_bracket() -> None:
+    """A comma or closer after the filter lies outside the loop."""
+    _, cursor = query("[v for v in [prices] if v.]¦")
+    assert cursor and all(s.name != "v" for s in cursor.context.visible_symbols)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "calc(**{'value':'x'}, ¦",
+        "calc(*('x',), ¦",
+        "calc(*['x'], ¦",
+        "calc(**{'value':'x'}, ¦)",
+        "calc(*('x',), ¦)",
+    ],
+)
+def test_completed_spreads_consume_the_corresponding_keywords(source: str) -> None:
+    """A supplied unpacked item has the same binding before and after the closer."""
+    index, cursor = query(source)
+    assert [c.insert_text for c in get_completions(index, cursor) if c.kind == "keyword"] == [
+        "offset="
+    ]
+
+
+def test_following_spread_does_not_move_the_active_slot() -> None:
+    """Expanding an argument to the right cannot change the cursor's parameter."""
+    _, cursor = query("calc(¦value, *(), ")
+    assert cursor and cursor.context.expected_type == TEXT
+    assert cursor.context.signature and cursor.context.signature.argument_index == 0
+
+
+def test_string_text_suppresses_edits_but_an_interpolation_retains_members() -> None:
+    """Only expression regions within an f-string accept ordinary suggestions."""
+    _, literal = query('f"market ¦"')
+    assert literal is None
+    index, field = query('f"{prices.¦}"')
+    assert [c.label for c in get_completions(index, field)] == ["require"]
 
 
 @pytest.mark.parametrize(

@@ -1,5 +1,8 @@
 """Match typed configuration headers and public scalar suggestions."""
 
+import pytest
+
+from lclang.config import parse_config
 from lclang.config.tolerant_parser import parse_config_tolerant
 from lclang.lang.analysis.completions import Cursor, find_cursor, get_completions
 from lclang.lang.analysis.query_index import FieldHint, QueryIndex, freeze_query_index
@@ -73,3 +76,27 @@ def test_unknown_path_and_nested_call_keep_separate_expectations() -> None:
         index, cursor = find_field_cursor(source)
         assert cursor.context.expected_type is None
         assert not get_completions(index, cursor)
+
+
+def test_edit_locations_retain_no_source_snapshot() -> None:
+    """A field edit must not carry the preceding private definition's source."""
+    index, cursor = find_field_cursor("credentials!: 'private-token'\n\ntasks.nav.¦")
+    candidates = get_completions(index, cursor)
+    assert candidates
+    assert all(
+        c.replacement_span.snapshot is None and c.replacement_span.start.line == 3
+        for c in candidates
+    )
+
+
+@pytest.mark.parametrize("value", ["'hi¦'", '"h¦i"', "12¦3", "Tr¦ue"])
+def test_registered_literals_replace_the_entire_scalar(value: str) -> None:
+    """Applying a literal suggestion never produces nested quotes or split numbers."""
+    marked = "tasks.nav.priority: " + value
+    index, cursor = find_field_cursor(marked)
+    first = get_completions(index, cursor)[0]
+    original = marked.replace("¦", "")
+    span = first.replacement_span
+    edited = original[: span.start.offset] + first.insert_text + original[span.end.offset :]
+    assert edited == "tasks.nav.priority: 'high'"
+    assert parse_config(edited).declarations

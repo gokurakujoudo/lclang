@@ -1,7 +1,7 @@
 """Freeze editor evidence without retaining a solver, runtime values or a mutable schema.
 
-Defines ``Range``, ``get_range``, ``FieldHint``, ``BoundCall``, ``QueryIndex``
-and ``freeze_query_index``.
+Defines ``Range``, ``Slot``, ``get_range``, ``FieldHint``, ``BoundCall``, ``QueryIndex``,
+``collect_spreads``, ``find_masked_expressions`` and ``freeze_query_index``.
 """
 
 from collections.abc import Mapping, Sequence
@@ -9,13 +9,17 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from lclang.lang.analysis.analysis_document import TypedExpression
+from lclang.lang.analysis.argument_binding import CallInputs, expand_keywords, expand_positional
 from lclang.lang.analysis.call_results import CallResolution
 from lclang.lang.analysis.symbols import Symbol, SymbolIndex
+from lclang.lang.analysis.type_compatibility import UNKNOWN
+from lclang.lang.ast import LclAstNode, LclDict, LclList, LclTuple
 from lclang.lang.common.source_location import SourceSpan
 from lclang.lang.types import CallableSignature, TypeDeclaration, TypeDescriptor
 from lclang.lang.types.declaration_validation import Scalar
 
 type Range = tuple[int, int]
+type Slot = tuple[Range, str | None]
 
 
 def get_range(span: SourceSpan) -> Range:
@@ -65,6 +69,8 @@ class QueryIndex:
 
     :param document_id: Analysis-local document number.
     :param bindings: Effective paths in the document's visible namespace.
+    :param paths: Local spellings of resolved receiver symbols by expression range.
+    :param spreads: Expanded arguments of incomplete calls keyed by their operand ranges.
     :param locals: Lexical declarations and their visible offset intervals.
     :param types: Inferred types at exact expression ranges.
     :param expected: Parameter and field expectations by expression range.
@@ -76,6 +82,8 @@ class QueryIndex:
 
     document_id: int
     bindings: Mapping[str, Symbol]
+    paths: Mapping[Range, str]
+    spreads: Mapping[Range, tuple[Slot, ...]]
     locals: tuple[tuple[Symbol, tuple[Range, ...]], ...]
     types: Mapping[Range, TypeDescriptor]
     expected: Mapping[Range, TypeDescriptor]
@@ -95,6 +103,73 @@ class QueryIndex:
             if any(start <= offset <= end for start, end in ranges):
                 visible[symbol.name] = symbol
         return tuple(visible.values())
+
+
+def find_masked_expressions(scope: SymbolIndex) -> set[int]:
+    """Suppress editor metadata for private bindings and expressions derived from them.
+
+    :param scope: Lexical bindings with globally unique symbol identities.
+    :returns: Syntax identities to omit when freezing types and call evidence.
+    """
+    private = {
+        symbol.symbol_id
+        for symbol in scope.bindings.values()
+        if symbol.qualified_name in scope.masked_names
+    }
+    masked: set[int] = set()
+    if private:
+        for root in scope.roots:
+            for node in reversed(tuple(root.walk())):
+                symbol = scope.resolve_node(node)
+                if (symbol and symbol.symbol_id in private) or any(
+                    id(child) in masked for child in node.children()
+                ):
+                    masked.add(id(node))
+    return masked
+
+
+def collect_spreads(
+    roots: Sequence[LclAstNode], types: Mapping[Range, TypeDescriptor]
+) -> dict[Range, tuple[Slot, ...]]:
+    """Use the regular call binder on complete operands of recovered star arguments.
+
+    :param roots: Semantic fragments belonging to this physical document.
+    :param types: Public expression types, excluding masked operands.
+    :returns: Exact supplied slots for each statically expandable argument.
+    """
+
+    def read(node: LclAstNode) -> TypeDescriptor:
+        """Read a type without revisiting the expression.
+
+        :param node: Supplied argument or nested display item.
+        :returns: Static evidence for the item.
+        """
+        return types.get(get_range(node.span), UNKNOWN)
+
+    result: dict[Range, tuple[Slot, ...]] = {}
+    for node in roots:
+        location = get_range(node.span)
+        snapshot = node.span.snapshot
+        if snapshot is None or location not in types:
+            continue
+        end = location[0]
+        while end and snapshot.text[end - 1].isspace():
+            end -= 1
+        if not end or snapshot.text[end - 1] != "*":
+            continue
+        inputs = CallInputs()
+        if isinstance(node, LclDict) and snapshot.text[end - 2 : end] == "**":
+            expand_keywords(inputs, 0, node, read)
+            result[location] = tuple(
+                (get_range(arg.node.span), arg.name) for arg in inputs.keywords
+            )
+        elif isinstance(node, (LclList, LclTuple)) or read(node).name == "tuple":
+            expand_positional(inputs, 0, node, read)
+            result[location] = tuple(
+                (get_range(arg.node.span), None) if arg else (location, "*")
+                for arg in inputs.positional
+            )
+    return result
 
 
 def freeze_query_index(
@@ -136,14 +211,23 @@ def freeze_query_index(
         if symbols[key].document_id == document_id
     )
     types: dict[Range, TypeDescriptor] = {}
+    paths: dict[Range, str] = {}
+    visible = {symbol.symbol_id: name for name, symbol in names.items()}
+    masked = find_masked_expressions(scope)
+    private_arguments = {
+        id(arg.value) for key, call in calls.items() if key in masked for arg in call.arguments
+    }
     expected: dict[Range, TypeDescriptor] = {}
     resolved: dict[Range, BoundCall] = {}
     for key, expression in expressions.items():
-        if expression.document_id != document_id:
+        if expression.document_id != document_id or key in masked:
             continue
         location = get_range(expression.span)
+        symbol = scope.node_symbols.get(key)
+        if symbol and symbol.symbol_id in visible:
+            paths[location] = visible[symbol.symbol_id]
         types[location] = expression.type
-        if key in expected_types:
+        if key in expected_types and key not in private_arguments:
             expected[location] = expected_types[key]
         if key in calls:
             value = calls[key]
@@ -155,6 +239,17 @@ def freeze_query_index(
     return QueryIndex(
         document_id,
         MappingProxyType(names),
+        MappingProxyType(paths),
+        MappingProxyType(
+            collect_spreads(
+                tuple(
+                    root
+                    for root in scope.roots
+                    if id(root) in expressions and expressions[id(root)].document_id == document_id
+                ),
+                types,
+            )
+        ),
         local,
         MappingProxyType(types),
         MappingProxyType(expected),

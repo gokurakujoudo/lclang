@@ -78,3 +78,14 @@ def test_incomplete_iterable_does_not_bind_the_source_or_hide_real_errors() -> N
     assert issue.code == "LCL151311" and issue.span and issue.span.start.offset == 15
     (target,) = [s for s in state.symbols if s.kind == "comprehension"]
     assert target.type == UNKNOWN
+
+
+@pytest.mark.parametrize("body", ["with 1 as local: local.", "try: 1 except 2 as local: local."])
+def test_context_and_exception_aliases_preserve_declaration_locations(body: str) -> None:
+    """The identifier after as has one use in the unfinished body."""
+    state = resolve_partial("x: " + body)
+    assert not state.diagnostics
+    (reference,) = state.references.values()
+    assert reference.name == "local" and reference.symbol_id is not None
+    symbol = state.symbols[reference.symbol_id]
+    assert symbol.span and symbol.span.start.offset == body.index("local") + 3

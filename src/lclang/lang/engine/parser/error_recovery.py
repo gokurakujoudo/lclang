@@ -113,7 +113,15 @@ def prepare_repairs(stream: tuple[Token, ...], repairs: dict[int, SyntaxNode]) -
                 )
         if kind in CLOSERS:
             closers.append(CLOSERS[kind])
-        elif kind is TokenKind.EQUAL and closers and closers[-1] is TokenKind.RPAREN:
+        elif (
+            (
+                kind is TokenKind.EQUAL
+                or kind is TokenKind.DOUBLE_STAR
+                and previous in (TokenKind.LPAREN, TokenKind.COMMA)
+            )
+            and closers
+            and closers[-1] is TokenKind.RPAREN
+        ):
             named.add(len(closers))
         elif kind in CLOSERS.values() and closers:
             named.discard(len(closers))

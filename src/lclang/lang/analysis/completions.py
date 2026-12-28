@@ -4,8 +4,9 @@ Defines ``Cursor``, ``get_name_type``, ``find_cursor``, ``complete_members``, ``
 ``complete_names`` and ``get_completions``.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from lclang.error.diagnostic_records import detach_diagnostic_span
 from lclang.lang.analysis.analysis_context import AnalysisContext, Completion
 from lclang.lang.analysis.field_completions import (
     complete_fields,
@@ -13,14 +14,14 @@ from lclang.lang.analysis.field_completions import (
     find_field,
     get_field_prefix,
 )
-from lclang.lang.analysis.member_resolution import resolve_member
+from lclang.lang.analysis.member_resolution import substitute_type
 from lclang.lang.analysis.query_index import FieldHint, QueryIndex, get_range
 from lclang.lang.analysis.signature_help import get_call_hints
 from lclang.lang.analysis.symbols import Symbol
 from lclang.lang.analysis.type_compatibility import get_alternatives, make_union
 from lclang.lang.common.source_location import SourcePosition, SourceSpan
 from lclang.lang.engine.parser.tolerant_parse_result import TolerantParseResult
-from lclang.lang.types import ParameterSpec, TypeDescriptor
+from lclang.lang.types import MemberSpec, ParameterSpec, TypeDescriptor
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,11 +67,16 @@ def find_cursor(
     :raises LclValidationError: If the position disagrees with the source.
     """
     context = syntax.get_context_at(position)
-    if context is None:
+    if context is None or context.node.kind == "string_text":
         return None
     text = syntax.source.text
     visible = index.get_visible(position.offset)
     prefix = text[context.replacement_span.start.offset : position.offset]
+    replacement = context.replacement_span
+    if context.node.kind == "constant":
+        replacement = context.node.span
+        prefix = ""
+    context = replace(context, replacement_span=detach_diagnostic_span(replacement))
     header = get_field_prefix(context, text)
     field = find_field(index, context.assignment_target) if header is None else None
     call = get_call_hints(index, context, text)
@@ -78,7 +84,7 @@ def find_cursor(
     receiver_type = None
     if context.receiver_span is not None and header is None:
         start, end = get_range(context.receiver_span)
-        receiver = text[start:end]
+        receiver = index.paths.get((start, end), text[start:end])
         receiver_type = index.types.get((start, end))
         if receiver_type is None:
             receiver_type = next((get_name_type(s) for s in visible if s.name == receiver), None)
@@ -97,31 +103,40 @@ def find_cursor(
 
 
 def complete_members(
-    index: QueryIndex, receiver: TypeDescriptor, replacement: SourceSpan
+    index: QueryIndex, receiver: TypeDescriptor, replacement: SourceSpan, prefix: str
 ) -> tuple[Completion, ...]:
     """Project declared members onto a concrete receiver, including generic arguments.
 
     :param index: Nominal type declarations.
     :param receiver: Type before the dot or safe-access operator.
     :param replacement: Range of the member identifier.
+    :param prefix: Already typed portion of the member name.
     :returns: Members shared across known non-null receiver alternatives.
     """
     alternatives = [t for t in get_alternatives(receiver) if t.kind not in ("none", "unknown")]
     if not alternatives:
         return ()
-    first = index.declarations.get(str(alternatives[0].name))
-    if first is None:
-        return ()
+    tables: list[tuple[dict[str, MemberSpec], dict[str, TypeDescriptor], TypeDescriptor]] = []
+    for option in alternatives:
+        declaration = index.declarations.get(str(option.name))
+        if declaration is None:
+            return ()
+        candidates = {m.name: m for m in declaration.members if m.name.startswith(prefix)}
+        mapping = {
+            str(v.name): a for v, a in zip(declaration.type_parameters, option.args, strict=False)
+        }
+        target = replace(option, kind="instance") if option.kind == "class" else option
+        tables.append((candidates, mapping, target))
     members: list[Completion] = []
-    for member in first.members:
+    for member in tables[0][0].values():
         if member.kind == "operator":
             continue
         values: list[TypeDescriptor] = []
-        for option in alternatives:
-            value, spec = resolve_member(option, member.name, index.declarations)
-            if spec is None or value is None:
+        for candidates, mapping, target in tables:
+            spec = candidates.get(member.name)
+            if spec is None:
                 break
-            values.append(value)
+            values.append(substitute_type(spec.type, mapping, target))
         else:
             members.append(
                 Completion(
@@ -197,7 +212,7 @@ def get_completions(index: QueryIndex, cursor: Cursor | None) -> tuple[Completio
     elif context.syntax.receiver_span is not None:
         choices = complete_paths(index, cursor)
         if context.receiver_type:
-            choices += complete_members(index, context.receiver_type, span)
+            choices += complete_members(index, context.receiver_type, span, cursor.prefix)
     else:
         choices = complete_names(cursor)
     return tuple(

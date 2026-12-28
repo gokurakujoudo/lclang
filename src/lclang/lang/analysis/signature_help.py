@@ -4,10 +4,10 @@ Defines ``CallHints``, ``get_slots``, ``get_parameter``, ``accepts_prefix``,
 ``get_call_hints`` and ``collect_hints``.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from lclang.lang.analysis.analysis_context import SignatureHelp
-from lclang.lang.analysis.query_index import BoundCall, QueryIndex, Range, get_range
+from lclang.lang.analysis.query_index import BoundCall, QueryIndex, Slot, get_range
 from lclang.lang.analysis.type_compatibility import get_alternatives, make_union
 from lclang.lang.analysis.type_matching import accepts_type
 from lclang.lang.engine.parser.syntax_context import SyntaxContext
@@ -28,26 +28,35 @@ class CallHints:
     keywords: tuple[ParameterSpec, ...] = ()
 
 
-def get_slots(context: SyntaxContext, text: str) -> tuple[tuple[Range, str | None], ...]:
+def get_slots(index: QueryIndex, context: SyntaxContext, text: str) -> tuple[tuple[Slot, ...], int]:
     """Identify labelled arguments within the parser's original argument ranges.
 
+    :param index: Complete operands of known star arguments.
     :param context: Enclosing call and its top-level argument ranges.
     :param text: Source revision used by the parser.
-    :returns: Pairs of value ranges and explicit labels, including star markers.
+    :returns: Value ranges, labels and the active index after static expansion.
     """
-    slots: list[tuple[Range, str | None]] = []
-    for span in context.argument_spans:
+    active = context.argument_index or 0
+    slots: list[Slot] = []
+    for ordinal, span in enumerate(context.argument_spans):
         start, end = get_range(span)
         source = text[start:end]
         label, separator, value = source.partition("=")
         key: str | None = None
         if source.startswith("*"):
             key = "**" if source.startswith("**") else "*"
+            start = end - len(source[len(key) :].lstrip())
+            expanded = index.spreads.get((start, end))
+            if expanded is not None and ordinal != context.argument_index:
+                if ordinal < (context.argument_index or 0):
+                    active += len(expanded) - 1
+                slots.extend(expanded)
+                continue
         elif separator and not value.startswith("=") and label.strip() in context.supplied_keywords:
             key = label.strip()
             start = end - len(value.lstrip())
         slots.append(((start, end), key))
-    return tuple(slots)
+    return tuple(slots), active
 
 
 def get_parameter(
@@ -79,7 +88,7 @@ def get_parameter(
 def accepts_prefix(
     index: QueryIndex,
     signature: CallableSignature,
-    slots: tuple[tuple[Range, str | None], ...],
+    slots: tuple[Slot, ...],
     context: SyntaxContext,
 ) -> bool:
     """Reject only definite conflicts outside the active argument.
@@ -126,25 +135,26 @@ def get_call_hints(index: QueryIndex, context: SyntaxContext, text: str) -> Call
         signatures = tuple(s for t in get_alternatives(callee) for s in t.signatures)
     if not signatures:
         return CallHints()
-    slots = get_slots(context, text)
+    slots, active_slot = get_slots(index, context, text)
+    adjusted = replace(context, argument_index=active_slot)
     candidates = (
         bound.matches
         if bound and bound.matches
         else tuple(
-            i for i, sig in enumerate(signatures) if accepts_prefix(index, sig, slots, context)
+            i for i, sig in enumerate(signatures) if accepts_prefix(index, sig, slots, adjusted)
         )
     )
     choices = candidates or tuple(range(len(signatures)))
     active = choices[0] if len(choices) == 1 else None
     help_info = SignatureHelp(signatures, active, context.argument_index, context.keyword_name)
-    return collect_hints(help_info, choices, bound, slots, context)
+    return collect_hints(help_info, choices, bound, slots, adjusted)
 
 
 def collect_hints(
     help_info: SignatureHelp,
     choices: tuple[int, ...],
     bound: BoundCall | None,
-    slots: tuple[tuple[Range, str | None], ...],
+    slots: tuple[Slot, ...],
     context: SyntaxContext,
 ) -> CallHints:
     """Exclude supplied keywords and account for parameters filled positionally.
@@ -163,9 +173,13 @@ def collect_hints(
         signature = help_info.signatures[choice]
         used = set(context.supplied_keywords)
         if bound and len(choices) == 1:
-            used.update(name for ordinal, name in bound.arguments if ordinal != active)
+            used.update(
+                name for ordinal, name in bound.arguments if ordinal != help_info.argument_index
+            )
         else:
             for ordinal, (_, keyword) in enumerate(slots):
+                if keyword:
+                    used.add(keyword)
                 if ordinal != active and keyword is None:
                     supplied = get_parameter(signature, ordinal, None)
                     if supplied:

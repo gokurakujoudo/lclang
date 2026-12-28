@@ -1,7 +1,7 @@
 """Bind arrow parameters and iteration targets around recovered expressions.
 
-Defines ``PendingScope``, ``visit_fragments``, ``bind_parameters``, ``bind_clauses``
-and ``infer_fragments``.
+Defines ``PendingScope``, ``visit_fragments``, ``bind_parameters``, ``bind_clauses``,
+``bind_aliases`` and ``infer_fragments``.
 """
 
 from collections.abc import Mapping, Sequence
@@ -68,14 +68,13 @@ def bind_clauses(
     pending: list[PendingScope] = []
     head = node.children[0]
     scope = dict(outer)
-    for clause in node.children[1:]:
-        if clause.kind != "comprehension_clause":
-            continue
+    clauses = [item for item in node.children[1:] if item.kind == "comprehension_clause"]
+    for clause in clauses:
         target, iterable, *filters = clause.children
         pending.append((iterable, scope))
         start, end = get_range(target.span)
         name = text[start:end]
-        tail = SourceSpan(node.span.origin, iterable.span.end, node.span.end)
+        tail = SourceSpan(node.span.origin, iterable.span.end, clauses[-1].span.end)
         symbol = resolver.bind_local(
             roots[start, end], name, "comprehension", target.span, head.span, tail
         )
@@ -84,6 +83,42 @@ def bind_clauses(
             iterations[id(source)] = symbol
         pending.extend((child, scope) for child in filters)
     pending.append((head, scope))
+    return pending
+
+
+def bind_aliases(
+    resolver: ScopeResolver, node: SyntaxNode, outer: Mapping[str, Symbol], text: str
+) -> list[PendingScope]:
+    """Bind each real alias only after its context expression or exception type.
+
+    :param resolver: Lexical symbol builder for this document.
+    :param node: Partial with expression or exception handler.
+    :param outer: Bindings visible before the first alias.
+    :param text: Original document text.
+    :returns: Initializers and body with their respective scopes.
+    """
+    pending: list[PendingScope] = []
+    parts = [part for part in node.children if part.kind != "missing_delimiter"]
+    body = parts[-1]
+    scope = dict(outer)
+    for part in parts[:-1]:
+        pending.append((part, scope))
+        if node.kind == "with":
+            kind = "with"
+            start = part.children[0].span.end
+            end = part.span.end
+        else:
+            kind = "except"
+            start = part.span.end
+            end = body.span.start
+        for span in resolver.get_name_spans(start.offset, end.offset)[:1]:
+            name = text[span.start.offset : span.end.offset]
+            alias = resolver.add_symbol(name, kind, span)
+            resolver.visibility[alias.symbol_id] = (
+                SourceSpan(node.span.origin, end, body.span.end),
+            )
+            scope = {**scope, name: alias}
+    pending.append((body, scope))
     return pending
 
 
@@ -118,6 +153,8 @@ def visit_fragments(
                 inner = bind_parameters(resolver, parts, scope, syntax.source.text)
                 pending.append((parts[-1], inner))
                 pending.extend((child, scope) for child in reversed(parts[:-1]))
+            elif node.kind in ("with", "except_handler"):
+                pending.extend(reversed(bind_aliases(resolver, node, scope, syntax.source.text)))
             elif node.kind in (
                 "list_comprehension",
                 "set_comprehension",
