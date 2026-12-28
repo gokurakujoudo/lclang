@@ -203,6 +203,11 @@ Use plain text, tuples and source coordinates for detached records. They
 reject container subclasses and malformed origins that could retain extra
 host data. A `StrEnum` error code becomes a plain string.
 
+Strict parsing still accepts a source name supplied as a string subclass,
+including a `StrEnum`. The primary range keeps the caller's origin. Related
+locations use a plain name. When the parser cannot safely copy an origin,
+it leaves the related range out and preserves the original syntax error.
+
 ## Multiple failures and control signals
 
 `LclErrorGroup` is both an `LclError` and an `ExceptionGroup`. It retains each

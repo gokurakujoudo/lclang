@@ -1,10 +1,12 @@
 """Configuration syntax preserves original primary spans and detached opening locations."""
 
+from enum import StrEnum
+
 import pytest
 
 from lclang.config import parse_config
 from lclang.error import LclConfigSyntaxError, LclConfigVersionError, LclSyntaxError
-from lclang.lang import SourceIndex, SourcePosition
+from lclang.lang import SourceIndex, SourceName, SourcePosition
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
@@ -75,3 +77,20 @@ def test_empty_fstring_at_config_eof() -> None:
     (opening,) = error.related_locations
     assert opening.span.start == SourcePosition(1, 6, 5)
     assert str(error).count('Related: "<memory>":1:6') == 1
+
+
+def test_enum_source_name_preserves_strict_config_syntax_error() -> None:
+    """A compatible name subclass cannot turn a parse error into a validation failure."""
+
+    class FileName(StrEnum):
+        TASKS = "tasks"
+
+    with pytest.raises(LclConfigSyntaxError) as caught:
+        parse_config("bad: [1)", source_name=FileName.TASKS)
+    error = caught.value
+    assert error.code == "LCL121414" and error.span is not None
+    assert error.span.origin.name is SourceName(FileName.TASKS)
+    (opening,) = error.related_locations
+    assert type(opening.span.origin.name) is str and opening.span.origin.name == "tasks"
+    assert opening.span.start.offset == 5
+    assert str(error).count('Related: "tasks":1:6') == 1

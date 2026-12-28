@@ -1,11 +1,19 @@
 """Precise related locations without changing primary expression diagnostics."""
 
 from copy import copy
+from enum import StrEnum
+from pathlib import Path
 
 import pytest
 
-from lclang.error import FStringScanError, InternalLiteralScanError, LclSyntaxError
-from lclang.lang import SourceIndex, parse_expression
+from lclang.error import (
+    FStringScanError,
+    InternalLiteralScanError,
+    LclSyntaxError,
+    LclValidationError,
+    RelatedLocation,
+)
+from lclang.lang import SourceIndex, SourceName, SourceOrigin, parse_expression
 
 
 @pytest.mark.parametrize(
@@ -112,3 +120,42 @@ def test_closed_field_at_invalid_marker_does_not_suggest_a_closer(text: str) -> 
         parse_expression(text)
     assert caught.value.code in ("LCL114493", "LCL114471")
     assert not caught.value.related_locations
+
+
+@pytest.mark.parametrize(("text", "code"), [("[1)", "LCL121414"), ('f"{', "LCL114493")])
+def test_origin_subclasses_never_replace_a_strict_error(text: str, code: str) -> None:
+    """Only the parser can adapt the origin when proposing a secondary range."""
+
+    class FileName(StrEnum):
+        TASKS = "tasks"
+
+    class HostName(str):
+        def __str__(self) -> str:
+            raise AssertionError("do not invoke host display hooks")
+
+    class HostOrigin(SourceOrigin):
+        pass
+
+    class HostPath(Path):
+        pass
+
+    name = SourceName("tasks")
+    for origin in (
+        SourceOrigin(SourceName(FileName.TASKS)),
+        SourceOrigin(SourceName(HostName("tasks"))),
+        HostOrigin(name),
+        SourceOrigin(name, HostPath("tasks.lclcfg")),
+    ):
+        with pytest.raises(LclSyntaxError) as caught:
+            parse_expression(text, origin=origin)
+        error = caught.value
+        assert error.code == code and error.span is not None
+        assert error.span.origin is origin
+        if type(origin.name) is not str:
+            (related,) = error.related_locations
+            assert related.span.origin.name == "tasks"
+            assert type(related.span.origin.name) is str
+        else:
+            assert error.related_locations == ()
+        with pytest.raises(LclValidationError):
+            RelatedLocation(error.span, "unsafe")

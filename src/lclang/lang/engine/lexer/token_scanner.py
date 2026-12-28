@@ -19,7 +19,7 @@ from lclang.lang.common.source_location import (
 )
 from lclang.lang.engine.lexer.literal_scanner import scan_literal
 from lclang.lang.engine.lexer.source_character import ASCII_DIGITS
-from lclang.lang.engine.lexer.token import Token, TokenKind, build_opening_location
+from lclang.lang.engine.lexer.token import Token, TokenKind, build_opening_locations
 
 # Unitless token tables follow the language grammar; longest-token recognition and explicit
 # starters disambiguate operators and literals.
@@ -116,8 +116,8 @@ class InternalScanner:
                     opening = self.internal_position()
                     kind = TokenKind(self.text[self.offset])
                     self.internal_advance()
-                    error.related_locations = (
-                        build_opening_location(kind, self.internal_span(opening)),
+                    error.related_locations = build_opening_locations(
+                        kind, self.internal_span(opening)
                     )
                 self.internal_advance_to(end)
                 raise LclSyntaxError(

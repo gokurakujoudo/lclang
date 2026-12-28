@@ -1,6 +1,6 @@
 """Immutable token kinds and source-aware token values.
 
-Defines ``TokenKind``, ``Token``, ``CLOSERS`` and ``build_opening_location``.
+Defines ``TokenKind``, ``Token``, ``CLOSERS`` and ``build_opening_locations``.
 """
 
 from __future__ import annotations
@@ -11,7 +11,8 @@ from enum import StrEnum
 from lclang.error import LanguageErrorCode, RelatedLocation
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_constructor
-from lclang.lang.common.source_location import SourceSpan
+from lclang.lang.common.identifiers import SourceName
+from lclang.lang.common.source_location import SourceOrigin, SourceSpan
 
 
 class TokenKind(StrEnum):
@@ -95,14 +96,24 @@ CLOSERS = {
 }
 
 
-def build_opening_location(kind: TokenKind, span: SourceSpan) -> RelatedLocation:
+def build_opening_locations(kind: TokenKind, span: SourceSpan) -> tuple[RelatedLocation, ...]:
     """Explain a missing or mismatched closer using only known punctuation.
 
     :param kind: Kind of the unpaired opening token.
     :param span: Range of the opening character in the original source.
-    :returns: A detached range naming the expected closing token.
+    :returns: A detached range, or no hint if the origin cannot be safely retained.
+
+    Strict parsing accepts a wider range of host origins than detached
+    diagnostics. Never let optional evidence replace the primary error.
     """
-    return RelatedLocation(span, f"Opening '{kind}' expects '{CLOSERS[kind]}'.")
+    try:
+        origin = span.origin
+        if type(origin) is SourceOrigin and issubclass(type(origin.name), str):
+            name = SourceName(str.__str__(origin.name))
+            span = SourceSpan(SourceOrigin(name, origin.path), span.start, span.end)
+        return (RelatedLocation(span, f"Opening '{kind}' expects '{CLOSERS[kind]}'."),)
+    except LclValidationError:
+        return ()
 
 
 @guard_constructor(LclValidationError, LanguageErrorCode.E15_TOKEN_CONSTRUCTION_NATIVE_FAILURE)
