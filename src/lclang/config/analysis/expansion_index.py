@@ -4,6 +4,7 @@ Defines ``create_resolvers``, ``index_expansion``, ``add_namespace``,
 ``collect_roots`` and ``defer_accesses``.
 """
 
+from dataclasses import replace
 from types import MappingProxyType
 
 from lclang.config.analysis.declaration_index import (
@@ -161,32 +162,70 @@ def index_expansion(
 
 
 def defer_accesses(state: InferenceState, graph: ImportGraph, scopes: list[Expansion]) -> None:
-    """Keep unbound names open only where a pending introduction may provide them.
+    """Defer names that a pending introduction can supply, replace or shadow.
 
     :param state: References and inference evidence for this analysis.
     :param graph: Pending and resolved introductions.
     :param scopes: Namespace paths and enclosing lexical scopes.
     """
-    open_scopes: set[int] = set()
-    prefixes: set[str] = set()
+    open_scopes: dict[int, str] = {}
+    # Lexicographic positions put a child between its parent's surrounding
+    # declarations. Only the last pending introduction per prefix can win.
+    positions: dict[int, tuple[int, ...]] = {0: ()}
+    pending: dict[str, tuple[int, ...]] = {}
     for (owner, _), item in graph.edges.items():
+        position = (*positions[owner], item.site.offset)
+        if item.document_id is not None:
+            positions[item.document_id] = position
         if item.status != "unresolved":
             continue
         scope = scopes[owner]
         if not item.alias:
-            open_scopes.add(scope.scope_id)
+            open_scopes[scope.scope_id] = scope.prefix
         path = join_path(scope.prefix, item.alias) if item.alias else scope.prefix
-        if path:
-            prefixes.add(path)
+        pending[path] = position
+    if not pending:
+        return
     for scope in scopes[1:]:
         parent = scopes[scope.document.parent_id or 0]
         if parent.scope_id in open_scopes:
-            open_scopes.add(scope.scope_id)
+            open_scopes.setdefault(scope.scope_id, open_scopes[parent.scope_id])
     for identity, reference in state.references.items():
-        if reference.symbol_id is not None or reference.kind == "member":
+        if reference.kind == "member" or reference.symbol_id in state.scope.visibility:
             continue
-        parts = reference.name.split(".")
-        if scopes[reference.document_id].scope_id in open_scopes or any(
-            ".".join(parts[:end]) in prefixes for end in range(1, len(parts))
+        local = open_scopes.get(scopes[reference.document_id].scope_id)
+        name = reference.name
+        declared: tuple[int, ...] = ()
+        if reference.symbol_id is not None:
+            symbol = state.symbols[reference.symbol_id]
+            name = symbol.qualified_name
+            if symbol.document_id is not None and symbol.span is not None:
+                declared = (*positions[symbol.document_id], symbol.span.start.offset)
+        # An inner using can hide a fallback even if the outer definition
+        # follows the import. A declaration in the same scope wins by order.
+        parts = name.split(".")
+        if (local and not name.startswith(f"{local}.")) or any(
+            pending.get(".".join(parts[:end]), ()) > declared for end in range(len(parts))
         ):
             state.deferred_accesses.add(identity)
+
+            state.references[identity] = replace(reference, symbol_id=None)
+    # Function inference follows lexical aliases, even before a call has a
+    # type. Those aliases and editor queries must see the same unresolved use.
+    state.scope = replace(
+        state.scope,
+        node_symbols=MappingProxyType(
+            {
+                key: symbol
+                for key, symbol in state.scope.node_symbols.items()
+                if key not in state.deferred_accesses
+            }
+        ),
+        node_references=MappingProxyType(state.references.copy()),
+        references=tuple(
+            sorted(
+                state.references.values(),
+                key=lambda item: (item.document_id, item.span.start.offset),
+            )
+        ),
+    )
