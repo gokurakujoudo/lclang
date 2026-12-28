@@ -112,6 +112,7 @@ OPERATIONS = {
     "261": "Access proxy",
     "841": "Scopes",
     "811": "Source",
+    "812": "Coordinate conversion",
     "951": "Data",
     "941": "Dates",
     "921": "Json values",

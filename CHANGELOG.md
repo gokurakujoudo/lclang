@@ -8,9 +8,13 @@
   functions. Explicit signatures and members take precedence.
 - Declare host variables, classes, enums, callable signatures and operators in
   `lclang.lang.types`. Freeze the declarations for reuse without runtime values.
+- Share a frozen type catalog with an editor using `export_type_metadata()`.
+  The versioned JSON data omits masked bindings and source locations.
 
 ### Features
 
+- `SourceIndex` and `Utf16Position` in `lclang.lang` convert between source
+  offsets, LCL line and column numbers, and UTF-16 editor coordinates.
 - In `.lclcfg` files, expressions now continue automatically inside open
   delimiters and after operators. You can add a trailing comment on each line.
   Existing backslash continuations still work. Use one style per definition.

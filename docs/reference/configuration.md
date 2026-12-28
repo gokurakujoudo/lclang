@@ -97,6 +97,18 @@ like a new definition. Each definition must use one style throughout.
 Mixing explicit and automatic continuation, leaving a blank line or inserting
 a comment-only line within a definition raises `LclConfigSyntaxError`.
 
+The configuration reader identifies comments and continuation markers on
+each physical line before it parses the expression. A `#` comment after an
+explicit continuation marker stays a comment, even if the joined expression
+contains a triple-quoted f-string. Braces in that comment do not introduce
+replacement fields. The original source snapshot keeps the markers and
+comments at their exact offsets.
+
+The configuration reader follows Python's `str.splitlines()` when it finds
+declarations. A form feed or Unicode line separator after a comment starts
+a new physical line. Use LF, CRLF or CR for files shared with tools that
+count lines using the standalone expression rules.
+
 ## Recommended layout
 
 Keep definitions from the same scope on consecutive rows without blank lines.
