@@ -12,6 +12,7 @@ from lclang.error.diagnostic_records import detach_diagnostic_span
 from lclang.lang.analysis.analysis_document import TypedExpression
 from lclang.lang.analysis.analysis_options import AnalysisOptions
 from lclang.lang.analysis.call_results import CallResolution
+from lclang.lang.analysis.parameter_evidence import ParameterEvidence
 from lclang.lang.analysis.symbols import Reference, Symbol, SymbolIndex
 from lclang.lang.analysis.type_compatibility import UNKNOWN
 from lclang.lang.ast import LclAstNode
@@ -86,6 +87,7 @@ class InferenceState:
         self.declarations = declarations
         self.document_id = scope.document.document_id
         self.deferred_accesses: set[int] = set()
+        self.receiver_checks: dict[tuple[int, int], ParameterEvidence] = {}
         self.symbols = list(scope.symbols)
         self.references = dict(scope.node_references)
         self.member_ids: dict[tuple[str, str], int] = {}

@@ -11,6 +11,7 @@ from graphlib import CycleError, TopologicalSorter
 from lclang.config.analysis.config_schema import ConfigSchema
 from lclang.config.analysis.declaration_index import DeclarationIndex, DefinitionSite
 from lclang.config.analysis.field_checking import check_field
+from lclang.lang.analysis.function_inference import prepare_functions
 from lclang.lang.analysis.inference_state import InferenceState
 from lclang.lang.analysis.symbol_table import is_environment
 from lclang.lang.analysis.symbols import Symbol, SymbolIndex
@@ -124,7 +125,15 @@ def infer_definitions(
     :param schema: Optional host rules for final field paths.
     """
     expressions = get_active_expressions(index)
-    for site in order_definitions(index, expressions):
+    ordered = tuple(order_definitions(index, expressions))
+    # Seed the solver with dependencies first. A long forward chain should
+    # not spend its change budget rediscovering each nested return type.
+    roots = [site.expression for site in ordered]
+    seen = set(map(id, roots))
+    roots.extend(node for node in index.scope.roots if id(node) not in seen)
+    owners = {id(site.expression): site.symbol.document_id or 0 for site in ordered}
+    prepare_functions(state, roots, expressions, find_dependency, root_documents=owners)
+    for site in ordered:
         infer_definition(state, site)
     state.masked = False
     if schema is not None:

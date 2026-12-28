@@ -36,6 +36,9 @@
   `lclang.lang.analysis`. Type queries use the exact source revision.
 - Check arguments against host signatures and overloads. The analyzer
   respects enum identity and declared operator results.
+- Infer parameter and return types for LCL arrow functions from declared
+  signatures, defaults and calls, including calls before a definition.
+  Recursive types that exceed the inference budget produce warning `LCL154591`.
 
 - Use trusted Python annotations to declare host types and overloaded
   functions. Explicit signatures and members take precedence.

@@ -14,6 +14,7 @@ from lclang.lang.analysis.analysis_options import (
     resolve_options,
 )
 from lclang.lang.analysis.analysis_result import AnalysisResult
+from lclang.lang.analysis.function_inference import prepare_functions
 from lclang.lang.analysis.inference_state import InferenceState
 from lclang.lang.analysis.scope_resolution import ScopeResolver
 from lclang.lang.analysis.type_inference import infer_expression
@@ -59,6 +60,7 @@ def analyze_expression(
     state = InferenceState(
         resolver.freeze(roots), collect_declarations(standard, environment), policy
     )
+    prepare_functions(state, roots, {})
     for root in roots:
         infer_expression(state, root)
     return build_result(syntax, state)
