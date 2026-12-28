@@ -282,7 +282,10 @@ siblings, call `define_member`. Earlier snapshots keep the previous type.
 
 Set `masked=True` on a `TypeBinding` to mark that exact name as sensitive.
 The flag stays set when a derived environment replaces the binding.
-Other names keep their own flags.
+The analyzer keeps the name and declaration location for navigation. It
+uses an unknown type and an empty description for that host binding, so
+queries cannot expose its literal values, signatures or private help text.
+A local parameter with the same spelling has its own identity and type.
 
 Use a dotted binding such as `service.port` when the host supplies that
 exact name. If the host supplies the object `service`, describe `port` as a

@@ -6,7 +6,7 @@ from lclang.config import analyze_config
 from lclang.error import LclValidationError
 from lclang.lang import SourcePosition
 from lclang.lang.analysis import analyze_expression
-from lclang.lang.types import TypeEnvironment
+from lclang.lang.types import TypeBinding, TypeDescriptor, TypeEnvironment
 
 
 def test_binding_history_local_arguments_and_revisions() -> None:
@@ -85,3 +85,26 @@ def test_masked_configuration_navigation_retains_only_detached_locations() -> No
     (reference,) = result.find_references_of(position(0))
     assert reference.span.snapshot is None
     assert "do-not-copy" not in repr((target, reference))
+
+
+def test_masked_host_metadata_is_private_even_through_an_alias() -> None:
+    """Preserve the binding identity without copying private types or descriptions."""
+    host = TypeEnvironment()
+    host.define_binding(
+        TypeBinding(
+            "secret",
+            TypeDescriptor("literal", literals=("private-token",)),
+            description="private-help",
+            masked=True,
+        )
+    )
+    text = "alias: secret\ncopy: alias\nlocal: (secret -> secret)(1)"
+    result = analyze_config(text, environment=host.freeze())
+    position = result.documents[0].syntax.source.get_position_at
+    hidden = result.find_definition_at(position(text.index("secret")))
+    assert hidden and hidden.name == "secret" and hidden.type.kind == "unknown"
+    assert not hidden.description
+    assert len(result.find_references_of(position(text.index("secret")))) == 1
+    local = result.find_definition_at(position(text.rindex("secret")))
+    assert local and local.symbol_id != hidden.symbol_id and local.kind == "parameter"
+    assert "private-" not in repr((result.symbols, result.expression_types, result.diagnostics))
