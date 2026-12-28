@@ -225,8 +225,8 @@ describes a type. Pass nested descriptors in `args` and overloads in
 | `unknown` | The host lacks type information. |
 | `none` | The value is `None`. Include this descriptor in a union for an optional value. |
 | `named` | A type identified by name, such as `str` or `date`. |
-| `instance`, `class` | An instance of a declared class or the class itself. |
-| `enum`, `namespace` | A reference to a named enum or namespace. |
+| `instance`, `class` | An instance of a declared class or a class object. The latter includes `type[Status]` for an enum class. |
+| `enum`, `namespace` | A reference to a named enum or namespace. As an annotation, `Status` expects an enum member. |
 | `generic` | A type such as `list[str]`, with the name `list` and one type argument. |
 | `union` | Alternatives supplied in `args`. |
 | `literal` | Specific values supplied in `literals`. |

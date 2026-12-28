@@ -223,6 +223,153 @@ globbing or network access. A `using` target may be a literal string or an LCL
 f-string and must evaluate to non-empty text ending in `.lclcfg`; other target
 expression forms are rejected.
 
+## Check field types before loading
+
+Use `analyze_config()` to check an editor draft against the types your
+application expects. You can supply a string or reuse the result of
+`parse_config_tolerant()`. The analyzer reads the source and the host's
+type declarations without creating a Frame, calling a business function or
+opening a referenced file.
+
+<!-- lclang-doc-case: task-field-analysis -->
+
+Suppose `tasks.lclcfg` contains an old priority and a command that mixes a
+string with a number.
+
+<!-- lclang-doc-file: tasks.lclcfg -->
+```lclcfg
+tasks.nav.priority: "old"
+tasks.nav.argv: [command, 12]
+tasks.nav.priority: 3000
+```
+
+The host knows the type of `command` before it knows the command itself.
+It supplies that type and two field rules.
+
+<!-- lclang-doc-exec -->
+```python
+from pathlib import Path
+
+from lclang.config import ConfigSchema, analyze_config
+from lclang.lang.types import TypeEnvironment
+
+schema = ConfigSchema()
+schema.define_field("tasks.*.argv", list[str], description="Command arguments")
+schema.define_field("tasks.*.priority", int, default_display="100")
+types = TypeEnvironment()
+types.define_variable("command", str)
+
+draft = Path("tasks.lclcfg").read_text(encoding="utf-8")
+result = analyze_config(draft, schema=schema, environment=types.freeze(), revision="1")
+issue, = result.diagnostics
+assert issue.code == "LCL341191"
+assert issue.span is not None
+assert draft[issue.span.start.offset:issue.span.end.offset] == "12"
+assert (issue.expected_type, issue.actual_type) == ("str", "int")
+```
+
+<!-- /lclang-doc-case -->
+
+Only the last `priority` definition needs to satisfy the integer rule.
+The diagnostic points to the second argument because the host requires
+every list element to be a string. A masked field keeps the diagnostic
+range but omits value details. Long type labels in diagnostics stop at
+32 nested components or 512 Unicode code points. An ellipsis marks the
+omission. The underlying type descriptor remains available for queries.
+For an enum field, use a member such as `Status.READY` or a variable
+of type `Status`. The name `Status` alone refers to the class. To require the
+class itself, declare the field as `type[Status]`.
+
+Each `*` matches one path segment. An exact path takes precedence, followed
+by rules with fewer wildcards. If equally specific rules overlap,
+`define_field()` raises `LclValidationError` with code `LCL341241` before
+changing the schema. Use `get_field("tasks.nav.argv")` to inspect the
+selected immutable `ConfigField`. It returns `None` for paths without a rule.
+
+Register dynamic field names before analysis. Field types accept the same
+[trusted Python annotations and explicit descriptors](host-types.md) as
+host variables. Use `description`, `allowed_values` and `default_display` only
+for public editor hints. Suggestions do not restrict the accepted values,
+and the analyzer never supplies a missing default. The host checks required
+fields and business rules such as priority ranges. `schema.export_metadata()`
+returns a detached JSON object with `schema_version` and `fields`. Each
+pattern maps to its type and hints, in Unicode order.
+
+`ConfigAnalysisResult` provides the same symbols, references, diagnostics and
+position queries as [expression analysis](analysis.md). Its `imports` tuple
+records each `using` and `import` directive, including optional ones.
+The directive's `ImportSite` records its source path or logical name, revision,
+keyword offset and chain of parent sites.
+
+## Analyze a set of source files
+
+Register the editor's current text for each available source. The analyzer
+normalizes paths without following symbolic links. It never opens a path,
+calls a source resolver or evaluates a file target.
+
+<!-- lclang-doc-case: unsaved-analysis -->
+
+The root file imports the same set of defaults twice.
+
+<!-- lclang-doc-file: root.lclcfg -->
+```lclcfg
+import f"{__dir__}/defaults.lclcfg" as london
+import f"{__dir__}/defaults.lclcfg" as tokyo
+london.retries: 3
+```
+
+<!-- lclang-doc-file: defaults.lclcfg -->
+```lclcfg
+limit: retries
+retries: 2
+```
+
+<!-- lclang-doc-exec -->
+```python
+from pathlib import Path
+
+from lclang.config import ConfigSources, analyze_config
+
+sources = ConfigSources()
+defaults = Path("defaults.lclcfg").read_text(encoding="utf-8")
+sources.define_source("defaults.lclcfg", defaults, revision="draft-7")
+root = Path("root.lclcfg").read_text(encoding="utf-8")
+result = analyze_config(root, source_path="root.lclcfg", sources=sources)
+assert not result.diagnostics
+assert [edge.document_id for edge in result.imports] == [1, 2]
+assert result.documents[1].syntax.revision == "draft-7"
+assert result.documents[2].alias == "tokyo"
+assert [ref.document_id for ref in result.references] == [1, 2]
+assert result.references[0].symbol_id != result.references[1].symbol_id
+```
+
+<!-- /lclang-doc-case -->
+
+The host reads the two drafts in this example. An editor can pass unsaved
+strings instead. Both copies of `limit` refer to a local `retries` declaration.
+The London override changes only the first copy's binding. Documents retain
+their original positions, the parent document ID and the introduction span.
+Use the matching `document_id` for position queries. The root ID is zero.
+
+`define_source(path, text, *, source_name=None, revision="")` records one
+revision. Empty text describes an existing source. `mark_missing(path)`
+confirms absence. Repeated identical registrations are harmless. Conflicting
+registrations, including a disagreement with the root, raise
+`LclValidationError` with `LCL342241`. Build a fresh catalog for new text.
+
+Literal targets resolve from their defining file. Interpolated targets
+can use plain string constants and file magic with no formatting or with
+`!s`. Relative targets and file magic need the owner's `source_path`
+(`LCL342382`). A target without a known source remains unresolved
+(`LCL342381`). Only a confirmed direct absence can be skipped by an optional
+directive. A pending optional import can supply names but reserves its
+namespace only after the target resolves. A pending `using` may supply
+names in its own scope, including nested imports. An unrelated file
+outside that scope still reports its own unbound names.
+Required absences, cycles, invalid targets and exceeded
+`ConfigLoadLimits` appear in the diagnostics. Character and declaration
+budgets count each distinct source once.
+
 ## Expansion and precedence
 
 Named imports use `import f"{__dir__}/part.lclcfg" as module`, or `import?` when the

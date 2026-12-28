@@ -7,6 +7,11 @@
 - `lclang.config.parse_config_tolerant()` reports errors across a draft,
   keeps later definitions available and identifies the field under the cursor.
   Strict parsing and loading retain their existing continuation rules.
+- `lclang.config.analyze_config()` checks the final value of each field
+  against a host-defined `ConfigSchema`. It resolves forward references and
+  reports mismatches at the original source locations without running the draft.
+- Pass `ConfigSources` to analyze file introductions from in-memory revisions.
+  Each occurrence has its own document ID, even under repeated aliases.
 
 ### Expression editing
 
@@ -29,6 +34,8 @@
 
 - Inspect expression types and references with `analyze_expression()` in
   `lclang.lang.analysis`. Type queries use the exact source revision.
+- Check arguments against host signatures and overloads. The analyzer
+  respects enum identity and declared operator results.
 
 - Use trusted Python annotations to declare host types and overloaded
   functions. Explicit signatures and members take precedence.

@@ -1,6 +1,7 @@
 """Index configuration declarations before resolving expression references.
 
-Defines ``DefinitionSite``, ``DeclarationIndex``, ``get_definition_kind`` and ``index_config``.
+Defines ``DefinitionSite``, ``DeclarationIndex``, ``get_definition_kind``,
+``add_definition`` and ``index_config``.
 """
 
 from collections.abc import Mapping
@@ -69,6 +70,25 @@ def get_definition_kind(node: LclAstNode) -> str:
     return "function" if isinstance(node, LclFunction) else "definition"
 
 
+def add_definition(
+    resolver: ScopeResolver, declaration: ConfigDefinition, name: str
+) -> DefinitionSite:
+    """Create a binding with a physical span and an optionally qualified name.
+
+    :param resolver: Identifier ranges for the declaring document.
+    :param declaration: Parsed value declaration.
+    :param name: Path after all enclosing aliases have been applied.
+    :returns: Site of one occurrence, independent of later definitions.
+    """
+    expression = declaration.expression
+    spans = resolver.get_name_spans(declaration.span.start.offset, expression.span.start.offset)
+    location = SourceSpan(declaration.span.origin, spans[0].start, spans[-1].end)
+    symbol = resolver.add_symbol(
+        name, get_definition_kind(expression), location, declaration.masked
+    )
+    return DefinitionSite(symbol, expression, declaration.ordinal, spans)
+
+
 def index_config(
     document: ConfigDocument,
     *,
@@ -101,16 +121,9 @@ def index_config(
     for declaration in document.declarations:
         if not isinstance(declaration, ConfigDefinition):
             continue
-        expression = declaration.expression
-        spans = resolver.get_name_spans(declaration.span.start.offset, expression.span.start.offset)
-        location = SourceSpan(document.origin, spans[0].start, spans[-1].end)
-        symbol = resolver.add_symbol(
-            declaration.name, get_definition_kind(expression), location, declaration.masked
-        )
-        site = DefinitionSite(symbol, expression, declaration.ordinal, spans)
+        site = add_definition(resolver, declaration, declaration.name)
         sites.append(site)
         effective[declaration.name] = site
-
     resolver.select_bindings({name: site.symbol for name, site in effective.items()})
     roots = tuple(site.expression for site in sites)
     for root in roots:

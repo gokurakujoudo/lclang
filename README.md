@@ -309,6 +309,11 @@ ordinary file layout.
 For type checking before evaluation, start with
 [`analyze_expression()`](docs/reference/analysis.md). It accepts a host type
 snapshot and reports inferred types at the original source locations.
+For a configuration draft, use
+[`analyze_config()`](docs/reference/configuration.md#check-field-types-before-loading)
+with a `ConfigSchema` to check the final value of each field. Supply
+[`ConfigSources`](docs/reference/configuration.md#analyze-a-set-of-source-files)
+to include unsaved revisions of other files.
 
 lclang can explain calculated configuration instead of treating it as a black
 box.
