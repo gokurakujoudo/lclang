@@ -89,7 +89,9 @@ def test_edit_locations_retain_no_source_snapshot() -> None:
     )
 
 
-@pytest.mark.parametrize("value", ["'hi¦'", '"h¦i"', "12¦3", "Tr¦ue"])
+@pytest.mark.parametrize(
+    "value", ["'hi¦'", '"h¦i"', "12¦3", "Tr¦ue", "-1¦2", "+ 1¦2", "--1¦2", "'open¦", '"op¦en']
+)
 def test_registered_literals_replace_the_entire_scalar(value: str) -> None:
     """Applying a literal suggestion never produces nested quotes or split numbers."""
     marked = "tasks.nav.priority: " + value
@@ -100,3 +102,10 @@ def test_registered_literals_replace_the_entire_scalar(value: str) -> None:
     edited = original[: span.start.offset] + first.insert_text + original[span.end.offset :]
     assert edited == "tasks.nav.priority: 'high'"
     assert parse_config(edited).declarations
+
+
+def test_field_value_preserves_an_unrelated_unary_operator() -> None:
+    """The logical negation outside a scalar is independent of its sign."""
+    index, cursor = find_field_cursor("tasks.nav.priority: not Tr¦ue")
+    first = get_completions(index, cursor)[0]
+    assert first.replacement_span.start.offset == len("tasks.nav.priority: not ")

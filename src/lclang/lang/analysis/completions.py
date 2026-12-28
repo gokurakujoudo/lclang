@@ -73,8 +73,12 @@ def find_cursor(
     visible = index.get_visible(position.offset)
     prefix = text[context.replacement_span.start.offset : position.offset]
     replacement = context.replacement_span
-    if context.node.kind == "constant":
+    if context.node.kind in ("constant", "invalid_token"):
         replacement = context.node.span
+        for parent in reversed(context.parents):
+            if parent.kind != "unary" or text[parent.span.start.offset] not in "+-":
+                break
+            replacement = parent.span
         prefix = ""
     context = replace(context, replacement_span=detach_diagnostic_span(replacement))
     header = get_field_prefix(context, text)
@@ -94,7 +98,7 @@ def find_cursor(
             break
         location = get_range(node.span)
         if location in index.expected:
-            expected = index.expected[location]
+            expected = expected or index.expected[location]
             break
     if expected is None and field is not None and context.call_span is None:
         expected = field.type

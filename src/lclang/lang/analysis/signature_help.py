@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from lclang.lang.analysis.analysis_context import SignatureHelp
 from lclang.lang.analysis.query_index import BoundCall, QueryIndex, Slot, get_range
 from lclang.lang.analysis.type_compatibility import get_alternatives, make_union
-from lclang.lang.analysis.type_matching import accepts_type
+from lclang.lang.analysis.type_matching import accepts_type, matches_literal
 from lclang.lang.engine.parser.syntax_context import SyntaxContext
 from lclang.lang.types import CallableSignature, ParameterSpec, TypeDescriptor
 
@@ -110,7 +110,14 @@ def accepts_prefix(
         if parameter is None:
             return False
         actual = index.types.get(location)
-        if actual and parameter.type.kind != "literal" and not accepts_type(actual, parameter.type):
+        if (
+            actual
+            and not accepts_type(actual, parameter.type)
+            and not any(
+                matches_literal(index.literals.get(location, ...), option)
+                for option in get_alternatives(parameter.type)
+            )
+        ):
             return False
     return True
 
@@ -169,10 +176,13 @@ def collect_hints(
     active = context.argument_index or 0
     names: dict[str, ParameterSpec] = {}
     expected: list[TypeDescriptor] = []
+    named_only = context.keyword_name is None and any(
+        label not in (None, "*") for _, label in slots[:active]
+    )
     for choice in choices:
         signature = help_info.signatures[choice]
         used = set(context.supplied_keywords)
-        if bound and len(choices) == 1:
+        if bound and len(bound.matches) == 1:
             used.update(
                 name for ordinal, name in bound.arguments if ordinal != help_info.argument_index
             )
@@ -185,7 +195,7 @@ def collect_hints(
                     if supplied:
                         used.add(supplied.name)
         parameter = get_parameter(signature, active, context.keyword_name)
-        if parameter is not None:
+        if parameter is not None and not named_only:
             expected.append(parameter.type)
         if context.keyword_name is None:
             for candidate in signature.parameters:
@@ -193,5 +203,12 @@ def collect_hints(
                     candidate.kind in ("positional_or_keyword", "keyword_only")
                     and candidate.name not in used
                 ):
-                    names.setdefault(candidate.name, candidate)
+                    if named_only:
+                        expected.append(candidate.type)
+                    previous = names.get(candidate.name)
+                    names[candidate.name] = (
+                        replace(previous, type=make_union((previous.type, candidate.type)))
+                        if previous
+                        else candidate
+                    )
     return CallHints(help_info, make_union(expected) if expected else None, tuple(names.values()))

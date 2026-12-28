@@ -6,14 +6,16 @@ Defines ``Range``, ``Slot``, ``get_range``, ``FieldHint``, ``BoundCall``, ``Quer
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import chain
 from types import MappingProxyType
 
 from lclang.lang.analysis.analysis_document import TypedExpression
 from lclang.lang.analysis.argument_binding import CallInputs, expand_keywords, expand_positional
+from lclang.lang.analysis.assignability import get_literal_value
 from lclang.lang.analysis.call_results import CallResolution
 from lclang.lang.analysis.symbols import Symbol, SymbolIndex
 from lclang.lang.analysis.type_compatibility import UNKNOWN
-from lclang.lang.ast import LclAstNode, LclDict, LclList, LclTuple
+from lclang.lang.ast import LclAstNode, LclCall, LclDict, LclList, LclTuple
 from lclang.lang.common.source_location import SourceSpan
 from lclang.lang.types import CallableSignature, TypeDeclaration, TypeDescriptor
 from lclang.lang.types.declaration_validation import Scalar
@@ -71,6 +73,7 @@ class QueryIndex:
     :param bindings: Effective paths in the document's visible namespace.
     :param paths: Local spellings of resolved receiver symbols by expression range.
     :param spreads: Expanded arguments of incomplete calls keyed by their operand ranges.
+    :param literals: Parsed scalar arguments that distinguish incomplete overloads.
     :param locals: Lexical declarations and their visible offset intervals.
     :param types: Inferred types at exact expression ranges.
     :param expected: Parameter and field expectations by expression range.
@@ -84,6 +87,7 @@ class QueryIndex:
     bindings: Mapping[str, Symbol]
     paths: Mapping[Range, str]
     spreads: Mapping[Range, tuple[Slot, ...]]
+    literals: Mapping[Range, Scalar]
     locals: tuple[tuple[Symbol, tuple[Range, ...]], ...]
     types: Mapping[Range, TypeDescriptor]
     expected: Mapping[Range, TypeDescriptor]
@@ -129,12 +133,15 @@ def find_masked_expressions(scope: SymbolIndex) -> set[int]:
 
 
 def collect_spreads(
-    roots: Sequence[LclAstNode], types: Mapping[Range, TypeDescriptor]
+    roots: Sequence[LclAstNode],
+    types: Mapping[Range, TypeDescriptor],
+    literals: dict[Range, Scalar],
 ) -> dict[Range, tuple[Slot, ...]]:
-    """Use the regular call binder on complete operands of recovered star arguments.
+    """Keep literals and expand star arguments for calls and recovered fragments.
 
     :param roots: Semantic fragments belonging to this physical document.
     :param types: Public expression types, excluding masked operands.
+    :param literals: Destination for direct and unpacked scalar arguments.
     :returns: Exact supplied slots for each statically expandable argument.
     """
 
@@ -144,14 +151,26 @@ def collect_spreads(
         :param node: Supplied argument or nested display item.
         :returns: Static evidence for the item.
         """
-        return types.get(get_range(node.span), UNKNOWN)
+        location = get_range(node.span)
+        value = get_literal_value(node)
+        if location in types and (value is None or isinstance(value, (str, int, float))):
+            literals[location] = value
+        return types.get(location, UNKNOWN)
 
     result: dict[Range, tuple[Slot, ...]] = {}
-    for node in roots:
+    arguments = (
+        argument.value
+        for root in roots
+        for call in root.walk()
+        if isinstance(call, LclCall)
+        for argument in call.arguments
+    )
+    for node in chain(roots, arguments):
         location = get_range(node.span)
         snapshot = node.span.snapshot
         if snapshot is None or location not in types:
             continue
+        operand_type = read(node)
         end = location[0]
         while end and snapshot.text[end - 1].isspace():
             end -= 1
@@ -163,7 +182,7 @@ def collect_spreads(
             result[location] = tuple(
                 (get_range(arg.node.span), arg.name) for arg in inputs.keywords
             )
-        elif isinstance(node, (LclList, LclTuple)) or read(node).name == "tuple":
+        elif isinstance(node, (LclList, LclTuple)) or operand_type.name == "tuple":
             expand_positional(inputs, 0, node, read)
             result[location] = tuple(
                 (get_range(arg.node.span), None) if arg else (location, "*")
@@ -236,6 +255,7 @@ def freeze_query_index(
                 value.matched_indices,
                 tuple((arg.argument_index, arg.parameter.name) for arg in value.arguments),
             )
+    literals: dict[Range, Scalar] = {}
     return QueryIndex(
         document_id,
         MappingProxyType(names),
@@ -248,8 +268,10 @@ def freeze_query_index(
                     if id(root) in expressions and expressions[id(root)].document_id == document_id
                 ),
                 types,
+                literals,
             )
         ),
+        MappingProxyType(literals),
         local,
         MappingProxyType(types),
         MappingProxyType(expected),

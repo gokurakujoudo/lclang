@@ -288,9 +288,14 @@ position or document ID raises `LclValidationError`.
 Without a matching context or a known signature, the corresponding query
 returns `None`. Unavailable completions produce an empty tuple. Keyword
 suggestions omit arguments already supplied, including those in a known
-tuple or dictionary expansion. Registered configuration fields can suggest
-concrete names and allowed scalar values. The result keeps the field rules
-in effect at analysis time.
+tuple or dictionary expansion. After a named argument, the expected type
+reflects the remaining keyword choices. A literal argument can select an
+overload even before the closing parenthesis. If several signatures still
+fit, a shared keyword can accept a union of their types.
+
+Registered configuration fields can suggest concrete names and allowed
+scalar values. The edit replaces the whole scalar, including a numeric
+sign. The result keeps the field rules in effect at analysis time.
 
 Edit ranges omit the source snapshot. The parser's syntax context still
 belongs to the original source. A host can use its `callee_span` and

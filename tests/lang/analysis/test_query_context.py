@@ -95,6 +95,19 @@ def make_catalog() -> TypeEnvironment:
             for first, second in ((TEXT, INTEGER), (INTEGER, TEXT))
         ),
     )
+    env.define_function(
+        "choose",
+        signatures=tuple(
+            CallableSignature(
+                (
+                    ParameterSpec("tag", TypeDescriptor("literal", literals=(tag,))),
+                    ParameterSpec("value", value_type),
+                ),
+                value_type,
+            )
+            for tag, value_type in (("A", TEXT), ("B", INTEGER))
+        ),
+    )
     return env
 
 
@@ -259,6 +272,8 @@ def test_exclude_supplied_parameters_from_keyword_suggestions(
         ("convert(1,¦", 1, TEXT),
         ("convert(opaque,¦", None, make_union((INTEGER, TEXT))),
         ('convert(1,"x"¦)', 1, TEXT),
+        ("convert(1,2¦)", 1, TEXT),
+        ("convert(1,default=2¦)", 1, TEXT),
         ("convert(¦", None, make_union((TEXT, INTEGER))),
     ],
 )
@@ -278,6 +293,48 @@ def test_comment_has_no_editor_context() -> None:
     """Suppress all suggestions inside an expression comment."""
     index, cursor = query("prices # note¦")
     assert cursor is None and not get_completions(index, cursor)
+
+
+def test_whole_expression_replacement_includes_a_numeric_sign() -> None:
+    """A standalone signed scalar has no enclosing configuration header."""
+    index, cursor = query("-1¦")
+    item = next(item for item in get_completions(index, cursor) if item.label == "prices")
+    assert (item.replacement_span.start.offset, item.replacement_span.end.offset) == (0, 2)
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["calc(offset=1, ¦", "calc(**{'offset': 1}, ¦", "calc(offset=1, ¦)"],
+)
+def test_unused_keyword_type_after_an_out_of_order_keyword(source: str) -> None:
+    """An empty slot after a keyword no longer implies a positional argument."""
+    index, cursor = query(source)
+    assert cursor and cursor.context.expected_type == TEXT
+    (candidate,) = [item for item in get_completions(index, cursor) if item.kind == "keyword"]
+    assert candidate.label == "value" and candidate.type == TEXT
+
+
+@pytest.mark.parametrize(
+    ("source", "active", "expected"),
+    [
+        ("choose('B', ¦", 1, INTEGER),
+        ("choose('B', ¦)", 1, INTEGER),
+        ("choose(*('B',), ¦", 1, INTEGER),
+        ("choose(*['B'], ¦)", 1, INTEGER),
+        ("choose(**{'tag':'A'}, ¦", 0, TEXT),
+        ("choose(**{'tag':'B'}, ¦)", 1, INTEGER),
+        ("choose(opaque, ¦", None, make_union((TEXT, INTEGER))),
+    ],
+)
+def test_literal_overload_keeps_keyword_and_expected_types_consistent(
+    source: str, active: int | None, expected: TypeDescriptor
+) -> None:
+    """Literal arguments select one overload and opaque inputs preserve both options."""
+    index, cursor = query(source)
+    assert cursor and cursor.context.expected_type == expected
+    assert cursor.context.signature and cursor.context.signature.active_signature == active
+    (candidate,) = [item for item in get_completions(index, cursor) if item.kind == "keyword"]
+    assert candidate.label == "value" and candidate.type == expected
 
 
 def test_unresolved_calls_and_empty_evidence() -> None:
