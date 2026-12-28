@@ -51,3 +51,40 @@ def test_enum_namespace_is_not_a_member() -> None:
     (issue,) = result.diagnostics
     assert issue.code == "LCL341191" and issue.span and issue.span.start.line == 1
     assert issue.expected_type == "Status" and issue.actual_type == "type[Status]"
+
+
+class State(StrEnum):
+    """A host enum with a distinct class object and instance values."""
+
+    DONE = "done"
+
+
+def takes_type(enum_type: type[State]) -> bool:
+    """Require the enum class itself as the argument."""
+    raise AssertionError
+
+
+def test_enum_annotation_and_runtime_fallback_distinguish_class_objects() -> None:
+    """Keep catalog metadata stable while binding enum namespaces as class objects."""
+    from lclang.lang.types import TypeEnvironment
+
+    host = TypeEnvironment()
+    host.define_enum("Status", State)
+    host.define_function("takes_type", takes_type)
+    snapshot = host.freeze()
+    assert snapshot.bindings["Status"].type.kind == "enum"
+    assert snapshot.bindings["takes_type"].type.signatures[0].parameters[0].type.kind == "class"
+    schema = ConfigSchema()
+    schema.define_field("classes.*", type[State])
+    schema.define_field("Status", type[State])
+    draft = (
+        "Status: RUNTIME_OVERRIDE\nclasses.a: Status\nclasses.b: Status.DONE\n"
+        "valid: takes_type(Status)\ninvalid: takes_type(Status.DONE)"
+    )
+    result = analyze_config(draft, environment=snapshot, schema=schema)
+    assert [(d.code, d.span.start.line) for d in result.diagnostics if d.span] == [
+        ("LCL341191", 3),
+        ("LCL152191", 5),
+    ]
+    assert result.diagnostics[0].actual_type == "State"
+    assert result.diagnostics[0].expected_type == "type[State]"

@@ -36,8 +36,6 @@ def infer_access(
         return UNKNOWN
     symbol = state.scope.resolve_node(node)
     if symbol is not None:
-        if symbol.kind == "enum":
-            return TypeDescriptor("class", name=symbol.type.name)
         return state.symbols[symbol.symbol_id].type
     if isinstance(node, LclSubscript) and state.scope.get_reference(node) is None:
         return infer_subscription(state, node)
