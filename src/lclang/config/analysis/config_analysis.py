@@ -69,8 +69,8 @@ def select_config(
     if (
         type(revision) is not str
         or revision not in ("", text.revision)
-        or type(source_name) is not str
-        or source_name not in ("<memory>", text.origin.name)
+        or not isinstance(source_name, str)
+        or str.__str__(source_name) not in ("<memory>", text.origin.name)
         or (
             source_path is not None
             and normalize_source_path(source_path, editing=True) != text.origin.path

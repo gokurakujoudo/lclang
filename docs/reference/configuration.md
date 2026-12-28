@@ -273,7 +273,11 @@ assert (issue.expected_type, issue.actual_type) == ("str", "int")
 Only the last `priority` definition needs to satisfy the integer rule.
 The diagnostic points to the second argument because the host requires
 every list element to be a string. A masked field keeps the diagnostic
-range but omits value details.
+range but omits value details. Long type labels in diagnostics stop at
+32 nested components or 512 Unicode code points. An ellipsis marks the
+omission. The underlying type descriptor remains available for queries.
+For an enum field, use a member such as `Status.READY` or a variable
+of type `Status`. The name `Status` alone refers to the class.
 
 Each `*` matches one path segment. An exact path takes precedence, followed
 by rules with fewer wildcards. If equally specific rules overlap,
