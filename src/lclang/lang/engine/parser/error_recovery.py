@@ -86,7 +86,13 @@ def prepare_repairs(stream: tuple[Token, ...], repairs: dict[int, SyntaxNode]) -
     for token in stream:
         kind = token.kind
         previous = tokens[-1].kind if tokens else None
-        if kind in (*CLOSERS.values(), TokenKind.EOF, TokenKind.COMMA):
+        if kind in (
+            *CLOSERS.values(),
+            TokenKind.EOF,
+            TokenKind.COMMA,
+            TokenKind.KW_FOR,
+            TokenKind.KW_IF,
+        ):
             if previous in (TokenKind.DOT, TokenKind.QUESTION_DOT):
                 tokens.append(
                     make_placeholder(token.span, "incomplete_member_access", "identifier", repairs)

@@ -8,12 +8,11 @@ from lclang.lang import parse_expression_tolerant
 from lclang.lang.analysis.analysis_document import TypedExpression
 from lclang.lang.analysis.analysis_options import AnalysisOptions
 from lclang.lang.analysis.completions import Cursor, find_cursor, get_completions
-from lclang.lang.analysis.fragment_scopes import visit_fragments
+from lclang.lang.analysis.fragment_scopes import infer_fragments, visit_fragments
 from lclang.lang.analysis.inference_state import InferenceState
 from lclang.lang.analysis.query_index import QueryIndex, freeze_query_index
 from lclang.lang.analysis.scope_resolution import ScopeResolver
 from lclang.lang.analysis.type_compatibility import NONE, UNKNOWN, make_named, make_union
-from lclang.lang.analysis.type_inference import infer_expression
 from lclang.lang.engine.parser.tolerant_parse_result import (
     get_expression_fragments,
     get_source_tokens,
@@ -105,10 +104,9 @@ def query(marked: str, *, document_id: int = 0) -> tuple[QueryIndex, Cursor | No
     resolver = ScopeResolver(get_source_tokens(result), document_id, frozen, None, None, None)
     resolver.select_bindings({})
     roots = get_expression_fragments(result)
-    visit_fragments(resolver, result, roots)
+    iterations = visit_fragments(resolver, result, roots)
     state = InferenceState(resolver.freeze(roots), frozen.declarations, AnalysisOptions())
-    for root in roots:
-        infer_expression(state, root)
+    infer_fragments(state, roots, iterations)
     expressions = dict(state.expressions)
     expressions[-1] = TypedExpression(document_id + 1, result.document.span, UNKNOWN)
     index = freeze_query_index(
@@ -258,6 +256,42 @@ def test_unfinished_arrow_shadows_globals_only_inside_its_body() -> None:
     missing = parse_expression_tolerant("missing.")
     unknown = find_cursor(without_types, missing, missing.document.span.end)
     assert unknown and not get_completions(without_types, unknown)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "[v.¦ for v in [prices]]",
+        "[v for v in [prices] if v.¦",
+        "[v for row in [[prices]] for v in row if v.¦]",
+        "((value)->[value for value in [prices] if value.¦",
+    ],
+)
+def test_comprehension_item_supplies_member_completions(source: str) -> None:
+    """Infer loop targets from complete inputs before checking the head and filters."""
+    index, cursor = query(source)
+    assert cursor and cursor.context.receiver_type == PRICE
+    assert [item.label for item in get_completions(index, cursor)] == ["require"]
+    assert any(symbol.kind == "comprehension" for symbol in cursor.context.visible_symbols)
+
+
+def test_imported_root_is_visible_inside_a_partial_loop_source() -> None:
+    """A namespace alias supplies the input to the local loop."""
+    syntax = parse_expression_tolerant("[row for row in items")
+    resolver = ScopeResolver(get_source_tokens(syntax), 4, None, None, 0, None)
+    items = resolver.add_symbol(
+        "imported.items",
+        "definition",
+        None,
+        annotation=TypeDescriptor("generic", name="list", args=(PRICE,)),
+    )
+    resolver.select_bindings({"imported.items": items})
+    roots = get_expression_fragments(syntax)
+    iterations = visit_fragments(resolver, syntax, roots, outer={"items": items})
+    state = InferenceState(resolver.freeze(roots), {}, AnalysisOptions())
+    infer_fragments(state, roots, iterations)
+    assert not state.diagnostics and state.read(roots[0]) == PRICE
+    assert state.scope.resolve_node(roots[-1]) == items
 
 
 @pytest.mark.parametrize(
