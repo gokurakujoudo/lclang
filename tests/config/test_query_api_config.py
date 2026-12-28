@@ -14,7 +14,49 @@ from lclang.config import (
 )
 from lclang.error import LclValidationError
 from lclang.lang import SourcePosition
-from lclang.lang.types import TypeEnvironment
+from lclang.lang.types import (
+    CallableSignature,
+    ParameterSpec,
+    TypeBinding,
+    TypeDescriptor,
+    TypeEnvironment,
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "name"),
+    [("copy: password\nx: cop¦", "copy"), ("x: [c¦ for c in [password]]", "c")],
+)
+def test_masked_values_do_not_flow_into_aliases_or_iteration_targets(
+    source: str, name: str
+) -> None:
+    """A derived name remains visible without private literal values or help text."""
+    private = TypeDescriptor("literal", literals=("private-key",))
+    env = TypeEnvironment()
+    env.define_binding(TypeBinding("password", private, masked=True, description="private-text"))
+    result = analyze_config(source.replace("¦", ""), environment=env.freeze())
+    cursor = result.documents[0].syntax.source.get_position_at(source.index("¦"))
+    context = result.get_context_at(cursor)
+    assert context
+    alias = next(symbol for symbol in context.visible_symbols if symbol.name == name)
+    assert alias.type.kind == "unknown" and not alias.description
+    item = next(item for item in result.get_completions_at(cursor) if item.label == name)
+    assert item.type == alias.type and not item.description
+    host = next(symbol for symbol in result.symbols if symbol.name == "password")
+    assert host.type.kind == "unknown" and not host.description
+
+
+def test_masked_function_alias_has_no_signature_or_keyword_suggestions() -> None:
+    """An alias must not disclose the signature of a masked host function."""
+    env = TypeEnvironment()
+    private = TypeDescriptor("literal", literals=("private-key",))
+    signature = CallableSignature((ParameterSpec("private_arg", private),), private)
+    function = TypeDescriptor("callable", signatures=(signature,))
+    env.define_binding(TypeBinding("token", function, kind="function", masked=True))
+    result = analyze_config("copy: token\nx: copy(", environment=env.freeze())
+    cursor = result.documents[0].syntax.document.span.end
+    assert result.get_signature_at(cursor) is None
+    assert not any(item.kind == "keyword" for item in result.get_completions_at(cursor))
 
 
 def test_recovered_enum_argument_keeps_the_next_field_diagnostic() -> None:
