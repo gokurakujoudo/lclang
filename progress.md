@@ -67,6 +67,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
 
 ## Configuration
 
+- `parse_config_tolerant` keeps declaration boundaries, field prefixes and
+  syntax diagnostics available while editing a draft.
 - UTF-8 `.lclcfg` documents with version declarations, definitions, comments,
   source origins, and sticky masked-key declarations.
 - Multiline definitions with automatic continuation inside delimiters and

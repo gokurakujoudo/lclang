@@ -60,6 +60,8 @@ to supply its own values and callables:
   [`SourceIndex`](docs/reference/language.md#source-positions-in-editors).
 - Inspect [unfinished expressions](docs/reference/language.md#editing-unfinished-expressions)
   and find the active call or member at an editor cursor.
+- Check [configuration drafts](docs/reference/configuration.md#editing-incomplete-configuration)
+  and keep working on later definitions after a syntax error.
 - Diagnose failures with specific six-digit codes, retained causes and source
   snapshots; catch the shared `LclError` family in `lclang.error`.
 - Handle combined execution and cleanup failures with Python's exception-group

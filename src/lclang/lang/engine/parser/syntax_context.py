@@ -210,14 +210,17 @@ def find_syntax_context(
     node, parents = path[-1], path[:-1]
     tokens = source.tokens
     end = root.span.end
-    if target is not None and len(path) > 1:
-        declaration = path[1].span
-        tokens = tuple(
-            t
-            for t in tokens
-            if declaration.start.offset <= t.span.start.offset < declaration.end.offset
-        )
-        end = declaration.end
+    if root.kind == "config":
+        if len(path) == 1:
+            tokens = ()
+        else:
+            declaration = path[1].span
+            tokens = tuple(
+                t
+                for t in tokens
+                if declaration.start.offset <= t.span.start.offset < declaration.end.offset
+            )
+            end = declaration.end
     levels = [(tokens, end)]
     for stream in source.field_streams:
         if stream[0].span.start.offset <= offset <= stream[-1].span.end.offset:

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Configuration editing
+
+- `lclang.config.parse_config_tolerant()` reports errors across a draft,
+  keeps later definitions available and identifies the field under the cursor.
+  Strict parsing and loading retain their existing continuation rules.
+
 ### Expression editing
 
 - `lclang.lang.parse_expression_tolerant()` keeps the syntax and source
