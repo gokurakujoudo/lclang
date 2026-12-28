@@ -1,6 +1,7 @@
 """Describe expected types for configuration paths and export public field hints.
 
-Defines ``ConfigField``, ``ConfigSchema``, ``split_field_path`` and ``can_overlap``.
+Defines ``ConfigField``, ``ConfigSchema``, ``split_field_path``, ``can_overlap`` and
+``get_registered_fields``.
 """
 
 from collections.abc import Sequence
@@ -183,3 +184,13 @@ class ConfigSchema:
                 for pattern, field in sorted(self._fields.items())
             },
         }
+
+
+def get_registered_fields(schema: ConfigSchema) -> tuple[ConfigField, ...]:
+    """Take a field snapshot for completion without retaining a mutable schema.
+
+    :param schema: Validated rules from a single writer.
+    :returns: Immutable records in registration order, including unused patterns.
+    """
+    # Only the module that owns the rule table exposes its contents to analysis.
+    return tuple(schema._fields.values())  # pyright: ignore[reportPrivateUsage]

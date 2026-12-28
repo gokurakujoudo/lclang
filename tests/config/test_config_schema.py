@@ -9,7 +9,7 @@ from typing import cast
 
 import pytest
 
-from lclang.config.analysis.config_schema import ConfigField, ConfigSchema
+from lclang.config.analysis.config_schema import ConfigField, ConfigSchema, get_registered_fields
 from lclang.error import ConfigurationErrorCode, DataModelErrorCode, LclValidationError
 from lclang.lang.types import TypeDescriptor
 
@@ -55,6 +55,19 @@ def test_seedrail_field_annotations_cover_containers_classes_and_optional_dates(
         assert (value.kind, value.name) == (kind, expected)
         assert empty.kind == "none"
     assert schema.get_field("tasks.prices.extra") is None
+
+
+def test_registered_field_snapshot_is_independent_of_later_rules() -> None:
+    """Keep all declared candidates when the host adds a new field after analysis."""
+    schema = ConfigSchema()
+    schema.define_field("tasks.*.priority", int)
+    before = get_registered_fields(schema)
+    schema.define_field("tasks.nav.argv", list[str])
+    assert [field.pattern for field in before] == ["tasks.*.priority"]
+    assert [field.pattern for field in get_registered_fields(schema)] == [
+        "tasks.*.priority",
+        "tasks.nav.argv",
+    ]
 
 
 @pytest.mark.parametrize("exact_first", [True, False])

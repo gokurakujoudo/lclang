@@ -9,6 +9,7 @@ OPERATIONS = {
     "244": "Resolve dependencies",
     "331": "Compose configuration results",
     "341": "Check configuration fields",
+    "342": "Resolve source snapshots",
     "416": "Construct CLI application policy",
     "418": "Describe command parameters",
     "443": "Resolve CLI logging policy",

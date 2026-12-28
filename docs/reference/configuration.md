@@ -157,6 +157,81 @@ globbing or network access. A `using` target may be a literal string or an LCL
 f-string and must evaluate to non-empty text ending in `.lclcfg`; other target
 expression forms are rejected.
 
+## Check field types before loading
+
+Use `analyze_config()` to check an editor draft against the types your
+application expects. You can supply a string or reuse the result of
+`parse_config_tolerant()`. The analyzer reads the source and the host's
+type declarations without creating a Frame, calling a business function or
+opening a referenced file.
+
+<!-- lclang-doc-case: task-field-analysis -->
+
+Suppose `tasks.lclcfg` contains an old priority and a command that mixes a
+string with a number.
+
+<!-- lclang-doc-file: tasks.lclcfg -->
+```lclcfg
+tasks.nav.priority: "old"
+tasks.nav.argv: [command, 12]
+tasks.nav.priority: 3000
+```
+
+The host knows the type of `command` before it knows the command itself.
+It supplies that type and two field rules.
+
+<!-- lclang-doc-exec -->
+```python
+from pathlib import Path
+
+from lclang.config import ConfigSchema, analyze_config
+from lclang.lang.types import TypeEnvironment
+
+schema = ConfigSchema()
+schema.define_field("tasks.*.argv", list[str], description="Command arguments")
+schema.define_field("tasks.*.priority", int, default_display="100")
+types = TypeEnvironment()
+types.define_variable("command", str)
+
+draft = Path("tasks.lclcfg").read_text(encoding="utf-8")
+result = analyze_config(draft, schema=schema, environment=types.freeze(), revision="1")
+issue, = result.diagnostics
+assert issue.code == "LCL341191"
+assert issue.span is not None
+assert draft[issue.span.start.offset:issue.span.end.offset] == "12"
+assert (issue.expected_type, issue.actual_type) == ("str", "int")
+```
+
+<!-- /lclang-doc-case -->
+
+Only the last `priority` definition needs to satisfy the integer rule.
+The diagnostic points to the second argument because the host requires
+every list element to be a string. A masked field keeps the diagnostic
+range but omits value details.
+
+Each `*` matches one path segment. An exact path takes precedence, followed
+by rules with fewer wildcards. If equally specific rules overlap,
+`define_field()` raises `LclValidationError` with code `LCL341241` before
+changing the schema. Use `get_field("tasks.nav.argv")` to inspect the
+selected immutable `ConfigField`. It returns `None` for paths without a rule.
+
+Register dynamic field names before analysis. Field types accept the same
+[trusted Python annotations and explicit descriptors](host-types.md) as
+host variables. Use `description`, `allowed_values` and `default_display` only
+for public editor hints. Suggestions do not restrict the accepted values,
+and the analyzer never supplies a missing default. The host checks required
+fields and business rules such as priority ranges. `schema.export_metadata()`
+returns a detached JSON object with `schema_version` and `fields`. Each
+pattern maps to its type and hints, in Unicode order.
+
+`ConfigAnalysisResult` provides the same symbols, references, diagnostics and
+position queries as [expression analysis](analysis.md). Its `imports` tuple
+records each `using` and `import` directive, including optional ones. A
+single-document check reports an unresolved target once with `LCL342381`.
+That status leaves dependent names open, even for optional directives.
+The directive's `ImportSite` records its source path or logical name, revision,
+keyword offset and chain of parent sites.
+
 ## Expansion and precedence
 
 Named imports use `import f"{__dir__}/part.lclcfg" as module`, or `import?` when the

@@ -917,6 +917,8 @@ inspect common failures.
 | `LCL341191` | Configuration → Static analysis → Check configuration fields → Input type → Other input type → field type mismatch | The effective definition has a type the field does not accept. | Assign a string to a field that requires an integer. | Check the expected type and correct the final definition. | AnalysisDiagnostic (error) |
 | `LCL341241` | Configuration → Static analysis → Check configuration fields → Input value → Conflicting values → field rule conflict | Two rules with the same specificity can match one field. | Register both `tasks.*.argv` and `tasks.nav.*`. | Remove the overlap or use an exact path for the exception. | LclValidationError |
 | `LCL341251` | Configuration → Static analysis → Check configuration fields → Input value → Invalid spelling or format → invalid field pattern | A path or rule has an invalid segment. | Register `tasks.na*.argv`. | Use a complete identifier or one `*` per segment. Look up fields by concrete path. | LclValidationError |
+| `LCL342242` | Configuration → Static analysis → Resolve source snapshots → Input value → Conflicting values → stale import mapping | A source identity or directive offset cannot identify a valid mapping site. | Construct an `ImportSite` with a negative offset. | Use the site returned for the current document revision. | LclValidationError |
+| `LCL342381` | Configuration → Static analysis → Resolve source snapshots → Name or attribute resolution → Target constraint → unresolved target | No source is available to resolve a directive. | Analyze a file containing a `using` directive without its target. | Keep names from that source unresolved until the host supplies the source. | AnalysisDiagnostic (information) |
 
 ### 4: CLI
 

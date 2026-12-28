@@ -101,6 +101,8 @@ class ConfigurationErrorCode(StrEnum):
     E41_FIELD_TYPE_MISMATCH = "LCL341191"
     E41_FIELD_RULE_CONFLICT = "LCL341241"
     E41_INVALID_FIELD_PATTERN = "LCL341251"
+    E42_STALE_IMPORT_MAPPING = "LCL342242"
+    E42_UNRESOLVED_TARGET = "LCL342381"
 
 
 # Unitless export names expose this reviewed error vocabulary.
