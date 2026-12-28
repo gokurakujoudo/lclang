@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Related locations and editor diagnostics
+
+- Syntax errors can point back to the opening delimiter when a closer is
+  missing or mismatched. `lclang.error` now exports `RelatedLocation`,
+  `AnalysisDiagnostic` and `TextEdit` for reporting issues and proposing edits
+  without retaining the source text.
+- An f-string ending at an empty field or a conversion marker now reports
+  `LCL114493` or `LCL114471` with a source range. The scanner previously read
+  past the input and reported `LCL111890`.
+
 ### Host type declarations
 
 - Use trusted Python annotations to declare host types and overloaded
@@ -15,6 +25,8 @@
 
 - `SourceIndex` and `Utf16Position` in `lclang.lang` convert between source
   offsets, LCL line and column numbers, and UTF-16 editor coordinates.
+- Inspect the types and call signatures of default LCL bindings with
+  `lclang.lang.stdlib.get_standard_types()` and extend them with host declarations.
 - In `.lclcfg` files, expressions now continue automatically inside open
   delimiters and after operators. You can add a trailing comment on each line.
   Existing backslash continuations still work. Use one style per definition.

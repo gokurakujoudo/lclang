@@ -1,14 +1,17 @@
-"""Detached immutable records for loading and evaluation diagnostics.
+"""Detached immutable records for source, loading and evaluation diagnostics.
 
-Defines ``DiagnosticValue``, ``EvaluationContextFrame``, ``ConfigLoadFrame``,
-``validate_record_tuple``, ``validate_callable_definition``.
+Defines ``RelatedLocation``, ``DiagnosticValue``, ``EvaluationContextFrame``,
+``ConfigLoadFrame``, ``validate_record_tuple``, ``validate_callable_definition``,
+``detach_diagnostic_span``, ``validate_document_id`` and ``validate_diagnostic_text``.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
+from lclang.error.codes.e0_general_error_code import GeneralErrorCode
 from lclang.error.codes.e8_data_model_error_code import DataModelErrorCode
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_constructor
@@ -16,6 +19,87 @@ from lclang.error.operation_guard import guard_constructor
 if TYPE_CHECKING:
     from lclang.lang.common.source_location import SourceOrigin, SourceSpan
     from lclang.utils.python_callable_definition import PythonCallableDefinition
+
+
+def detach_diagnostic_span(span: SourceSpan) -> SourceSpan:
+    """Keep the origin and coordinates without retaining the source document.
+
+    :param span: Required range of a location or proposed edit.
+    :returns: Equivalent range without a source snapshot.
+    :raises LclValidationError: If the range is not a source span.
+    """
+    from lclang.lang.common.source_location import SourceOrigin, SourcePosition, SourceSpan
+
+    if (
+        type(span) is not SourceSpan
+        or type(span.origin) is not SourceOrigin
+        or type(span.origin.name) is not str
+        or (span.origin.path is not None and type(span.origin.path) is not type(Path()))
+        or type(span.start) is not SourcePosition
+        or type(span.end) is not SourcePosition
+    ):
+        raise LclValidationError(
+            "diagnostic range requires a plain source origin and positions",
+            code=GeneralErrorCode.E11_SPAN_TYPE,
+        )
+    return SourceSpan(span.origin, span.start, span.end)
+
+
+def validate_document_id(document_id: int | None) -> None:
+    """Check the optional host identifier without interpreting its numeric value.
+
+    :param document_id: Identifier of a document instance in this analysis.
+    :raises LclValidationError: If a supplied identifier is not an integer.
+    """
+    if document_id is not None and type(document_id) is not int:
+        raise LclValidationError(
+            "document ID must be an integer excluding bool, or None",
+            code=DataModelErrorCode.E31_DOCUMENT_ID_TYPE,
+        )
+
+
+def validate_diagnostic_text(value: str, *, allow_empty: bool = False) -> None:
+    """Check display text without invoking the supplied object's formatter.
+
+    :param value: Diagnostic text supplied by the caller.
+    :param allow_empty: Whether an empty string has meaning in this field.
+    :raises LclValidationError: If required text is missing or has the wrong type.
+    """
+    if type(value) is not str:
+        raise LclValidationError(
+            "diagnostic fields must be text", code=GeneralErrorCode.E11_MESSAGE_TYPE
+        )
+    if not value and not allow_empty:
+        raise LclValidationError(
+            "diagnostic text cannot be empty", code=GeneralErrorCode.E11_MESSAGE_EMPTY
+        )
+
+
+@guard_constructor(
+    LclValidationError, DataModelErrorCode.E31_DIAGNOSTIC_RECORD_CONSTRUCTION_NATIVE_FAILURE
+)
+@dataclass(frozen=True, slots=True)
+class RelatedLocation:
+    """Identify another range that helps explain a diagnostic.
+
+    :param span: Source range, stored without its snapshot.
+    :param message: Nonempty display text explaining this location.
+    :param document_id: Optional host document identifier.
+    :raises LclValidationError: If a field is invalid.
+    """
+
+    span: SourceSpan
+    message: str
+    document_id: int | None = field(default=None, kw_only=True)
+
+    def __post_init__(self) -> None:
+        """Validate the related location and discard the source snapshot.
+
+        :raises LclValidationError: If a field is invalid.
+        """
+        validate_document_id(self.document_id)
+        validate_diagnostic_text(self.message)
+        object.__setattr__(self, "span", detach_diagnostic_span(self.span))
 
 
 def validate_callable_definition(value: PythonCallableDefinition | None) -> None:
@@ -183,17 +267,26 @@ class ConfigLoadFrame:
             )
 
 
-def validate_record_tuple(value: object, record_type: type[object], label: str) -> None:
+def validate_record_tuple(
+    value: object, record_type: type[object], label: str, *, exact: bool = False
+) -> None:
     """Validate one public immutable diagnostic sequence.
 
     :param value: Candidate record tuple from an untyped caller.
     :param record_type: Concrete record type accepted by the sequence.
     :param label: Human-readable sequence name for validation failures.
+    :param exact: Reject subclasses that can carry additional host state in detached records.
     :raises LclValidationError: If the value is not a tuple of the required records.
     """
-    if not isinstance(value, tuple) or any(
-        not isinstance(item, record_type) for item in cast(tuple[object, ...], value)
-    ):
+    if exact:
+        valid = type(value) is tuple and all(
+            type(item) is record_type for item in cast(tuple[object, ...], value)
+        )
+    else:
+        valid = isinstance(value, tuple) and all(
+            isinstance(item, record_type) for item in cast(tuple[object, ...], value)
+        )
+    if not valid:
         raise LclValidationError(
             f"{label} must be a tuple of {record_type.__name__} records",
             code=DataModelErrorCode.E31_ARGUMENT_MUST_BE_A_TUPLE_OF_VALUE_RECORDS,

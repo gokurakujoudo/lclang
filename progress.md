@@ -93,6 +93,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
 - Multiline English diagnostics with complete file and evaluation routes,
   immutable source excerpts, and protected snapshots of already-read values.
   Failure caches preserve their first scene; rendering never evaluates or reads files.
+- Related locations for mismatched or missing delimiters, including f-string
+  fields. Immutable analysis diagnostics and suggested edits omit source snapshots.
 - Application-controlled verbose logger scopes with Boolean switches, structured
   DEBUG records and readable execution context. Stable failure identifiers link
   first-scene summaries, cached returns and complete exception diagnostics.
@@ -133,6 +135,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
   at declared workflow variable or field-projection boundaries.
 
 - Manifest-driven read-only namespaces and immutable standard presets.
+- `lclang.lang.stdlib.get_standard_types()` describes the default bindings,
+  namespace members, calendar operations and utility signatures without evaluation.
 - Caller-owned, thread-safe Snowflake ID generation through `lclang.utils` and
   the canonical LCL `SnowflakeGenerator` builtin, with explicit worker IDs and
   fail-fast clock rollback, sequence exhaustion, and timestamp bounds.

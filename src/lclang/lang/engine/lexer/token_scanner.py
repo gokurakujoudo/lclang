@@ -19,7 +19,7 @@ from lclang.lang.common.source_location import (
 )
 from lclang.lang.engine.lexer.literal_scanner import scan_literal
 from lclang.lang.engine.lexer.source_character import ASCII_DIGITS
-from lclang.lang.engine.lexer.token import Token, TokenKind
+from lclang.lang.engine.lexer.token import Token, TokenKind, build_opening_locations
 
 # Unitless token tables follow the language grammar; longest-token recognition and explicit
 # starters disambiguate operators and literals.
@@ -110,9 +110,21 @@ class InternalScanner:
                 literal = scan_literal(self.text, self.offset)
             except InternalLiteralScanError as error:
                 start = self.internal_position()
-                self.internal_advance_to(max(error.end, self.offset + 1))
+                end = max(error.end, self.offset + 1)
+                if error.opening_offset is not None:
+                    self.internal_advance_to(error.opening_offset)
+                    opening = self.internal_position()
+                    kind = TokenKind(self.text[self.offset])
+                    self.internal_advance()
+                    error.related_locations = build_opening_locations(
+                        kind, self.internal_span(opening)
+                    )
+                self.internal_advance_to(end)
                 raise LclSyntaxError(
-                    error.message, span=self.internal_span(start), code=error.code
+                    error.message,
+                    span=self.internal_span(start),
+                    code=error.code,
+                    related_locations=error.related_locations,
                 ) from error
             if literal is not None:
                 start = self.internal_position()
