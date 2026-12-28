@@ -143,8 +143,26 @@ def test_real_classes_bypass_custom_class_properties_during_registration() -> No
 
     owner = type("Meta", (type,), {"__class__": property(observe)})("Owner", (), {})
     identity.__annotations__ = {"value": owner, "return": owner}
+
+    class Attr:
+        x: object
+
+        @property
+        def y(self) -> object:
+            raise AssertionError
+
+    Attr.__annotations__ = {"x": owner}
+    getter: Any = Attr.y
+    getter.fget.__annotations__ = {"return": owner}
+
+    def mixed(value: object, other: list[Attr]) -> object:
+        raise AssertionError
+
+    mixed.__annotations__ = {"value": owner, "other": list["State"], "return": owner}  # noqa: UP037
     env = TypeEnvironment()
     env.define_class(owner)
+    env.define_class(Attr)
+    env.define_function("mixed", mixed)
     env.define_variable("item", owner)
     env.define_constant("origin", owner)
     env.define_function("select_item", identity)
@@ -152,4 +170,6 @@ def test_real_classes_bypass_custom_class_properties_during_registration() -> No
     shape = snapshot.bindings["select_item"].type.signatures[0]
     assert shape.return_type == shape.parameters[0].type == snapshot.bindings["item"].type
     assert shape.return_type == snapshot.bindings["origin"].type
+    assert [m.type for m in snapshot.declarations["Attr"].members] == [shape.return_type] * 2
+    assert snapshot.bindings["mixed"].type.signatures[0].return_type == shape.return_type
     assert seen == []

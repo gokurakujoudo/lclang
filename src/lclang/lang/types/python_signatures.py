@@ -104,7 +104,7 @@ def read_signature(
     hints = {name: p.annotation for name, p in shape.parameters.items()}
     hints["return"] = shape.return_annotation
     if any(has_forward_hint(value) for value in hints.values()):
-        hints.update(read_hints(reader, function, owner))
+        hints.update(read_hints(reader, function, owner, hints))
     parameters = read_parameters(reader, shape, hints, bound)
     result = owner if constructor else hints["return"]
     return CallableSignature(parameters, reader.read_type(result, result=True))

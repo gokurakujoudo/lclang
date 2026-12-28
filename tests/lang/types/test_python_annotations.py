@@ -311,12 +311,12 @@ def test_class_annotation_failures_and_iterator_termination(
         raise StopIteration
 
     env = TypeEnvironment()
-    monkeypatch.setattr("lclang.lang.types.python_annotations.get_type_hints", fail)
+    monkeypatch.setattr("lclang.lang.types.python_annotations.get_annotations", fail)
     env.define_class(BaseReference)
     snapshot = env.freeze()
     assert "sensitive details" not in repr(snapshot)
     assert snapshot.declarations["BaseReference"].members[0].type.kind == "unknown"
-    monkeypatch.setattr("lclang.lang.types.python_annotations.get_type_hints", stop)
+    monkeypatch.setattr("lclang.lang.types.python_annotations.get_annotations", stop)
     with pytest.raises(StopIteration):
         env.define_namespace("dep", Dependencies)
     monkeypatch.setattr("lclang.lang.types.python_signatures.get_overloads", stop)

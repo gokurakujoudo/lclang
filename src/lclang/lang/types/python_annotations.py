@@ -4,11 +4,12 @@ Defines ``AnnotationReader``, ``read_hints``, ``read_class_name``, ``has_forward
 and ``is_annotation``.
 """
 
-from annotationlib import Format, ForwardRef
+from annotationlib import Format, ForwardRef, get_annotations
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from enum import Enum
 from inspect import Signature, getattr_static
+from types import FunctionType, SimpleNamespace
 from typing import (
     Annotated,
     Any,
@@ -37,28 +38,69 @@ def read_class_name(cls: type) -> str:
     :param cls: Class whose declared name identifies the type.
     :returns: The name stored by Python itself.
     """
-    return cast(str, type.__dict__["__name__"].__get__(cls))
+    return cast(str, getattr_static(type, "__name__").__get__(cls))
 
 
 def read_hints(
-    reader: AnnotationReader, target: object, owner: type | None = None
+    reader: AnnotationReader,
+    target: Any,
+    owner: type | None = None,
+    hints: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve annotations only during explicit registration of a trusted object.
 
     :param reader: Collector for unavailable hints.
     :param target: Function, method or class supplied by the host.
     :param owner: Class available for local recursive references.
+    :param hints: Annotations already read from the selected Python signature.
     :returns: Hints including unresolved forward references, or an empty map on failure.
     """
-    localns = {read_class_name(owner): owner} if owner is not None else None
-    if issubclass(type(target), type) and any(
-        type(getattr_static(type(target), key, None)) is property
+    localns: dict[str, object] = {}
+    if owner is not None:
+        localns[read_class_name(owner)] = owner
+        for variable in getattr_static(type, "__type_params__").__get__(owner):
+            localns[variable.__name__] = variable
+    if type(target) is FunctionType:
+        for parameter in target.__type_params__:
+            localns[parameter.__name__] = parameter
+    metaclass = type(cast(object, target))
+    if issubclass(metaclass, type) and any(
+        type(getattr_static(metaclass, key, None)) is property
         for key in ("__type_params__", "__annotations__", "__module__", "__mro__", "__dict__")
     ):
         reader.incomplete = True
         return {}
     try:
-        return get_type_hints(target, localns=localns, format=Format.FORWARDREF)
+        annotations = (
+            hints if hints is not None else get_annotations(target, format=Format.FORWARDREF)
+        )
+        unresolved = {k: v for k, v in annotations.items() if has_forward_hint(v)}
+        if unresolved:
+            # Supplying resolved classes to get_type_hints would inspect their metaclass.
+            if issubclass(metaclass, type):
+                # A class resolves hints in its defining module. Keep only the
+                # unresolved fields on a plain class with no host metaclass.
+                subject: object = type(
+                    "Hints",
+                    (),
+                    {
+                        "__module__": getattr_static(type, "__module__").__get__(target),
+                        "__annotations__": unresolved,
+                    },
+                )
+                namespace = None
+            else:
+                subject = SimpleNamespace(__annotations__=unresolved)
+                namespace = target.__globals__
+            annotations.update(
+                get_type_hints(
+                    subject,
+                    globalns=namespace,
+                    localns=localns,
+                    format=Format.FORWARDREF,
+                )
+            )
+        return annotations
     except Exception as error:
         if not is_ordinary_failure(error):
             raise
@@ -77,7 +119,7 @@ def is_annotation(value: object) -> bool:
         or value is Self
         or issubclass(type(value), type)
         or type(value) in (TypeVar, ForwardRef, str)
-        or type.__dict__["__module__"].__get__(type(value))
+        or getattr_static(type, "__module__").__get__(type(value))
         in ("typing", "types", "collections.abc")
         and get_origin(value) is not None
     )
@@ -176,7 +218,7 @@ class AnnotationReader:
         :returns: A named reference with no retained class object.
         """
         name = read_class_name(cls)
-        if type.__dict__["__module__"].__get__(cls) in (
+        if getattr_static(type, "__module__").__get__(cls) in (
             "builtins",
             "datetime",
             "decimal",

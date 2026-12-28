@@ -74,12 +74,12 @@ def read_declaration(
         require_declaration(issubclass(type(cls), type), "expected a Python class")
         if kind == "enum":
             require_declaration(issubclass(cls, Enum), "expected a Python enum class")
-            member_names: dict[str, Enum] = type.__dict__["__dict__"].__get__(cls)["_member_map_"]
+            member_names: dict[str, Enum] = getattr_static(cls, "_member_map_")
             target = TypeDescriptor("enum", name=name)
             fields.update((n, MemberSpec(n, target, kind="enum_member")) for n in member_names)
         else:
             fields = read_members(reader, cls, {m.name for m in overrides})
-            variables: tuple[object, ...] = type.__dict__["__type_params__"].__get__(
+            variables: tuple[object, ...] = getattr_static(type, "__type_params__").__get__(
                 cls
             ) or getattr_static(cls, "__parameters__", ())
             if type(variables) is tuple:
@@ -102,18 +102,20 @@ def read_members(reader: AnnotationReader, cls: type, skip: set[str]) -> dict[st
     :param skip: Names with hand-written replacements.
     :returns: Member records keyed by their LCL names.
     """
+    bases = tuple(reversed(getattr_static(type, "__mro__").__get__(cls)[:-1]))
+    annotations: dict[str, Any] = {}
+    for base in bases:
+        annotations.update(read_hints(reader, base, base))
     fields = {
         name: MemberSpec(name, reader.read_type(value))
-        for name, value in read_hints(reader, cls, cls).items()
+        for name, value in annotations.items()
         if not name.startswith("_") and name not in skip
     }
-    table: dict[str, object] = {}
-    for base in reversed(type.__dict__["__mro__"].__get__(cls)[:-1]):
-        table.update(type.__dict__["__dict__"].__get__(base))
-    for key, value in table.items():
+    for key in type.__dir__(cls):
         name = OPERATORS.get(key, key)
         if name.startswith("_") or name in skip:
             continue
+        value: object = getattr_static(cls, key)
         if type(value) is property:
             result = (
                 read_hints(reader, value.fget, cls).get("return", object())
