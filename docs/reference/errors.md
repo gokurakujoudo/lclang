@@ -147,6 +147,12 @@ delimiter and names the expected closer. At the end of an unfinished expression,
 the primary span can be empty. Inside an f-string it can cover the enclosing
 literal. The related range still selects the opening character.
 
+If input ends immediately after `f"{` or after whitespace in that field,
+the scanner reports an empty expression (`LCL114493`). An unfinished conversion
+such as `f"{day!` reports `LCL114471`. Both ranges end at the source boundary
+and refer back to the nearest open `{`. A closed empty field such as `f"{}"`
+has no missing delimiter.
+
 <!-- lclang-doc-exec -->
 ```python
 from lclang.config import parse_config
@@ -193,6 +199,9 @@ those in proposed edits. Use display-safe text for messages, suggestions and
 replacements. Keep credentials and runtime values out of those fields. Exception
 rendering shows related coordinates once across a chain of wrappers, omits
 related source excerpts and hides related messages under masking.
+Use plain text, tuples and source coordinates for detached records. They
+reject container subclasses and malformed origins that could retain extra
+host data. A `StrEnum` error code becomes a plain string.
 
 ## Multiple failures and control signals
 

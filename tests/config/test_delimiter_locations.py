@@ -63,3 +63,15 @@ def test_masked_opening_is_detached_across_declaration_boundaries() -> None:
     assert 'Related: "<memory>":1:9' in display and "*masked*" in display
     for secret in ("secret", "another"):
         assert secret not in display and secret not in repr(error.related_locations)
+
+
+def test_empty_fstring_at_config_eof() -> None:
+    """The configuration adapter translates the empty field to the document offset."""
+    with pytest.raises(LclConfigSyntaxError) as caught:
+        parse_config('x: f"{')
+    error = caught.value
+    assert error.code == "LCL114493"
+    assert error.span is not None and error.span.end.offset == 6
+    (opening,) = error.related_locations
+    assert opening.span.start == SourcePosition(1, 6, 5)
+    assert str(error).count('Related: "<memory>":1:6') == 1

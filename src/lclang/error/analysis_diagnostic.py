@@ -6,6 +6,7 @@ Defines ``AnalysisDiagnostic`` and ``TextEdit``.
 from __future__ import annotations
 
 from dataclasses import KW_ONLY, dataclass, field
+from enum import StrEnum
 from typing import TYPE_CHECKING, Literal
 
 from lclang.error.codes.e8_data_model_error_code import DataModelErrorCode
@@ -88,6 +89,8 @@ class AnalysisDiagnostic:
         :raises LclValidationError: If a field has an invalid type or value.
         """
         validate_document_id(self.document_id)
+        if issubclass(type(self.code), StrEnum):
+            object.__setattr__(self, "code", str.__str__(self.code))
         validate_diagnostic_text(self.code)
         validate_diagnostic_text(self.message)
         validate_diagnostic_text(self.severity)
@@ -101,6 +104,8 @@ class AnalysisDiagnostic:
         for name in (self.expected_type, self.actual_type):
             if name is not None:
                 validate_diagnostic_text(name)
-        validate_record_tuple(self.related_locations, RelatedLocation, "related locations")
-        validate_record_tuple(self.suggestions, str, "suggestions")
-        validate_record_tuple(self.fixes, TextEdit, "fixes")
+        validate_record_tuple(
+            self.related_locations, RelatedLocation, "related locations", exact=True
+        )
+        validate_record_tuple(self.suggestions, str, "suggestions", exact=True)
+        validate_record_tuple(self.fixes, TextEdit, "fixes", exact=True)

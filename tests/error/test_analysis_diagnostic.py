@@ -2,6 +2,7 @@
 
 from copy import copy
 from dataclasses import asdict, replace
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -9,6 +10,7 @@ import pytest
 from lclang.error import (
     AnalysisDiagnostic,
     ConfigLoadFrame,
+    LanguageErrorCode,
     LclError,
     LclErrorGroup,
     LclFrozenAttributeError,
@@ -18,7 +20,7 @@ from lclang.error import (
     TextEdit,
 )
 from lclang.error.exception_base import copy_diagnostic_context
-from lclang.lang import SourceSnapshot
+from lclang.lang import SourceOrigin, SourceSnapshot
 from lclang.lang.common.source_location import UNKNOWN_SPAN
 
 
@@ -131,3 +133,63 @@ def test_related_locations_survive_copy_loading_wrapping_and_groups() -> None:
     group.masked = True
     assert "Earlier binding" not in str(group)
     assert "*masked*" in str(group)
+
+
+@pytest.mark.parametrize("field", ["origin", "name", "path", "start", "end"])
+def test_malformed_diagnostic_location_cannot_carry_a_snapshot(field: str) -> None:
+    """Validate every nested source field before exposing the range to the renderer."""
+    private = SourceSnapshot("PRIVATE", UNKNOWN_SPAN.start)
+    span = replace(UNKNOWN_SPAN, origin=SourceOrigin(UNKNOWN_SPAN.origin.name, Path("app.lclcfg")))
+    assert RelatedLocation(span, "valid").span.origin.path == Path("app.lclcfg")
+    if field in ("name", "path"):
+        bad_origin = replace(span.origin, **cast(Any, {field: private}))
+        span = replace(span, origin=bad_origin)
+    elif field == "origin":
+        span = replace(span, origin=cast(Any, None))
+    else:
+
+        class UntrustedPosition:
+            offset = 0
+            payload = private
+
+        span = replace(span, **cast(Any, {field: UntrustedPosition()}))
+    with pytest.raises(LclValidationError) as caught:
+        RelatedLocation(span, "unsafe")
+    assert caught.value.code == "LCL011181"
+    assert "PRIVATE" not in str(caught.value)
+
+
+def test_diagnostics_accept_enum_codes_as_plain_text() -> None:
+    """A registered enumeration can serve as a stable, detached code string."""
+    diagnostic = AnalysisDiagnostic(
+        LanguageErrorCode.E21_EXPECTED_CLOSER, "error", "Expected a closer", None
+    )
+    assert type(diagnostic.code) is str and diagnostic.code == "LCL121414"
+
+
+def test_diagnostic_records_reject_values_with_hidden_payloads() -> None:
+    """Subclasses of plain strings, tuples and frozen records can retain host state."""
+
+    class PrivateText(str):
+        payload = SourceSnapshot("PRIVATE", UNKNOWN_SPAN.start)
+
+    class PrivateTuple(tuple[str, ...]):
+        payload = SourceSnapshot("PRIVATE", UNKNOWN_SPAN.start)
+
+    class PrivateEdit(TextEdit):
+        payload = SourceSnapshot("PRIVATE", UNKNOWN_SPAN.start)
+
+    with pytest.raises(LclValidationError):
+        RelatedLocation(UNKNOWN_SPAN, PrivateText("note"))
+    with pytest.raises(LclValidationError):
+        TextEdit(UNKNOWN_SPAN, PrivateText("value"))
+    for fields in (
+        {"message": PrivateText("message")},
+        {"actual_type": PrivateText("int")},
+        {"suggestions": (PrivateText("value"),)},
+        {"suggestions": PrivateTuple(("value",))},
+        {"fixes": (PrivateEdit(UNKNOWN_SPAN, ""),)},
+    ):
+        defaults = {"code": "APP", "severity": "error", "message": "failed", "span": None}
+        with pytest.raises(LclValidationError):
+            cast(Any, AnalysisDiagnostic)(**(defaults | fields))

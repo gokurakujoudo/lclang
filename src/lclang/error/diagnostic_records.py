@@ -8,6 +8,7 @@ Defines ``RelatedLocation``, ``DiagnosticValue``, ``EvaluationContextFrame``,
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
 from lclang.error.codes.e0_general_error_code import GeneralErrorCode
@@ -27,11 +28,19 @@ def detach_diagnostic_span(span: SourceSpan) -> SourceSpan:
     :returns: Equivalent range without a source snapshot.
     :raises LclValidationError: If the range is not a source span.
     """
-    from lclang.lang.common.source_location import SourceSpan
+    from lclang.lang.common.source_location import SourceOrigin, SourcePosition, SourceSpan
 
-    if not isinstance(span, SourceSpan):
+    if (
+        type(span) is not SourceSpan
+        or type(span.origin) is not SourceOrigin
+        or type(span.origin.name) is not str
+        or (span.origin.path is not None and type(span.origin.path) is not type(Path()))
+        or type(span.start) is not SourcePosition
+        or type(span.end) is not SourcePosition
+    ):
         raise LclValidationError(
-            "diagnostic range must be a SourceSpan", code=GeneralErrorCode.E11_SPAN_TYPE
+            "diagnostic range requires a plain source origin and positions",
+            code=GeneralErrorCode.E11_SPAN_TYPE,
         )
     return SourceSpan(span.origin, span.start, span.end)
 
@@ -56,7 +65,7 @@ def validate_diagnostic_text(value: str, *, allow_empty: bool = False) -> None:
     :param allow_empty: Whether an empty string has meaning in this field.
     :raises LclValidationError: If required text is missing or has the wrong type.
     """
-    if not isinstance(value, str):
+    if type(value) is not str:
         raise LclValidationError(
             "diagnostic fields must be text", code=GeneralErrorCode.E11_MESSAGE_TYPE
         )
@@ -258,17 +267,26 @@ class ConfigLoadFrame:
             )
 
 
-def validate_record_tuple(value: object, record_type: type[object], label: str) -> None:
+def validate_record_tuple(
+    value: object, record_type: type[object], label: str, *, exact: bool = False
+) -> None:
     """Validate one public immutable diagnostic sequence.
 
     :param value: Candidate record tuple from an untyped caller.
     :param record_type: Concrete record type accepted by the sequence.
     :param label: Human-readable sequence name for validation failures.
+    :param exact: Reject subclasses that can carry additional host state in detached records.
     :raises LclValidationError: If the value is not a tuple of the required records.
     """
-    if not isinstance(value, tuple) or any(
-        not isinstance(item, record_type) for item in cast(tuple[object, ...], value)
-    ):
+    if exact:
+        valid = type(value) is tuple and all(
+            type(item) is record_type for item in cast(tuple[object, ...], value)
+        )
+    else:
+        valid = isinstance(value, tuple) and all(
+            isinstance(item, record_type) for item in cast(tuple[object, ...], value)
+        )
+    if not valid:
         raise LclValidationError(
             f"{label} must be a tuple of {record_type.__name__} records",
             code=DataModelErrorCode.E31_ARGUMENT_MUST_BE_A_TUPLE_OF_VALUE_RECORDS,

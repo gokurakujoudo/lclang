@@ -120,7 +120,7 @@ class LclError(Exception, metaclass=ErrorType):
                 )
         validate_record_tuple(config_stack, ConfigLoadFrame, "config stack")
         validate_record_tuple(evaluation_context, EvaluationContextFrame, "evaluation context")
-        validate_record_tuple(related_locations, RelatedLocation, "related locations")
+        validate_record_tuple(related_locations, RelatedLocation, "related locations", exact=True)
         if not message:
             raise LclValidationError(
                 "LCL error message cannot be empty", code=GeneralErrorCode.E11_MESSAGE_EMPTY

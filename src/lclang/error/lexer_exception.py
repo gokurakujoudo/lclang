@@ -108,16 +108,24 @@ class FStringScanError(LclSyntaxError):
         self.end = end
         self.opening_offset: int | None = None
 
-    def attach_opening_offset(self, offset: int) -> None:
+    def attach_opening_offset(self, offset: int, *, at_eof: bool) -> None:
         """Keep the nearest opening position only for delimiter failures.
 
         :param offset: Zero-based character index in the current scanner input.
+        :param at_eof: Whether the field ended before its next required character.
         """
         if self.code in (
             LanguageErrorCode.E14_MISMATCHED_DELIMITER_IN_F_STRING_FIELD,
             LanguageErrorCode.E14_UNTERMINATED_F_STRING_FIELD,
             LanguageErrorCode.E14_UNTERMINATED_QUOTE_IN_F_STRING_EXPRESSION,
             LanguageErrorCode.E14_FSTRING_PART_SCANNING_FAILURE,
+        ) or (
+            at_eof
+            and self.code
+            in (
+                LanguageErrorCode.E14_EMPTY_F_STRING_EXPRESSION,
+                LanguageErrorCode.E14_INVALID_F_STRING_CONVERSION,
+            )
         ):
             self.opening_offset = offset
 

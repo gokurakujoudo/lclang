@@ -62,7 +62,9 @@ class InternalFStringScanner:
             parts = self.internal_parts(top_level=True)
         except FStringScanError as error:
             if self.openings:
-                error.attach_opening_offset(self.openings[-1][1])
+                error.attach_opening_offset(
+                    self.openings[-1][1], at_eof=self.cursor == len(self.text)
+                )
             raise
         return FStringMatch(FStringValue(tuple(parts), self.raw), self.cursor)
 
@@ -188,7 +190,7 @@ class InternalFStringScanner:
         if not expression:
             raise FStringScanError(
                 "empty f-string expression",
-                self.cursor + 1,
+                min(self.cursor + 1, len(self.text)),
                 code=LanguageErrorCode.E14_EMPTY_F_STRING_EXPRESSION,
             )
         if debug:
@@ -230,7 +232,7 @@ class InternalFStringScanner:
         if conversion not in {"s", "r", "a"}:
             raise FStringScanError(
                 "invalid f-string conversion",
-                self.cursor + 1,
+                min(self.cursor + 1, len(self.text)),
                 code=LanguageErrorCode.E14_INVALID_F_STRING_CONVERSION,
             )
         self.cursor += 1

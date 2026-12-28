@@ -77,3 +77,38 @@ def test_fstring_field_locations(text: str, opening: str, code: str) -> None:
         original = error.__cause__.__cause__
         assert isinstance(original, FStringScanError)
         assert copy(original).opening_offset == start
+
+
+@pytest.mark.parametrize(
+    ("text", "offset", "code"),
+    [
+        ('f"{', 2, "LCL114493"),
+        ('f"{  ', 2, "LCL114493"),
+        ('f"{\r\n', 2, "LCL114493"),
+        ('f"{x:{', 5, "LCL114493"),
+        ('f"{x!', 2, "LCL114471"),
+        ('f"{x:{y!', 5, "LCL114471"),
+    ],
+)
+def test_empty_fstring_and_conversion_at_eof(text: str, offset: int, code: str) -> None:
+    """An incomplete field ends at EOF without losing the innermost opening brace."""
+    with pytest.raises(LclSyntaxError) as caught:
+        parse_expression(text)
+    error = caught.value
+    assert error.code == code
+    assert error.span is not None
+    assert error.span.end == SourceIndex(text).get_position_at(len(text))
+    (location,) = error.related_locations
+    assert location.span.start.offset == offset and location.span.end.offset == offset + 1
+    assert isinstance(error.__cause__, InternalLiteralScanError)
+    assert error.__cause__.end == len(text)
+    assert "IndexError" not in str(error)
+
+
+@pytest.mark.parametrize("text", ['f"{}"', 'f"{  }"', 'f"{x!}"', 'f"{x!z}"'])
+def test_closed_field_at_invalid_marker_does_not_suggest_a_closer(text: str) -> None:
+    """A present terminator cannot be missing even in an invalid field."""
+    with pytest.raises(LclSyntaxError) as caught:
+        parse_expression(text)
+    assert caught.value.code in ("LCL114493", "LCL114471")
+    assert not caught.value.related_locations
