@@ -67,6 +67,21 @@ callables and validates their results.
 
 ## Date mappings
 
+For a single date, use `await calendar.shift_bd(d, n)` in Python or
+`calendar.shift_bd(d, n)` in LCL. Both return the same date as
+`await calendar.shift_n_days(n).map_date(d)`. LCL awaits the result for you.
+
+Positive counts start with the first business day after `d`. Negative counts
+start with the last business day before `d`. Zero keeps a business day and
+moves any other date to the next business day. For example, on a Saturday,
+`calendars.ALL_WEEKDAYS.shift_bd(as_of_date, -1)` returns Friday. Both `0`
+and `1` return Monday.
+
+The count must be an integer from -100 through 100. Booleans, other types
+and counts outside that range raise `LclValidationError`. A valid count can
+still span more than 100 calendar days, for example when you move forward
+80 weekdays. That raises `DateOperationOutOfScopeException`.
+
 `map_this_or_next(calendar=None)`, `map_this_or_prev(calendar=None)`, and
 `shift_n_days(n, calendar=None)` create immutable `BDCalendarMapping` chains.
 Omitting the operation calendar binds it to the source. A standalone chain may

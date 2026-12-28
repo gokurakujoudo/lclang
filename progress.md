@@ -136,7 +136,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
 - Configurable log-line timestamps: server local time with numeric offsets by
   default, or explicit UTC, shared by Python, Frame and CLI configuration.
 - Async three-state business-day calendars with canonical composition, bounded
-  mappings, strict JSON loading, and dependency-aware cache retirement.
+  mappings, direct date shifts with `BDCalendar.shift_bd(d, n)`, strict JSON
+  loading, and dependency-aware cache retirement.
 - Validated tree workflows with typed dataclass mappings, named variables,
   subtree-scoped context resources, parent-first depth-first execution, explicit
   publication, reverse cleanup, static rendering, and complete status trees.
