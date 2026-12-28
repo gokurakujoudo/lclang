@@ -29,6 +29,7 @@ from lclang.lang.types import (
 TEXT = make_named("str")
 INTEGER = make_named("int")
 STATE = TypeDescriptor("enum", name="TaskState")
+STATE_CLASS = TypeDescriptor("class", name="TaskState")
 OTHER = TypeDescriptor("enum", name="StateGroup")
 REQUIRED = make_union((STATE, OTHER))
 PRICE = TypeDescriptor("instance", name="Price")
@@ -130,10 +131,23 @@ def test_incomplete_enum_argument_keeps_context_and_only_its_members() -> None:
     index, cursor = query("prices.require(TaskState.¦")
     assert cursor is not None
     context = cursor.context
-    assert context.receiver_type == STATE and context.expected_type == REQUIRED
+    assert context.receiver_type == STATE_CLASS and context.expected_type == REQUIRED
     assert context.signature is not None
     assert (context.signature.active_signature, context.signature.argument_index) == (0, 0)
     assert [item.label for item in get_completions(index, cursor)] == ["SUCCESS", "ERROR"]
+    assert all(item.type == STATE for item in get_completions(index, cursor))
+
+
+def test_enum_class_and_member_have_different_types_even_with_partial_evidence() -> None:
+    """Completing the class name inserts a namespace, while its members are values."""
+    index, cursor = query("TaskSt¦")
+    (candidate,) = get_completions(index, cursor)
+    assert candidate.label == "TaskState" and candidate.type == STATE_CLASS
+    syntax = parse_expression_tolerant("TaskState.")
+    partial = replace(index, types={})
+    resolved = find_cursor(partial, syntax, syntax.document.span.end)
+    assert resolved and resolved.context.receiver_type == STATE_CLASS
+    assert [item.type for item in get_completions(partial, resolved)] == [STATE, STATE]
 
 
 @pytest.mark.parametrize("text", ["prices.req¦", "prices.r¦eq", "prices.¦req"])

@@ -1,6 +1,6 @@
 """Join parser context with the visible symbols, members and expected types.
 
-Defines ``Cursor``, ``find_cursor``, ``complete_members``, ``complete_paths``,
+Defines ``Cursor``, ``get_name_type``, ``find_cursor``, ``complete_members``, ``complete_paths``,
 ``complete_names`` and ``get_completions``.
 """
 
@@ -16,6 +16,7 @@ from lclang.lang.analysis.field_completions import (
 from lclang.lang.analysis.member_resolution import resolve_member
 from lclang.lang.analysis.query_index import FieldHint, QueryIndex, get_range
 from lclang.lang.analysis.signature_help import get_call_hints
+from lclang.lang.analysis.symbols import Symbol
 from lclang.lang.analysis.type_compatibility import get_alternatives, make_union
 from lclang.lang.common.source_location import SourcePosition, SourceSpan
 from lclang.lang.engine.parser.tolerant_parse_result import TolerantParseResult
@@ -40,6 +41,17 @@ class Cursor:
     field_prefix: str | None
     field: FieldHint | None
     keywords: tuple[ParameterSpec, ...]
+
+
+def get_name_type(symbol: Symbol) -> TypeDescriptor:
+    """Describe the expression inserted by a completion for a visible binding.
+
+    :param symbol: Static declaration selected at the cursor.
+    :returns: The enum class for its namespace, or the binding's value type.
+    """
+    if symbol.kind == "enum":
+        return TypeDescriptor("class", name=symbol.type.name)
+    return symbol.type
 
 
 def find_cursor(
@@ -69,7 +81,7 @@ def find_cursor(
         receiver = text[start:end]
         receiver_type = index.types.get((start, end))
         if receiver_type is None:
-            receiver_type = next((s.type for s in visible if s.name == receiver), None)
+            receiver_type = next((get_name_type(s) for s in visible if s.name == receiver), None)
     expected = call.expected
     for node in (context.node, *reversed(context.parents)):
         if node.kind in ("call", "incomplete_call"):
@@ -139,7 +151,9 @@ def complete_paths(index: QueryIndex, cursor: Cursor) -> tuple[Completion, ...]:
         return ()
     span = cursor.context.syntax.replacement_span
     return tuple(
-        Completion(symbol.name, symbol.kind, symbol.name, symbol.description, span, symbol.type)
+        Completion(
+            symbol.name, symbol.kind, symbol.name, symbol.description, span, get_name_type(symbol)
+        )
         for name, symbol in index.bindings.items()
         if name.rpartition(".")[0] == cursor.receiver
     )
@@ -161,7 +175,7 @@ def complete_names(cursor: Cursor) -> tuple[Completion, ...]:
         complete_values(cursor.field, span) if cursor.field and syntax.call_span is None else ()
     )
     symbols = tuple(
-        Completion(s.name, s.kind, s.name, s.description, span, s.type)
+        Completion(s.name, s.kind, s.name, s.description, span, get_name_type(s))
         for s in cursor.context.visible_symbols
     )
     return (*keywords, *values, *symbols)
