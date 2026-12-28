@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Expression editing
+
+- `lclang.lang.parse_expression_tolerant()` keeps the syntax and source
+  ranges of unfinished expressions. Query the cursor for the active member,
+  call, keyword or replacement range. Strict parsing remains available for
+  execution.
+
 ### Related locations and editor diagnostics
 
 - Syntax errors can point back to the opening delimiter when a closer is
