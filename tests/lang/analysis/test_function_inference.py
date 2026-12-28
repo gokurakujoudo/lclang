@@ -3,6 +3,7 @@
 from datetime import date
 
 from lclang.lang import parse_expression
+from lclang.lang.analysis import analyze_expression
 from lclang.lang.analysis.analysis_options import AnalysisOptions
 from lclang.lang.analysis.function_inference import MAX_TYPE_SIZE, fits_budget, prepare_functions
 from lclang.lang.analysis.inference_state import InferenceState
@@ -50,6 +51,44 @@ def get_signature(text: str, environment: TypeEnvironment | None = None) -> Call
 def test_skip_solver_without_arrows() -> None:
     """Leave ordinary expression inference unchanged."""
     assert not get_state("1 + 2").expressions
+
+
+def test_expression_analysis_publishes_an_inline_arrow_and_its_result() -> None:
+    """The public entry point publishes signatures and argument and body types."""
+    source = "((x)->[x])(7)"
+    result = analyze_expression(source)
+    assert not result.diagnostics
+    assert result.expression_types[0].type == make_generic("list", INTEGER)
+    symbols = [s for s in result.symbols if s.kind == "parameter"]
+    assert [s.type for s in symbols] == [INTEGER]
+    location = result.documents[0].syntax.source.get_position_at(source.rindex("x"))
+    assert result.get_type_at(location) == INTEGER
+
+
+def test_expression_analysis_types_a_calendar_from_its_member() -> None:
+    """Use the declared signature of an unambiguous receiver."""
+    result = analyze_expression("(cal,d)->cal.prev_bd(d)")
+    assert not result.diagnostics
+    (signature,) = result.expression_types[0].type.signatures
+    assert [p.type for p in signature.parameters] == [CALENDAR, DATE]
+    assert signature.return_type == DATE
+
+
+def test_invalid_default_points_to_the_argument_in_the_definition() -> None:
+    """Check the omitted argument against a declared requirement in the body."""
+    source = '(day="today")->calendars.ALL_WEEKDAYS.prev_bd(day)'
+    result = analyze_expression(source)
+    (issue,) = result.diagnostics
+    assert issue.code == "LCL152191" and issue.severity == "error"
+    assert issue.expected_type == "date" and issue.actual_type == "str"
+    assert issue.span and source[issue.span.start.offset : issue.span.end.offset] == '"today"'
+
+
+def test_recursive_default_check_uses_only_the_final_signature() -> None:
+    """A nested or defaulted function can itself be the default expression."""
+    result = analyze_expression("((x=(y->y))->x(2))()")
+    assert not result.diagnostics
+    assert result.expression_types[0].type == INTEGER
 
 
 def test_unique_receiver_propagates_declared_argument_and_return() -> None:
@@ -133,6 +172,38 @@ def test_callback_requirement_supplies_parameter() -> None:
     )
     assert signature.parameters[0].type == DATE
     assert signature.return_type == TypeDescriptor("enum", name="calendars.DayType")
+
+
+def test_unique_overload_constrains_the_argument_after_arity_selection() -> None:
+    """A different number of arguments rules out the other declared overload."""
+    env = TypeEnvironment()
+    env.define_function(
+        "choose",
+        signatures=(
+            CallableSignature((ParameterSpec("day", DATE),), BOOLEAN),
+            CallableSignature((ParameterSpec("a", INTEGER), ParameterSpec("b", INTEGER)), INTEGER),
+        ),
+    )
+    signature = get_signature("x->choose(x)", env)
+    assert signature.parameters[0].type == DATE
+    assert signature.return_type == BOOLEAN
+
+
+def test_callback_keyword_contract_uses_names_and_ignores_unrelated_defaults() -> None:
+    """A host keyword never binds to an unrelated optional positional parameter."""
+    env = TypeEnvironment()
+    contract = CallableSignature((ParameterSpec("day", DATE, kind="keyword_only"),), DATE)
+    handler = TypeDescriptor("callable", signatures=(contract,))
+    env.define_function(
+        "schedule", signatures=(CallableSignature((ParameterSpec("handler", handler),), DATE),)
+    )
+    signature = get_signature("schedule((unused=0,*items,day)->day)", env)
+    assert [p.type for p in signature.parameters] == [INTEGER, UNKNOWN, DATE]
+    assert signature.return_type == DATE
+    rejected = analyze_expression("schedule(wrong->wrong)", environment=env.freeze())
+    (issue,) = rejected.diagnostics
+    assert issue.code == "LCL152191"
+    assert [s.type for s in rejected.symbols if s.kind == "parameter"] == [UNKNOWN]
 
 
 def test_variadic_parameter_used_as_a_packed_collection() -> None:

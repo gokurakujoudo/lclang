@@ -1,11 +1,12 @@
 """Propagate declared call expectations and observed arrow arguments.
 
-Defines ``Contribution``, ``index_functions`` and ``FunctionConstraints``.
+Defines ``Contribution``, ``LookupDependency``, ``index_functions`` and ``FunctionConstraints``.
 """
 
 from collections import deque
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 
+from lclang.lang.analysis.arrow_signatures import make_parameter
 from lclang.lang.analysis.call_results import CallResolution
 from lclang.lang.analysis.inference_state import InferenceState
 from lclang.lang.analysis.parameter_evidence import (
@@ -13,6 +14,9 @@ from lclang.lang.analysis.parameter_evidence import (
     index_member_owners,
     infer_receiver,
 )
+from lclang.lang.analysis.symbols import Symbol, SymbolIndex
+from lclang.lang.analysis.type_compatibility import UNKNOWN
+from lclang.lang.analysis.type_matching import match_callback
 from lclang.lang.ast import (
     LclAstNode,
     LclAttribute,
@@ -22,18 +26,20 @@ from lclang.lang.ast import (
     LclSafeAttribute,
     ParameterKind,
 )
-from lclang.lang.types import TypeDescriptor
+from lclang.lang.types import CallableSignature, TypeDescriptor
 
 type Contribution = tuple[int, TypeDescriptor, bool]
+type LookupDependency = Callable[[SymbolIndex, LclAstNode], Symbol | None]
 
 
 def index_functions(
-    state: InferenceState, definitions: Mapping[int, LclAstNode]
+    state: InferenceState, definitions: Mapping[int, LclAstNode], lookup: LookupDependency
 ) -> dict[int, LclFunction]:
     """Follow aliases outward from actual functions so unrelated cycles stay unresolved.
 
     :param state: Lexical bindings for the current document.
     :param definitions: Effective declaration expressions by symbol identity.
+    :param lookup: Resolve a lexical name or an adapter's static lookup expression.
     :returns: Named functions and direct aliases indexed by their binding identities.
     """
     functions: dict[int, LclFunction] = {}
@@ -42,7 +48,7 @@ def index_functions(
         if isinstance(node, LclFunction):
             functions[key] = node
         else:
-            target = state.scope.resolve_node(node)
+            target = lookup(state.scope, node)
             if target is not None:
                 aliases.setdefault(target.symbol_id, []).append(key)
     pending = deque(functions)
@@ -62,15 +68,18 @@ class FunctionConstraints:
         state: InferenceState,
         definitions: Mapping[int, LclAstNode],
         nodes: Iterable[LclAstNode],
+        lookup: LookupDependency,
     ) -> None:
         """Index parameter identities and possible member owners.
 
         :param state: Working state scoped to one source document.
         :param definitions: Effective global expressions by symbol identity.
         :param nodes: Expressions and binding nodes in the document.
+        :param lookup: Resolve dependencies according to the enclosing document.
         """
         self.state = state
-        self.functions = index_functions(state, definitions)
+        self.lookup = lookup
+        self.functions = index_functions(state, definitions, lookup)
         self.parameters: dict[int, LclParameter] = {}
         self.parameters_by_node: dict[int, LclParameter] = {}
         self.evidence: dict[int, ParameterEvidence] = {}
@@ -84,7 +93,7 @@ class FunctionConstraints:
                 self.evidence[id(node)] = ParameterEvidence()
             elif isinstance(node, (LclAttribute, LclSafeAttribute)):
                 receiver = state.scope.resolve_node(node.value)
-                if receiver and receiver.kind == "parameter":
+                if receiver and receiver.symbol_id in self.parameters:
                     members.setdefault(receiver.symbol_id, set()).add(node.name)
         if members:
             owners = index_member_owners(state.declarations)
@@ -99,7 +108,7 @@ class FunctionConstraints:
         """
         if isinstance(node, LclFunction):
             return node
-        symbol = self.state.scope.resolve_node(node)
+        symbol = self.lookup(self.state.scope, node)
         return self.functions.get(symbol.symbol_id) if symbol else None
 
     def collect(self, call: LclCall, resolution: CallResolution) -> Iterator[Contribution]:
@@ -109,7 +118,7 @@ class FunctionConstraints:
         :param resolution: Binding result, possibly carrying transient type errors.
         :returns: Parameter identities with their contributed types and requirement flags.
         """
-        if len(resolution.signatures) != 1 or any(
+        if (len(resolution.signatures) != 1 and resolution.active_signature is None) or any(
             issue.kind != "argument_type_mismatch" for issue in resolution.issues
         ):
             return
@@ -128,20 +137,26 @@ class FunctionConstraints:
                 if parameter.kind in (ParameterKind.POSITIONAL, ParameterKind.KEYWORD_ONLY):
                     yield id(parameter), expected, True
             callback = self.get_function(argument.value)
-            if callback and len(expected.signatures) == 1:
-                declared = expected.signatures[0].parameters
-                for local, formal in zip(callback.parameters, declared, strict=False):
-                    yield id(local), formal.type, True
+            if callback and expected.signatures:
+                # Match only the binding shape so a provisional type cannot
+                # suppress the host requirement that would correct it.
+                local = {str(p.name): p for p in callback.parameters}
+                shape = CallableSignature(tuple(make_parameter(p) for p in local.values()), UNKNOWN)
+                for signature in expected.signatures:
+                    for offered, wanted in match_callback(shape, signature) or ():
+                        yield id(local[offered.name]), wanted.type, True
 
-    def update_call(self, call: LclCall, resolution: CallResolution) -> Iterator[LclParameter]:
+    def update_call(
+        self, call: LclCall, resolution: CallResolution | None
+    ) -> Iterator[LclParameter]:
         """Replace one call's evidence and schedule only its affected parameters.
 
         :param call: Source occurrence supplying or requiring an argument.
-        :param resolution: Current result from the argument binder.
+        :param resolution: Current binding, or None if the target is unknown.
         :returns: Parameter declarations whose accumulated evidence changed.
         """
         before = self.contributions.get(id(call), ())
-        after = tuple(self.collect(call, resolution))
+        after = tuple(self.collect(call, resolution)) if resolution else ()
         if before == after:
             return
         self.contributions[id(call)] = after

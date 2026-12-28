@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from lclang.config import parse_config
+from lclang.config import analyze_config, parse_config
 from lclang.config.analysis.declaration_index import index_config
 from lclang.config.expression_adapter import scan_config_tokens
 from lclang.lang.analysis.analysis_options import AnalysisOptions
@@ -39,7 +39,7 @@ def infer_config(text: str) -> tuple[dict[str, TypeDescriptor], tuple[LclAstNode
     }
     state = InferenceState(index.scope, standard.declarations, AnalysisOptions())
     limited = prepare_functions(state, index.scope.roots, definitions)
-    assert state.diagnostics == []
+    assert [d.code for d in state.diagnostics] == ["LCL154591"] * len(limited)
     return {
         name: state.symbols[site.symbol.symbol_id].type for name, site in index.effective.items()
     }, limited
@@ -109,6 +109,61 @@ def test_recursive_type_growth_is_local(body: str) -> None:
     assert len(limits) == 1
     assert limits[0].span.start.line == 1
     assert values["valid"] == INTEGER and values["result"] == UNKNOWN
+
+
+def test_declared_contract_rejects_only_the_incompatible_call() -> None:
+    """Keep diagnostics from the final pass and discard intermediate estimates."""
+    source = (
+        "valid: previous(calendars.ALL_WEEKDAYS, business_day)\n"
+        'bad: previous(calendars.ALL_WEEKDAYS, "2026-12-15")\n'
+        "previous: (cal,day)->cal.prev_bd(day)"
+    )
+    env = TypeEnvironment()
+    env.define_variable("business_day", date)
+    result = analyze_config(source, environment=env.freeze())
+    (issue,) = result.diagnostics
+    assert issue.span and issue.span.start.line == 2
+    assert issue.expected_type == "date" and issue.actual_type == "str"
+    fields = {s.name: s.type for s in result.symbols if s.document_id is not None}
+    assert fields["valid"] == DATE
+    assert fields["bad"] == UNKNOWN
+
+
+def test_public_analysis_warns_for_growth_without_losing_independent_fields() -> None:
+    """Stop a recursive cycle while checking other declarations normally."""
+    result = analyze_config("f:x->[f(x)]\nresult:f(1)\nother:y->y+1\nvalid:other(2)")
+    (issue,) = result.diagnostics
+    assert issue.span and issue.span.start.line == 1
+    assert issue.code == "LCL154591" and issue.severity == "warning"
+    assert issue.document_id == 0
+    fields = {s.name: s.type for s in result.symbols if s.document_id is not None}
+    assert fields["valid"] == INTEGER
+    assert fields["result"] == UNKNOWN
+
+
+def test_an_unrelated_large_tuple_never_consumes_an_arrows_budget() -> None:
+    """An ordinary declaration needs no extra work when a function is present."""
+    items = ",".join(["1"] * 300)
+    result = analyze_config(f"a:({items})\nb:a[0]\nf:x->x+1\nanswer:f(1)")
+    assert not result.diagnostics
+    fields = {s.name: s.type for s in result.symbols if s.document_id is not None}
+    assert len(fields["a"].args) == 300
+    assert fields["b"] == fields["answer"] == INTEGER
+
+
+def test_scoped_environment_lookup_propagates_across_forward_calls() -> None:
+    """Follow a constant environment name without reading the process environment."""
+    result = analyze_config(
+        "answer: total(2)\n"
+        'total: x -> env.get("COUNT") + x\n'
+        "env.COUNT: 40\n"
+        'other: env.get(name="BUMP")(1)\n'
+        "env.BUMP: x -> x+1"
+    )
+    assert not result.diagnostics
+    fields = {s.qualified_name: s.type for s in result.symbols if s.document_id is not None}
+    assert fields["answer"] == fields["other"] == INTEGER
+    assert fields["env.BUMP"].signatures[0].parameters[0].type == INTEGER
 
 
 def test_long_forward_chain_and_many_calls_share_one_signature() -> None:

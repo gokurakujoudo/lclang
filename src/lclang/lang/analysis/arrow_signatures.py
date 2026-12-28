@@ -1,12 +1,14 @@
 """Build call signatures and local parameter types for LCL arrow functions.
 
 Defines ``PARAMETER_MODES``, ``make_parameter``, ``get_local_type``,
-``get_projection`` and ``infer_signature``.
+``get_projection``, ``infer_signature`` and ``check_defaults``.
 """
 
 from collections.abc import Mapping
 from dataclasses import replace
 
+from lclang.lang.analysis.assignability import check_assignment
+from lclang.lang.analysis.call_checking import report_issue
 from lclang.lang.analysis.inference_state import InferenceState
 from lclang.lang.analysis.type_compatibility import UNKNOWN, make_generic, make_named
 from lclang.lang.ast import LclAstNode, LclFunction, LclList, LclName, LclParameter, ParameterKind
@@ -91,3 +93,27 @@ def infer_signature(
                     else variable
                 )
     return TypeDescriptor("callable", signatures=(CallableSignature(parameters, result),))
+
+
+def check_defaults(state: InferenceState, function: LclFunction) -> None:
+    """Check omitted arguments against the requirements of the final function body.
+
+    :param state: Complete evidence for the parameters and their default expressions.
+    :param function: Arrow whose defaults are evaluated in the enclosing scope.
+    """
+    for parameter in function.parameters:
+        default = parameter.default
+        if default is None:
+            continue
+        symbol = state.scope.node_symbols[id(parameter)]
+        expected = state.symbols[symbol.symbol_id].type
+        state.expected_types[id(default)] = expected
+        for issue in check_assignment(
+            default,
+            state.read(default),
+            expected,
+            state.read,
+            declarations=state.declarations,
+            strict_enums=state.options.strict_enums,
+        ):
+            report_issue(state, replace(issue, parameter_name=str(parameter.name)))
