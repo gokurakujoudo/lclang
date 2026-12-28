@@ -134,6 +134,12 @@ This declaration describes the subset of `timedelta` exposed by the host.
 It stores only whether `minutes` may be omitted. The runtime callable
 remains responsible for choosing the default.
 
+When inspection cannot recover a signature or annotation, the corresponding
+type has `kind="unknown"`. Check `snapshot.diagnostics` for an
+[`LCL155891` warning](errors.md). A warning identifies the registration
+by name and omits the exception and private data. A derived environment
+can replace the registration without changing the original snapshot.
+
 ## Declare a type and expose a name
 
 Suppose the host supplies `prices`, a reference to an upstream task.

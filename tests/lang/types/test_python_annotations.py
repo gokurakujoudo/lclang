@@ -13,8 +13,11 @@ from lclang.lang.types import (
     CallableSignature,
     MemberSpec,
     ParameterSpec,
+    TypeBinding,
     TypeDescriptor,
     TypeEnvironment,
+    TypeSnapshot,
+    export_type_metadata,
 )
 
 
@@ -297,6 +300,18 @@ def test_resolved_string_hints_and_opaque_signatures() -> None:
     assert snapshot.declarations["TaskReference"].members[0].type.name == "str"
     for key in ("duration", "anything", "missing", "invalid_literal"):
         assert snapshot.bindings[key].type.kind == "unknown"
+    assert len(snapshot.diagnostics) == 4
+    for warning in snapshot.diagnostics:
+        assert warning.code == "LCL155891"
+        assert warning.severity == "warning" and warning.span is None
+        assert warning.suggestions
+    assert "duration" in snapshot.diagnostics[1].message
+    child = TypeEnvironment(base=snapshot)
+    child.define_function(
+        "duration", signatures=[CallableSignature([], TypeDescriptor("named", name="timedelta"))]
+    )
+    assert len(child.freeze().diagnostics) == 3
+    assert len(snapshot.diagnostics) == 4
 
 
 def test_class_annotation_failures_and_iterator_termination(
@@ -342,3 +357,22 @@ def test_freezing_never_repeats_registration_time_inspection(
     monkeypatch.setattr("lclang.lang.types.python_signatures.signature", inspect_again)
     assert env.freeze() == env.freeze()
     assert reads == []
+
+
+def test_implicit_annotation_warnings_respect_masks_and_inheritance() -> None:
+    """Public warnings describe only unresolved visible registrations."""
+    env = TypeEnvironment()
+    env.define_binding(TypeBinding("token", TypeDescriptor("unknown"), masked=True))
+    inherited = TypeEnvironment(base=env.freeze())
+    inherited.define_variable("token", Any)
+    inherited.define_variable("day", date)
+    inherited.define_function("missing", timedelta)
+    snapshot = inherited.freeze()
+    assert snapshot.bindings["token"].masked
+    assert len(snapshot.diagnostics) == 1
+    assert "token" not in repr(snapshot.diagnostics)
+    assert "missing" in snapshot.diagnostics[0].message
+    assert "diagnostics" not in export_type_metadata(snapshot)
+    assert TypeEnvironment(base=snapshot).freeze().diagnostics == snapshot.diagnostics
+    with pytest.raises(LclValidationError):
+        TypeSnapshot({}, {}, _unavailable=frozenset({"unknown"}))

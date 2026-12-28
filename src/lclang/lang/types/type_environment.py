@@ -22,7 +22,7 @@ from lclang.lang.types.python_members import read_declaration
 from lclang.lang.types.python_signatures import read_function
 from lclang.lang.types.type_declaration import MemberSpec, TypeBinding, TypeDeclaration
 from lclang.lang.types.type_descriptor import TypeDescriptor
-from lclang.lang.types.type_snapshot import TypeSnapshot
+from lclang.lang.types.type_snapshot import TypeSnapshot, collect_unavailable
 
 
 @guard_constructor(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
@@ -267,6 +267,9 @@ class TypeEnvironment:
         return TypeSnapshot(
             {**self._inferred, **self._base.declarations, **self._declarations},
             {**self._base.bindings, **self._bindings},
+            _unavailable=collect_unavailable(
+                self._base, self._declarations, self._bindings, self._gaps
+            ),
         )
 
 
