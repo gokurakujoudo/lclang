@@ -357,6 +357,9 @@ making simple synchronous scripts cumbersome.
 
 ### Reviewed standard namespaces
 
+Use [`get_standard_types()`](docs/reference/utilities.md#standard-type-declarations)
+to inspect builtin signatures and extend the default type catalog with host names.
+
 Canonical Frames include familiar pure builtins plus small, read-only
 namespaces assembled from reviewed manifests:
 

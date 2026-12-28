@@ -22,7 +22,7 @@ src/lclang/
     runtime/       Modules, Presets and construction factories
       frame/       lookup, evaluation, cache lifecycle and inspection
       dependency/  static/dynamic analytics and qualified Frame graphs
-    stdlib/        manifests, namespaces, calendar adapter and async helpers
+    stdlib/        manifests, namespaces, static signatures, calendar adapter and async helpers
   config/          logical lines, includes, origins and loading
   logger/          configuration, process scope, queue writer, sinks and rotation
   cli/             typed contexts, parsing, routing, runners and built-ins
@@ -76,7 +76,7 @@ tests/
     runtime/       module and preset behaviour
       frame/       cache, concurrency, lifecycle and inspection behaviour
       dependency/  static/dynamic and qualified graph behaviour
-    stdlib/        manifest and async-helper behaviour
+    stdlib/        manifest, static type and async-helper behaviour
   config/          text, include, origin and diagnostic behaviour
   logger/          configuration, ownership, output, timers and failure isolation
   cli/             argv, routing, stream and exit-code behaviour

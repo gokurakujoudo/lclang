@@ -114,8 +114,64 @@ calendar-manager construction helpers. Filesystem access remains opt-in through
 
 Python integrations may import `STANDARD_MANIFESTS`, `STANDARD_PRESET`,
 `StdlibEntry`, `StdlibManifest`, `StdlibNamespace`, `RecursiveFunction`,
-`assemble_stdlib`, `collect`, `first`, `join`, `lines`, `lookup`, `merge`,
+`assemble_stdlib`, `get_standard_types`, `collect`, `first`, `join`, `lines`, `lookup`, `merge`,
 `json_encode`, `json_decode`, and `recursive` from `lclang.lang.stdlib`.
+
+### Standard type declarations
+
+Call `get_standard_types()` to inspect the names available in a default Frame.
+It returns a [type snapshot](host-types.md) with declarations for `lhs`,
+the builtins, the standard namespaces and the calendar utilities. Building
+the snapshot requires no Frame, environment lookup, file or calendar load.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.lang.stdlib import get_standard_types
+from lclang.lang.types import TypeEnvironment
+
+standard = get_standard_types()
+calendar = standard.declarations["BDCalendar"]
+shift = next(member for member in calendar.members if member.name == "shift_bd")
+signature = shift.type.signatures[0]
+assert [p.name for p in signature.parameters] == ["d", "n"]
+assert signature.return_type.name == "date"
+
+host = TypeEnvironment(base=standard)
+host.define_variable("as_of_date", signature.return_type)
+catalog = host.freeze()
+assert catalog.bindings["as_of_date"].type.name == "date"
+assert "as_of_date" not in standard.bindings
+```
+
+LCL waits for `shift_bd` to finish, so the signature gives the resulting
+date. The host can reuse that type before anyone picks a business date.
+Extending the snapshot leaves the standard declarations and runtime values
+unchanged.
+
+Each callable lists its overloads in `type.signatures`. For example,
+`iter.first(values)` returns the element type or `None`, while
+`iter.first(values, default)` returns the element type or the type of
+`default`. Constructors such as `SnowflakeGenerator` have call signatures
+that describe the instances they return. Calendar factories and singletons
+share the public `BDCalendar` interface.
+
+The numeric overloads include date differences. For two dates `a` and `b`,
+`abs(a - b)` returns a `timedelta`. Dividing one duration by another with
+`divmod` returns an integer quotient and a `timedelta` remainder.
+When `dict` consumes lists of pairs, the catalog leaves the key and value
+types unknown because the list type cannot distinguish the two positions.
+
+The first type argument of `standard.bindings["env"].type` gives the
+fallback type for `env.NAME`, which is `str | None`. The `Environment`
+declaration lists `get` and `field_names` without enumerating process
+variables. These signatures describe the default environment. The snapshot
+knows nothing about the host's presets or scoped configuration overrides.
+
+For example, a definition of `env.PORT: 8000` makes both `env.PORT` and
+`env.get("PORT", "80")` return the integer `8000`. A scoped value wins
+even when it is `None`. Resolve the scoped name first and use the standard
+signatures only when there is no override. To describe a known attribute
+in an extended catalog, add a member to `Environment` with `define_member`.
 
 ### Iterable, text, mapping, and JSON contracts
 
