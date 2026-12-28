@@ -348,6 +348,32 @@ def test_imported_root_is_visible_inside_a_partial_loop_source() -> None:
     assert state.scope.resolve_node(roots[-1]) == items
 
 
+def test_local_import_proxy_uses_the_qualified_parent_for_children() -> None:
+    """The first local segment and its children may have different visible prefixes."""
+    syntax = parse_expression_tolerant("tasks.")
+    resolver = ScopeResolver(get_source_tokens(syntax), 4, None, None, 0, None)
+    item = resolver.add_symbol("one.tasks.nav.item", "definition", None, annotation=TEXT)
+    resolver.select_bindings({"one.tasks.nav.item": item})
+    roots = get_expression_fragments(syntax)
+    local = {"tasks": resolver.bindings["one.tasks"]}
+    iterations = visit_fragments(resolver, syntax, roots, outer=local)
+    state = InferenceState(resolver.freeze(roots), {}, AnalysisOptions())
+    infer_fragments(state, roots, iterations)
+    index = freeze_query_index(
+        state.scope,
+        state.symbols,
+        state.declarations,
+        state.expressions,
+        state.expected_types,
+        state.calls,
+        document_id=4,
+        alias="one",
+        bindings={**resolver.bindings, **local},
+    )
+    cursor = find_cursor(index, syntax, syntax.document.span.end)
+    assert [item.label for item in get_completions(index, cursor)] == ["nav"]
+
+
 @pytest.mark.parametrize(
     ("source", "kind"),
     [

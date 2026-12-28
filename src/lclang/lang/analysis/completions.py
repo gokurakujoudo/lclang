@@ -170,7 +170,7 @@ def complete_paths(index: QueryIndex, cursor: Cursor) -> tuple[Completion, ...]:
             symbol.name, symbol.kind, symbol.name, symbol.description, span, get_name_type(symbol)
         )
         for name, symbol in index.bindings.items()
-        if name.rpartition(".")[0] == cursor.receiver
+        if name.rpartition(".")[0] == parent.qualified_name
     )
 
 
