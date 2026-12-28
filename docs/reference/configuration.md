@@ -45,6 +45,27 @@ propagate to derived definitions; mark those separately when their own values
 must be hidden. Verbose parse and evaluation diagnostics render a masked
 expression, value, result, or failure as `*masked*`.
 
+## Resolving names in one file
+
+A definition can refer to a name declared later. When several definitions
+share the same name, references use the last definition, even those written
+before it. Function parameters can hide that name inside the body. Their
+default expressions still see the enclosing scope.
+
+<!-- lclang-config-parse -->
+```lclcfg
+tasks.nav.priority: priority()
+rank: 10
+priority: (rank=rank) -> rank
+rank: 20
+```
+
+Here `tasks.nav.priority` evaluates to `20`. The default for the parameter
+reads the final outer `rank`. The function body reads its parameter, so
+`priority(5)` returns `5` instead. The path `tasks.nav.priority` introduces
+the prefixes `tasks` and `tasks.nav`. Neither prefix can also hold a real
+value in the same scope.
+
 ## Multiline definitions
 
 An expression continues automatically inside open `()`, `[]` or `{}` and after
