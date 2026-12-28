@@ -5,9 +5,9 @@ from enum import StrEnum
 from typing import Literal, Self
 
 import pytest
-from lclang.lang.analysis.inference_state import describe_type
 
 from lclang.lang.analysis import AnalysisOptions, analyze_expression
+from lclang.lang.analysis.inference_state import describe_type
 from lclang.lang.types import (
     CallableSignature,
     MemberSpec,

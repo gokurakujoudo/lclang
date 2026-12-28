@@ -1,18 +1,25 @@
 """Match a parsed call against independent, non-executing signature candidates.
 
-Defines ``Candidate``, ``check_candidate``, ``rank_argument`` and ``resolve_call``.
+Defines ``Candidate``, ``check_candidate``, ``rank_argument``, ``resolve_call``,
+``select_overload``, ``expand_choices`` and ``combine_choices``.
 """
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from itertools import product
+from math import prod
 
 from lclang.lang.analysis.argument_binding import CallInputs, bind_arguments, expand_arguments
 from lclang.lang.analysis.assignability import check_assignment
 from lclang.lang.analysis.call_results import BoundArgument, CallIssue, CallResolution, ReadType
 from lclang.lang.analysis.generic_inference import get_type_variables, specialize_signature
-from lclang.lang.analysis.type_compatibility import UNKNOWN, make_union
+from lclang.lang.analysis.type_compatibility import UNKNOWN, get_alternatives, make_union
 from lclang.lang.ast import LclCall
 from lclang.lang.types import CallableSignature, TypeDeclaration, TypeDescriptor
+
+# Count candidate input combinations, not overloads. Six independent binary
+# choices cover common optional arguments while bounding exponential searches.
+MAX_INPUT_CHOICES = 64
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +127,37 @@ def resolve_call(
             UNKNOWN, (), (), None, (), (CallIssue("not_callable", node.function),)
         )
     inputs = expand_arguments(node, infer)
+    overall = select_overload(node, inputs, signatures, infer, declarations, strict_enums)
+    if len(signatures) == 1 or inputs.issues:
+        return overall
+    choices = expand_choices(inputs)
+    if not choices:
+        return overall
+    selected = tuple(
+        select_overload(node, branch, signatures, infer, declarations, strict_enums)
+        for branch in choices
+    )
+    return combine_choices(overall, selected)
+
+
+def select_overload(
+    node: LclCall,
+    inputs: CallInputs,
+    signatures: Sequence[CallableSignature],
+    infer: ReadType,
+    declarations: Mapping[str, TypeDeclaration] | None,
+    strict_enums: bool,
+) -> CallResolution:
+    """Compare the scores for one supplied combination of argument types.
+
+    :param node: Parsed call.
+    :param inputs: One combination of argument types.
+    :param signatures: Available overloads in declaration order.
+    :param infer: Type reader for nested displays.
+    :param declarations: Published host types.
+    :param strict_enums: Whether matching enum strings must be rejected.
+    :returns: Best candidates, specialized signatures and binding failures.
+    """
     candidates = tuple(
         check_candidate(node, inputs, signature, infer, declarations, strict_enums)
         for signature in signatures
@@ -136,3 +174,58 @@ def resolve_call(
     active = matched[0] if len(matched) == 1 else None
     result = make_union(shapes[i].return_type for i in matched)
     return CallResolution(result, shapes, matched, active, best.arguments, best.issues)
+
+
+def expand_choices(inputs: CallInputs) -> list[CallInputs]:
+    """Split union arguments when the cartesian product fits the search budget.
+
+    :param inputs: Expanded arguments before signature binding.
+    :returns: Individual combinations or an empty list to retain the original result.
+    """
+    values = [v for v in inputs.positional if v is not None] + inputs.keywords
+    options = [get_alternatives(v.actual) for v in values]
+    if not 1 < prod(len(o) for o in options) <= MAX_INPUT_CHOICES:
+        return []
+    choices: list[CallInputs] = []
+    for combination in product(*options):
+        types = iter(combination)
+        choices.append(
+            replace(
+                inputs,
+                positional=[
+                    replace(v, actual=next(types)) if v else None for v in inputs.positional
+                ],
+                keywords=[replace(v, actual=next(types)) for v in inputs.keywords],
+            )
+        )
+    return choices
+
+
+def combine_choices(overall: CallResolution, results: tuple[CallResolution, ...]) -> CallResolution:
+    """Accept a union only when all alternatives match a declared overload.
+
+    :param overall: Baseline signatures with the unsplit argument types.
+    :param results: Per-combination overload matches.
+    :returns: Combined return and parameter types, or the first incompatible combination.
+    """
+    for result in results:
+        if not result.matched_indices:
+            return result
+    matches = tuple(sorted({i for result in results for i in result.matched_indices}))
+    arguments: list[BoundArgument] = []
+    for item in results[0].arguments:
+        expected = make_union(
+            arg.parameter.type
+            for result in results
+            for arg in result.arguments
+            if arg.argument_index == item.argument_index and arg.value is item.value
+        )
+        arguments.append(replace(item, parameter=replace(item.parameter, type=expected)))
+    return replace(
+        overall,
+        return_type=make_union(r.return_type for r in results),
+        arguments=tuple(arguments),
+        matched_indices=matches,
+        active_signature=matches[0] if len(matches) == 1 else None,
+        issues=next((r.issues for r in results if r.issues), ()),
+    )

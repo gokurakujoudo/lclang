@@ -1,10 +1,11 @@
 """Bind source arguments without invoking the callable or iterating runtime objects.
 
 Defines ``SuppliedValue``, ``CallInputs``, ``expand_arguments``, ``expand_positional``,
-``expand_keywords`` and ``bind_arguments``.
+``iter_keyword_entries``, ``expand_keywords``, ``get_spread_bounds`` and ``bind_arguments``.
 """
 
-from dataclasses import dataclass, field
+from collections.abc import Iterator
+from dataclasses import dataclass, field, replace
 
 from lclang.lang.analysis.call_results import BoundArgument, CallIssue, ReadType
 from lclang.lang.analysis.type_compatibility import UNKNOWN, make_generic, make_named
@@ -108,6 +109,22 @@ def expand_positional(inputs: CallInputs, index: int, value: LclAstNode, infer: 
         )
 
 
+def iter_keyword_entries(value: LclAstNode) -> Iterator[LclAstNode]:
+    """Walk nested dictionary unpacking in overwrite order.
+
+    :param value: Expression supplied to a double-star operation.
+    :returns: Key-value pairs or expressions for nonliteral mapping spreads.
+    """
+    if isinstance(value, LclDict):
+        for entry in value.entries:
+            if isinstance(entry, LclKeyValue):
+                yield entry
+            else:
+                yield from iter_keyword_entries(entry.value)
+    else:
+        yield value
+
+
 def expand_keywords(inputs: CallInputs, index: int, value: LclAstNode, infer: ReadType) -> None:
     """Extract literal keyword names and reject definite non-mappings or non-string keys.
 
@@ -117,47 +134,79 @@ def expand_keywords(inputs: CallInputs, index: int, value: LclAstNode, infer: Re
     :param infer: Read the type of a child expression.
     """
     text = make_named("str")
-    if isinstance(value, LclDict):
-        entries: dict[str, SuppliedValue] = {}
-        for entry in value.entries:
-            if isinstance(entry, LclKeyValue) and isinstance(entry.key, LclConstant):
-                name = entry.key.value
-                if type(name) is str:
-                    entries[name] = SuppliedValue(index, entry.value, infer(entry.value), name)
-                else:
-                    inputs.issues.append(
-                        CallIssue(
-                            "argument_type_mismatch",
-                            entry.key,
-                            expected=text,
-                            actual=infer(entry.key),
-                        )
-                    )
+    entries: dict[str, SuppliedValue] = {}
+    known: set[str] = set()
+    for entry in iter_keyword_entries(value):
+        if isinstance(entry, LclKeyValue) and isinstance(entry.key, LclConstant):
+            name = entry.key.value
+            if type(name) is str:
+                entries[name] = SuppliedValue(index, entry.value, infer(entry.value), name)
+                known.add(name)
             else:
-                inputs.open_keywords = True
-                entries.clear()
-        inputs.keywords.extend(entries.values())
-        return
-    inputs.open_keywords = True
-    actual = infer(value)
-    if actual.kind == "none" or actual.name in (
-        "bool",
-        "int",
-        "float",
-        "str",
-        "bytes",
-        "list",
-        "tuple",
-        "set",
-    ):
-        inputs.issues.append(
-            CallIssue(
-                "argument_type_mismatch",
-                value,
-                expected=make_generic("Mapping", text, UNKNOWN),
-                actual=actual,
+                inputs.issues.append(
+                    CallIssue(
+                        "argument_type_mismatch", entry.key, expected=text, actual=infer(entry.key)
+                    )
+                )
+            continue
+        # A later mapping or computed key can replace a value but cannot remove its key.
+        inputs.open_keywords = True
+        for key in known:
+            entries[key] = replace(entries[key], actual=UNKNOWN)
+        known.clear()
+        if isinstance(entry, LclKeyValue):
+            continue
+        actual = infer(entry)
+        if actual.kind == "none" or actual.name in (
+            "bool",
+            "int",
+            "float",
+            "str",
+            "bytes",
+            "list",
+            "tuple",
+            "set",
+        ):
+            inputs.issues.append(
+                CallIssue(
+                    "argument_type_mismatch",
+                    entry,
+                    expected=make_generic("Mapping", text, UNKNOWN),
+                    actual=actual,
+                )
             )
-        )
+    inputs.keywords.extend(entries.values())
+
+
+def get_spread_bounds(
+    inputs: CallInputs,
+    signature: CallableSignature,
+    positional: list[int],
+    variadic: bool,
+) -> tuple[int, int, int | None]:
+    """Bound the number of positional values supplied by dynamic iterables.
+
+    :param inputs: Known values and open spreads.
+    :param signature: Parameter modes and required slots.
+    :param positional: Fixed positional parameter indices in declaration order.
+    :param variadic: Whether surplus positions can enter a variadic parameter.
+    :returns: Number of usable fixed slots and minimum and maximum dynamic lengths.
+        A missing maximum means that the variadic tail remains reachable.
+    """
+    names = {item.name for item in inputs.keywords}
+    capacity = len(positional)
+    required = 0
+    for offset, index in enumerate(positional):
+        parameter = signature.parameters[index]
+        only = parameter.kind == "positional_only"
+        if not only and parameter.name in names:
+            capacity = offset
+            break
+        if parameter.required and (only or not inputs.open_keywords):
+            required += 1
+    count = sum(item is not None for item in inputs.positional)
+    maximum = None if variadic and capacity == len(positional) else capacity - count
+    return capacity, max(0, required - count), maximum
 
 
 def bind_arguments(
@@ -189,16 +238,24 @@ def bind_arguments(
     seen: set[str] = set()
     position = 0
     uncertain = False
+    gaps = inputs.positional.count(None)
+    capacity, minimum, maximum = get_spread_bounds(inputs, signature, positional, args is not None)
     for item in (*inputs.positional, *inputs.keywords):
         if item is None:
             uncertain = True
+            gaps -= 1
             continue
         name = item.name
         if name is None:
             target = positional[position] if position < len(positional) else args
             position += 1
-            if uncertain and target != args:
-                continue
+            if uncertain and target is not None and target != args:
+                used.add(target)
+                # Before the last gap a later iterable can supply every missing position.
+                shift = 0 if gaps else minimum
+                if shift != maximum:
+                    continue
+                target = positional[position - 1 + shift]
         else:
             target = keywords.get(name, kwargs)
             if name in seen or (target in used and target != kwargs):
@@ -216,7 +273,7 @@ def bind_arguments(
                 continue
             if (
                 uncertain
-                and index in positional
+                and index in positional[:capacity]
                 or inputs.open_keywords
                 and index in keywords.values()
             ):

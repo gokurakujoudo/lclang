@@ -1,12 +1,13 @@
 """Check type relationships and project concrete containers onto generic interfaces.
 
-Defines ``project_arguments``, ``accepts_type``, ``accepts_callback`` and ``matches_literal``.
+Defines ``project_arguments``, ``accepts_type``, ``match_callback``, ``accepts_callback``
+and ``matches_literal``.
 """
 
 from lclang.lang.analysis.container_inference import infer_item
 from lclang.lang.analysis.member_resolution import expand_literals
 from lclang.lang.analysis.type_compatibility import UNKNOWN, make_named
-from lclang.lang.types import CallableSignature, TypeDescriptor
+from lclang.lang.types import CallableSignature, ParameterSpec, TypeDescriptor
 
 # Unitless protocol names reflect the iterable and mapping types in the standard
 # catalog. Each interface has a different element projection and set of methods.
@@ -112,26 +113,57 @@ def accepts_type(actual: TypeDescriptor, expected: TypeDescriptor) -> bool:
     return False
 
 
-def accepts_callback(actual: CallableSignature, expected: CallableSignature) -> bool:
-    """Check positional callback inputs contravariantly and results covariantly.
+def match_callback(
+    actual: CallableSignature, expected: CallableSignature
+) -> tuple[tuple[ParameterSpec, ParameterSpec], ...] | None:
+    """Pair compatible callback arguments by position or explicit keyword.
 
     :param actual: A supplied callback overload.
     :param expected: A callback signature used by the caller.
-    :returns: Whether this overload accepts the required positional call.
+    :returns: Supplied and expected parameters, or None for an incompatible overload.
     """
     if not accepts_type(actual.return_type, expected.return_type):
-        return False
-    if any(p.kind.startswith("var_") for p in expected.parameters):
-        return True
-    count = len(expected.parameters)
-    positional = [p for p in actual.parameters if p.kind.startswith("positional")]
-    if any(p.required for p in positional[count:]) or any(
-        p.kind == "keyword_only" and p.required for p in actual.parameters
-    ):
-        return False
+        return None
+    # A variadic-only contract describes an unspecified argument list, as in
+    # Callable[..., T]. It supplies evidence about the result alone.
+    fixed = [p for p in expected.parameters if not p.kind.startswith("var_")]
+    if expected.parameters and not fixed:
+        return ()
+    positional = iter(p for p in actual.parameters if p.kind.startswith("positional"))
+    keywords = {
+        p.name: p for p in actual.parameters if p.kind in ("positional_or_keyword", "keyword_only")
+    }
     rest = next((p for p in actual.parameters if p.kind == "var_positional"), None)
-    for index, required in enumerate(expected.parameters):
-        offered = positional[index] if index < len(positional) else rest
-        if offered is None or not accepts_type(required.type, offered.type):
-            return False
-    return True
+    extra = next((p for p in actual.parameters if p.kind == "var_keyword"), None)
+    pairs: list[tuple[ParameterSpec, ParameterSpec]] = []
+    used: set[str] = set()
+    for wanted in fixed:
+        offered = (
+            keywords.get(wanted.name, extra)
+            if wanted.kind == "keyword_only"
+            else next(positional, rest)
+        )
+        if (
+            offered is None
+            or offered.name in used
+            or offered.required
+            and not wanted.required
+            or not accepts_type(wanted.type, offered.type)
+        ):
+            return None
+        if not offered.kind.startswith("var_"):
+            used.add(offered.name)
+        pairs.append((offered, wanted))
+    if any(p.required and p.name not in used for p in actual.parameters):
+        return None
+    return tuple(pairs)
+
+
+def accepts_callback(actual: CallableSignature, expected: CallableSignature) -> bool:
+    """Check callback inputs contravariantly and results covariantly.
+
+    :param actual: A supplied callback overload.
+    :param expected: A signature describing how the callback will be used.
+    :returns: Whether the supplied overload accepts that call.
+    """
+    return match_callback(actual, expected) is not None

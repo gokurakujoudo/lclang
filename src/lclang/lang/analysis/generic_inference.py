@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from lclang.lang.analysis.call_results import BoundArgument
 from lclang.lang.analysis.member_resolution import substitute_signature
 from lclang.lang.analysis.type_compatibility import UNKNOWN, make_union
-from lclang.lang.analysis.type_matching import accepts_type, project_arguments
+from lclang.lang.analysis.type_matching import accepts_type, match_callback, project_arguments
 from lclang.lang.types import CallableSignature, TypeDescriptor
 
 
@@ -57,9 +57,10 @@ def collect_arguments(
     elif actual.kind == expected.kind == "callable":
         for supplied_signature in actual.signatures:
             for required_signature in expected.signatures:
-                for given, wanted in zip(
-                    supplied_signature.parameters, required_signature.parameters, strict=False
-                ):
+                pairs = match_callback(supplied_signature, required_signature)
+                if pairs is None:
+                    continue
+                for given, wanted in pairs:
                     collect_arguments(given.type, wanted.type, mapping)
                 collect_arguments(
                     supplied_signature.return_type, required_signature.return_type, mapping

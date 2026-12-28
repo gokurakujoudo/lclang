@@ -94,3 +94,55 @@ It keeps possible operand types for `and` and `or`. Null-safe access
 preserves `None` as a possibility, while `??` replaces only the null
 alternative. Unknown operands and opaque classes can limit inference.
 The presence of a type does not guarantee that evaluation will succeed.
+
+## Calls and operators
+
+Declare a signature for each callable the expression may use. The analyzer
+matches positional and keyword arguments, specializes generic parameters
+and checks bound methods without invoking them. It can use an async
+function's declared result even when no event loop is running.
+
+<!-- lclang-doc-exec -->
+```python
+from enum import StrEnum
+
+from lclang.lang.analysis import analyze_expression
+from lclang.lang.types import TypeEnvironment
+
+
+class State(StrEnum):
+    READY = "ready"
+
+
+async def accepts(state: State) -> bool:
+    raise AssertionError("Static checks must not call the host.")
+
+
+types = TypeEnvironment()
+types.define_enum("State", State)
+types.define_function("accepts", accepts)
+catalog = types.freeze()
+valid = analyze_expression("accepts(State.READY)", environment=catalog)
+assert not valid.diagnostics
+assert valid.expression_types[0].type.name == "bool"
+
+invalid = analyze_expression('accepts("ready")', environment=catalog)
+issue, = invalid.diagnostics
+assert issue.code == "LCL152191" and issue.severity == "error"
+assert issue.expected_type == "State" and issue.actual_type == "str"
+```
+
+The string has the same value as the enum member. Only the member has
+the declared type. With `AnalysisOptions(strict_enums=False)` a string
+literal matching a published enum value produces a warning. Other strings
+still fail the check. Neither setting converts values.
+
+When several overloads fit equally well, the result keeps their possible
+return types. An unpacked value of unknown length can leave the number of
+arguments undecided. In that case the analyzer reports only conflicts it
+can establish. A bad item in a list can have its own diagnostic range.
+
+Operators on host types use their declared signatures. For instance,
+declaring a method `__and__(self, other: Self) -> Self` on a dependency
+type allows `prices & positions` when both operands have that type.
+An incompatible right operand produces `LCL153191`.

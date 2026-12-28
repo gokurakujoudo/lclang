@@ -6,13 +6,12 @@ Defines ``infer_call``, ``infer_environment_lookup``, ``report_issue`` and
 
 from dataclasses import replace
 
-from lclang.lang.analysis.inference_state import InferenceState, describe_type
-from lclang.lang.analysis.member_resolution import resolve_member
-from lclang.lang.analysis.type_compatibility import UNKNOWN, get_alternatives
-
 from lclang.error import LanguageErrorCode
 from lclang.lang.analysis.call_results import CallIssue, CallResolution
+from lclang.lang.analysis.inference_state import InferenceState, describe_type
+from lclang.lang.analysis.member_resolution import resolve_member
 from lclang.lang.analysis.overload_resolution import resolve_call
+from lclang.lang.analysis.type_compatibility import UNKNOWN, get_alternatives
 from lclang.lang.ast import (
     LclAttribute,
     LclBinary,

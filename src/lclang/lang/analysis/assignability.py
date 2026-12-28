@@ -92,9 +92,17 @@ class AssignmentContext:
         :param expected: Parameter, field or element type.
         :returns: Issues for this expression or its children.
         """
-        if accepts_type(actual, expected):
-            return ()
         options = get_alternatives(expected)
+        if isinstance(value, LclTuple) and not value.elements:
+            options = tuple(
+                t
+                for t in options
+                if t.name != "tuple" or not t.args or t.args[-1].name == "Ellipsis"
+            )
+            if any(accepts_type(actual, t) for t in options):
+                return ()
+        elif accepts_type(actual, expected):
+            return ()
         literal = get_literal_value(value)
         for option in options:
             if option.kind == "literal" and matches_literal(literal, option):
