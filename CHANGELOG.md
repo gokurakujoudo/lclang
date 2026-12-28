@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Configuration editing
+
+- `lclang.config.parse_config_tolerant()` reports errors across a draft,
+  keeps later definitions available and identifies the field under the cursor.
+  Strict parsing and loading retain their existing continuation rules.
+
+### Expression editing
+
+- `lclang.lang.parse_expression_tolerant()` keeps the syntax and source
+  ranges of unfinished expressions. Query the cursor for the active member,
+  call, keyword or replacement range. Strict parsing remains available for
+  execution.
+
 ### Related locations and editor diagnostics
 
 - Syntax errors can point back to the opening delimiter when a closer is
@@ -14,6 +27,11 @@
 
 ### Host type declarations
 
+- Inspect expression types and references with `analyze_expression()` in
+  `lclang.lang.analysis`. Type queries use the exact source revision.
+
+- Use trusted Python annotations to declare host types and overloaded
+  functions. Explicit signatures and members take precedence.
 - Declare host variables, classes, enums, callable signatures and operators in
   `lclang.lang.types`. Freeze the declarations for reuse without runtime values.
 - Share a frozen type catalog with an editor using `export_type_metadata()`.
@@ -23,6 +41,9 @@
 
 - `SourceIndex` and `Utf16Position` in `lclang.lang` convert between source
   offsets, LCL line and column numbers, and UTF-16 editor coordinates.
+- An internal index now links names to declarations in a parsed expression or
+  a single configuration file. It tracks local scopes and overridden definitions
+  without evaluating the code or opening other files.
 - Inspect the types and call signatures of default LCL bindings with
   `lclang.lang.stdlib.get_standard_types()` and extend them with host declarations.
 - In `.lclcfg` files, expressions now continue automatically inside open

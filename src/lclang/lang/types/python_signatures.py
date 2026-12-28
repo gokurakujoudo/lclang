@@ -1,0 +1,139 @@
+"""Read callable signatures when a host registers trusted Python objects.
+
+Defines ``read_function``, ``resolve_callable``, ``read_signature`` and ``read_parameters``.
+"""
+
+from annotationlib import Format
+from collections.abc import Callable
+from inspect import Parameter, Signature, getattr_static, signature
+from types import BuiltinFunctionType, FunctionType, MethodType
+from typing import Any, cast, get_overloads
+
+from lclang.error.native_wrap import is_ordinary_failure
+from lclang.lang.types.callable_signature import CallableSignature, ParameterSpec
+from lclang.lang.types.python_annotations import AnnotationReader, has_forward_hint, read_hints
+from lclang.lang.types.type_descriptor import TypeDescriptor
+
+
+def read_function(
+    reader: AnnotationReader,
+    function: Callable[..., object],
+    *,
+    owner: type | None = None,
+    bound: bool = False,
+) -> TypeDescriptor:
+    """Read a callable or its overloads without accessing instance attributes.
+
+    :param reader: Collector for this registration.
+    :param function: Trusted function, method, callable object or constructor.
+    :param owner: Class that defines a method.
+    :param bound: Whether to remove the implicit receiver.
+    :returns: All declared overloads, or an unknown type if inspection fails.
+    """
+    if type(function) is MethodType:
+        instance = cast(object, cast(Any, function).__self__)
+        owner = cast(type, instance) if issubclass(type(instance), type) else type(instance)
+        reader.receiver = owner
+    try:
+        target, owner, bound, constructor = resolve_callable(function, owner, bound)
+        if type(target) is not FunctionType and (
+            constructor or type(target) is not BuiltinFunctionType
+        ):
+            return reader.mark_unknown()
+        targets = get_overloads(target) or [target]
+        signatures = tuple(read_signature(reader, f, owner, bound, constructor) for f in targets)
+    except Exception as error:
+        if not is_ordinary_failure(error):
+            raise
+        return reader.mark_unknown()
+    return TypeDescriptor("callable", signatures=signatures)
+
+
+def resolve_callable(
+    function: Callable[..., object],
+    owner: type | None,
+    bound: bool,
+) -> tuple[Any, type | None, bool, bool]:
+    """Select a native function without invoking descriptors on a host object.
+
+    :param function: Registered Python callable.
+    :param owner: Optional class supplying the member.
+    :param bound: Whether the member already has a receiver.
+    :returns: Raw implementation, owner, receiver flag and constructor flag.
+    """
+    if type(function) is MethodType:
+        return cast(Any, function).__func__, owner, True, False
+    if type(function) in (FunctionType, BuiltinFunctionType):
+        return function, owner, bound, False
+    constructor = issubclass(type(function), type)
+    if constructor:
+        owner = cast(type, function)
+        target = getattr_static(owner, "__init__")
+        if target is object.__init__:
+            target = getattr_static(owner, "__new__")
+    else:
+        owner = type(function)
+        target = getattr_static(owner, "__call__")
+    descriptor_type = type(cast(object, target))
+    bound = constructor or descriptor_type is not staticmethod
+    if descriptor_type in (staticmethod, classmethod):
+        target = target.__func__
+    return target, owner, bound, constructor
+
+
+def read_signature(
+    reader: AnnotationReader,
+    function: Callable[..., object],
+    owner: type | None,
+    bound: bool,
+    constructor: bool,
+) -> CallableSignature:
+    """Convert a signature to the types and parameters visible in LCL.
+
+    :param reader: Collector for this registration.
+    :param function: One function or overload.
+    :param owner: Defining class for local forward references.
+    :param bound: Whether the receiver is supplied by member access.
+    :param constructor: Whether the caller receives an instance of the owner.
+    :returns: A detached signature containing no Python defaults.
+    :raises ValueError: If Python cannot supply a signature.
+    """
+    if type(function) in (classmethod, staticmethod):
+        function = cast(Any, function).__func__
+    shape = signature(function, annotation_format=Format.FORWARDREF, follow_wrapped=False)
+    hints = {name: p.annotation for name, p in shape.parameters.items()}
+    hints["return"] = shape.return_annotation
+    if any(has_forward_hint(value) for value in hints.values()):
+        hints.update(read_hints(reader, function, owner, hints))
+    parameters = read_parameters(reader, shape, hints, bound)
+    result = owner if constructor else hints["return"]
+    return CallableSignature(parameters, reader.read_type(result, result=True))
+
+
+def read_parameters(
+    reader: AnnotationReader, shape: Signature, hints: dict[str, Any], bound: bool
+) -> tuple[ParameterSpec, ...]:
+    """Preserve Python binding modes and discard default values.
+
+    :param reader: Collector for this registration.
+    :param shape: Python signature, used only during registration.
+    :param hints: Annotations resolved by the host's defining scope.
+    :param bound: Whether a leading position is already supplied.
+    :returns: Public arguments in declaration order.
+    """
+    entries = list(shape.parameters.values())
+    if (
+        bound
+        and entries
+        and entries[0].kind in (Parameter.POSITIONAL_ONLY, Parameter.POSITIONAL_OR_KEYWORD)
+    ):
+        entries.pop(0)
+    return tuple(
+        ParameterSpec(
+            p.name,
+            reader.read_type(hints[p.name]),
+            kind=p.kind.name.lower(),
+            required=p.default is Parameter.empty,
+        )
+        for p in entries
+    )
