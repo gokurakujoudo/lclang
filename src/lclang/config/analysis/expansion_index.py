@@ -1,6 +1,7 @@
 """Resolve physical declarations and references across independent file expansions.
 
-Defines ``create_resolvers``, ``index_expansion``, ``add_namespace`` and ``collect_roots``.
+Defines ``create_resolvers``, ``index_expansion``, ``add_namespace``,
+``collect_roots`` and ``defer_accesses``.
 """
 
 from types import MappingProxyType
@@ -19,6 +20,7 @@ from lclang.config.analysis.expanded_declarations import (
 from lclang.config.analysis.import_graph import ImportGraph
 from lclang.config.analysis.namespace_checking import check_namespaces
 from lclang.config.config_document import ConfigDefinition, ConfigImport
+from lclang.lang.analysis.inference_state import InferenceState
 from lclang.lang.analysis.scope_resolution import ScopeResolver
 from lclang.lang.analysis.symbols import Symbol
 from lclang.lang.ast import LclAstNode
@@ -148,7 +150,7 @@ def index_expansion(
     for name, alias in aliases.items():
         bindings.setdefault(name, alias)
     root.select_bindings(bindings)
-    check_namespaces(root, scopes, entries, history)
+    check_namespaces(root, scopes, entries, history, graph)
     locals_by_scope = collect_roots(entries, scopes, root)
     for owner, node in expressions:
         scope_id = scopes[owner].scope_id
@@ -156,3 +158,35 @@ def index_expansion(
         resolver.visit(node, locals_by_scope[scope_id])
     index = root.freeze(tuple(node for _, node in expressions))
     return DeclarationIndex(index, tuple(sites), MappingProxyType(effective))
+
+
+def defer_accesses(state: InferenceState, graph: ImportGraph, scopes: list[Expansion]) -> None:
+    """Keep unbound names open only where a pending introduction may provide them.
+
+    :param state: References and inference evidence for this analysis.
+    :param graph: Pending and resolved introductions.
+    :param scopes: Namespace paths and enclosing lexical scopes.
+    """
+    open_scopes: set[int] = set()
+    prefixes: set[str] = set()
+    for (owner, _), item in graph.edges.items():
+        if item.status != "unresolved":
+            continue
+        scope = scopes[owner]
+        if not item.alias:
+            open_scopes.add(scope.scope_id)
+        path = join_path(scope.prefix, item.alias) if item.alias else scope.prefix
+        if path:
+            prefixes.add(path)
+    for scope in scopes[1:]:
+        parent = scopes[scope.document.parent_id or 0]
+        if parent.scope_id in open_scopes:
+            open_scopes.add(scope.scope_id)
+    for identity, reference in state.references.items():
+        if reference.symbol_id is not None or reference.kind == "member":
+            continue
+        parts = reference.name.split(".")
+        if scopes[reference.document_id].scope_id in open_scopes or any(
+            ".".join(parts[:end]) in prefixes for end in range(1, len(parts))
+        ):
+            state.deferred_accesses.add(identity)

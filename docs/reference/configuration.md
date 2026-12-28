@@ -362,7 +362,11 @@ can use plain string constants and file magic with no formatting or with
 `!s`. Relative targets and file magic need the owner's `source_path`
 (`LCL342382`). A target without a known source remains unresolved
 (`LCL342381`). Only a confirmed direct absence can be skipped by an optional
-directive. Required absences, cycles, invalid targets and exceeded
+directive. A pending optional import can supply names but reserves its
+namespace only after the target resolves. A pending `using` may supply
+names in its own scope, including nested imports. An unrelated file
+outside that scope still reports its own unbound names.
+Required absences, cycles, invalid targets and exceeded
 `ConfigLoadLimits` appear in the diagnostics. Character and declaration
 budgets count each distinct source once.
 

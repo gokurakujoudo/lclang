@@ -3,7 +3,6 @@
 Defines ``analyze_config``, ``select_config`` and ``check_limits``.
 """
 
-from dataclasses import replace
 from pathlib import Path
 
 from lclang.config.analysis.config_analysis_result import ConfigAnalysisResult, build_config_result
@@ -11,7 +10,7 @@ from lclang.config.analysis.config_schema import ConfigSchema
 from lclang.config.analysis.config_sources import ConfigSources, snapshot_sources
 from lclang.config.analysis.declaration_inference import infer_definitions
 from lclang.config.analysis.expanded_declarations import get_expansions, join_path
-from lclang.config.analysis.expansion_index import index_expansion
+from lclang.config.analysis.expansion_index import defer_accesses, index_expansion
 from lclang.config.analysis.import_graph import ImportGraph
 from lclang.config.document_parser import normalize_source_path
 from lclang.config.loading_limit import ConfigLoadLimits
@@ -170,19 +169,8 @@ def analyze_config(
     state = InferenceState(index.scope, collect_declarations(standard, environment), policy)
     state.diagnostics.extend(graph.diagnostics)
     imports = tuple(graph.edges.values())
-    unresolved = tuple(
-        replace(
-            item,
-            alias=(
-                join_path(scopes[owner].prefix, item.alias)
-                if item.alias
-                else scopes[owner].prefix or None
-            ),
-        )
-        for (owner, _), item in graph.edges.items()
-        if item.status == "unresolved"
-    )
-    infer_definitions(index, state, schema, unresolved)
+    defer_accesses(state, graph, scopes)
+    infer_definitions(index, state, schema)
     for scope in scopes:
         state.document_id = scope.document.document_id
         for fragment in get_config_fragments(scope.document.syntax):

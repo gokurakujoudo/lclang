@@ -11,7 +11,6 @@ from graphlib import CycleError, TopologicalSorter
 from lclang.config.analysis.config_schema import ConfigSchema
 from lclang.config.analysis.declaration_index import DeclarationIndex, DefinitionSite
 from lclang.config.analysis.field_checking import check_field
-from lclang.config.analysis.import_resolution import ImportResolution
 from lclang.lang.analysis.inference_state import InferenceState
 from lclang.lang.analysis.symbol_table import is_environment
 from lclang.lang.analysis.symbols import Symbol, SymbolIndex
@@ -117,25 +116,13 @@ def infer_definitions(
     index: DeclarationIndex,
     state: InferenceState,
     schema: ConfigSchema | None,
-    imports: tuple[ImportResolution, ...],
 ) -> None:
     """Share one inference pass across all declarations and check only final values.
 
-    :param index: Definitions and expression roots in a single document.
+    :param index: Definitions and expression roots across source documents.
     :param state: Mutable evidence owned by this analysis.
     :param schema: Optional host rules for final field paths.
-    :param imports: Directive outcomes, including unavailable input sources.
     """
-    aliases = {entry.alias for entry in imports if entry.status == "unresolved"}
-    if aliases:
-        for identity, reference in state.references.items():
-            if reference.symbol_id is not None or reference.kind == "member":
-                continue
-            parts = reference.name.split(".")
-            if None in aliases or any(
-                ".".join(parts[:end]) in aliases for end in range(1, len(parts))
-            ):
-                state.deferred_accesses.add(identity)
     expressions = get_active_expressions(index)
     for site in order_definitions(index, expressions):
         infer_definition(state, site)
