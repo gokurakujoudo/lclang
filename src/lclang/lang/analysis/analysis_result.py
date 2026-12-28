@@ -3,10 +3,11 @@
 Defines ``AnalysisResult``, ``get_document``.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from lclang.error import AnalysisDiagnostic, DataModelErrorCode, LclValidationError
 from lclang.lang.analysis.analysis_document import AnalysisDocument, TypedExpression
+from lclang.lang.analysis.symbol_navigation import SymbolNavigation, build_navigation
 from lclang.lang.analysis.symbols import Reference, Symbol
 from lclang.lang.common.source_location import SourcePosition
 from lclang.lang.types import TypeDescriptor
@@ -28,6 +29,42 @@ class AnalysisResult:
     expression_types: tuple[TypedExpression, ...]
     references: tuple[Reference, ...]
     diagnostics: tuple[AnalysisDiagnostic, ...]
+
+    _navigation: SymbolNavigation = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        """Index the immutable evidence once for all navigation queries."""
+        object.__setattr__(self, "_navigation", build_navigation(self.symbols, self.references))
+
+    def find_definition_at(
+        self, position: SourcePosition, *, document_id: int = 0
+    ) -> Symbol | None:
+        """Find the declaration selected by a use or declaration token.
+
+        :param position: Code-point position within the original source revision.
+        :param document_id: Source instance containing the query.
+        :returns: Selected symbol or None for an unresolved name or a gap.
+            External declarations need not carry a physical source span.
+        :raises LclValidationError: If the document or position is invalid.
+        """
+        document = get_document(self, document_id)
+        offset = document.syntax.source.get_offset_at(position)
+        return self._navigation.find_definition_at(offset, document_id=document_id)
+
+    def find_references_of(
+        self, position: SourcePosition, *, document_id: int = 0
+    ) -> tuple[Reference, ...]:
+        """Find all uses of the binding at the given position.
+
+        :param position: Code-point position of a declaration or use.
+        :param document_id: Source instance containing the query.
+        :returns: References across this analysis in document and source order.
+            Unresolved tokens and gaps have no references.
+        :raises LclValidationError: If the document or position is invalid.
+        """
+        document = get_document(self, document_id)
+        offset = document.syntax.source.get_offset_at(position)
+        return self._navigation.find_references_of(offset, document_id=document_id)
 
     def get_type_at(
         self, position: SourcePosition, *, document_id: int = 0
