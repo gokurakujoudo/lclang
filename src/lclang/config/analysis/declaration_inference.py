@@ -100,6 +100,7 @@ def infer_definition(state: InferenceState, site: DefinitionSite) -> None:
     :param state: Evidence shared by all roots in the document.
     :param site: Definition in dependency order.
     """
+    state.document_id = site.symbol.document_id or 0
     node = site.expression
     name = site.symbol.qualified_name
     state.masked = name in state.scope.masked_names
@@ -143,4 +144,5 @@ def infer_definitions(
         for path, site in index.effective.items():
             field = schema.get_field(path)
             if field is not None:
+                state.document_id = site.symbol.document_id or 0
                 check_field(state, site, field)

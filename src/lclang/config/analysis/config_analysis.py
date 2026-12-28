@@ -1,15 +1,18 @@
-"""Analyze single-document configuration snapshots without a loader or evaluator.
+"""Analyze configuration source snapshots without a loader or evaluator.
 
 Defines ``analyze_config``, ``select_config`` and ``check_limits``.
 """
 
+from dataclasses import replace
 from pathlib import Path
 
 from lclang.config.analysis.config_analysis_result import ConfigAnalysisResult, build_config_result
 from lclang.config.analysis.config_schema import ConfigSchema
-from lclang.config.analysis.declaration_index import index_config
+from lclang.config.analysis.config_sources import ConfigSources, snapshot_sources
 from lclang.config.analysis.declaration_inference import infer_definitions
-from lclang.config.analysis.import_resolution import collect_imports
+from lclang.config.analysis.expanded_declarations import get_expansions, join_path
+from lclang.config.analysis.expansion_index import index_expansion
+from lclang.config.analysis.import_graph import ImportGraph
 from lclang.config.document_parser import normalize_source_path
 from lclang.config.loading_limit import ConfigLoadLimits
 from lclang.config.tolerant_parser import (
@@ -111,6 +114,7 @@ def analyze_config(
     *,
     environment: TypeSnapshot | None = None,
     schema: ConfigSchema | None = None,
+    sources: ConfigSources | None = None,
     options: AnalysisOptions | None = None,
     source_name: str = "<memory>",
     source_path: str | Path | None = None,
@@ -122,11 +126,12 @@ def analyze_config(
     :param text: Configuration text or its parsed editor snapshot.
     :param environment: Frozen host declarations with no runtime values.
     :param schema: Optional rules for effective configuration paths.
+    :param sources: In-memory source text and explicit absences, never a file loader.
     :param options: Static analysis policy shared with expression analysis.
     :param source_name: Display name for raw text.
     :param source_path: Optional document path for source locations and file magic.
     :param revision: Host revision, inherited for existing snapshots when empty.
-    :param limits: Optional character and declaration budgets for this source.
+    :param limits: Maximum depth, distinct sources, characters and declarations.
     :returns: Immutable symbols, expression types, references, diagnostics and directives.
     :raises LclValidationError: If an argument or document identity is invalid.
     """
@@ -138,7 +143,20 @@ def analyze_config(
             "expected a configuration schema and loading limits",
             code=LanguageErrorCode.E56_INVALID_ANALYSIS_ARGUMENT,
         )
+    catalog = snapshot_sources(sources)
     syntax = select_config(text, source_name, source_path, revision)
+    path = syntax.origin.path
+    if path is not None and path in catalog:
+        supplied = catalog[path]
+        if (
+            supplied is None
+            or supplied.text != syntax.source.text
+            or supplied.revision != syntax.revision
+        ):
+            raise LclValidationError(
+                "the source catalog conflicts with the root revision",
+                code=ConfigurationErrorCode.E42_DUPLICATE_DOCUMENT,
+            )
     document = get_config_document(syntax)
     fragments = get_config_fragments(syntax)
     count = len(document.declarations) + len(fragments)
@@ -146,21 +164,29 @@ def analyze_config(
     if exceeded:
         return ConfigAnalysisResult((AnalysisDocument(0, syntax),), (), (), (), (exceeded,), ())
     standard = get_standard_catalog() if policy.include_standard_types else None
-    source = get_source_tokens(syntax)
-    imports, issues = collect_imports(document, source)
-    index = index_config(
-        document,
-        source=source,
-        environment=environment,
-        standard_types=standard,
-        fragments=fragments,
-        include_import_aliases=True,
-    )
+    graph = ImportGraph(syntax, catalog, limits or ConfigLoadLimits())
+    scopes = get_expansions(graph)
+    index = index_expansion(graph, scopes, environment, standard)
     state = InferenceState(index.scope, collect_declarations(standard, environment), policy)
-    state.diagnostics.extend(issues)
-    infer_definitions(index, state, schema, imports)
-    for fragment in fragments:
-        state.masked = fragment.name in index.masked_names
-        for root in fragment.fragments:
-            infer_expression(state, root)
-    return build_config_result(syntax, state, imports)
+    state.diagnostics.extend(graph.diagnostics)
+    imports = tuple(graph.edges.values())
+    unresolved = tuple(
+        replace(
+            item,
+            alias=(
+                join_path(scopes[owner].prefix, item.alias)
+                if item.alias
+                else scopes[owner].prefix or None
+            ),
+        )
+        for (owner, _), item in graph.edges.items()
+        if item.status == "unresolved"
+    )
+    infer_definitions(index, state, schema, unresolved)
+    for scope in scopes:
+        state.document_id = scope.document.document_id
+        for fragment in get_config_fragments(scope.document.syntax):
+            state.masked = join_path(scope.prefix, fragment.name) in index.masked_names
+            for root in fragment.fragments:
+                infer_expression(state, root)
+    return build_config_result(tuple(graph.documents), state, imports)
