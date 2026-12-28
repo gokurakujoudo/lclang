@@ -297,11 +297,78 @@ pattern maps to its type and hints, in Unicode order.
 
 `ConfigAnalysisResult` provides the same symbols, references, diagnostics and
 position queries as [expression analysis](analysis.md). Its `imports` tuple
-records each `using` and `import` directive, including optional ones. A
-single-document check reports an unresolved target once with `LCL342381`.
-That status leaves dependent names open, even for optional directives.
+records each `using` and `import` directive, including optional ones.
 The directive's `ImportSite` records its source path or logical name, revision,
 keyword offset and chain of parent sites.
+
+## Analyze a set of source files
+
+Register the editor's current text for each available source. The analyzer
+normalizes paths without following symbolic links. It never opens a path,
+calls a source resolver or evaluates a file target.
+
+<!-- lclang-doc-case: unsaved-analysis -->
+
+The root file imports the same set of defaults twice.
+
+<!-- lclang-doc-file: root.lclcfg -->
+```lclcfg
+import f"{__dir__}/defaults.lclcfg" as london
+import f"{__dir__}/defaults.lclcfg" as tokyo
+london.retries: 3
+```
+
+<!-- lclang-doc-file: defaults.lclcfg -->
+```lclcfg
+limit: retries
+retries: 2
+```
+
+<!-- lclang-doc-exec -->
+```python
+from pathlib import Path
+
+from lclang.config import ConfigSources, analyze_config
+
+sources = ConfigSources()
+defaults = Path("defaults.lclcfg").read_text(encoding="utf-8")
+sources.define_source("defaults.lclcfg", defaults, revision="draft-7")
+root = Path("root.lclcfg").read_text(encoding="utf-8")
+result = analyze_config(root, source_path="root.lclcfg", sources=sources)
+assert not result.diagnostics
+assert [edge.document_id for edge in result.imports] == [1, 2]
+assert result.documents[1].syntax.revision == "draft-7"
+assert result.documents[2].alias == "tokyo"
+assert [ref.document_id for ref in result.references] == [1, 2]
+assert result.references[0].symbol_id != result.references[1].symbol_id
+```
+
+<!-- /lclang-doc-case -->
+
+The host reads the two drafts in this example. An editor can pass unsaved
+strings instead. Both copies of `limit` refer to a local `retries` declaration.
+The London override changes only the first copy's binding. Documents retain
+their original positions, the parent document ID and the introduction span.
+Use the matching `document_id` for position queries. The root ID is zero.
+
+`define_source(path, text, *, source_name=None, revision="")` records one
+revision. Empty text describes an existing source. `mark_missing(path)`
+confirms absence. Repeated identical registrations are harmless. Conflicting
+registrations, including a disagreement with the root, raise
+`LclValidationError` with `LCL342241`. Build a fresh catalog for new text.
+
+Literal targets resolve from their defining file. Interpolated targets
+can use plain string constants and file magic with no formatting or with
+`!s`. Relative targets and file magic need the owner's `source_path`
+(`LCL342382`). A target without a known source remains unresolved
+(`LCL342381`). Only a confirmed direct absence can be skipped by an optional
+directive. A pending optional import can supply names but reserves its
+namespace only after the target resolves. A pending `using` may supply
+names in its own scope, including nested imports. An unrelated file
+outside that scope still reports its own unbound names.
+Required absences, cycles, invalid targets and exceeded
+`ConfigLoadLimits` appear in the diagnostics. Character and declaration
+budgets count each distinct source once.
 
 ## Expansion and precedence
 
