@@ -6,6 +6,7 @@ Defines ``SourceIndex`` and ``Utf16Position``.
 import re
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 from lclang.error import DataModelErrorCode, LclValidationError
 from lclang.error.operation_guard import guard_constructor, guard_failure
@@ -64,6 +65,10 @@ class SourceIndex:
     _astral: tuple[int, ...] = field(init=False, repr=False, compare=False)
     _midpoints: tuple[int, ...] = field(init=False, repr=False, compare=False)
 
+    # Unitless characters that end physical lines in the standalone expression lexer.
+    # Document adapters can extend this set without changing the public constructor.
+    _line_breaks: ClassVar[str] = "\r\n"
+
     def __post_init__(self) -> None:
         """Index line endings and the extra UTF-16 unit of each surrogate pair.
 
@@ -78,8 +83,9 @@ class SourceIndex:
         ends: list[int] = []
         astral: list[int] = []
         midpoints: list[int] = []
-        for match in re.finditer(r"\r\n?|\n|[\U00010000-\U0010ffff]", self.text):
-            if match[0] in ("\r", "\n", "\r\n"):
+        pattern = rf"\r\n|[{re.escape(self._line_breaks)}]|[\U00010000-\U0010ffff]"
+        for match in re.finditer(pattern, self.text):
+            if match[0][0] in self._line_breaks:
                 ends.append(match.start())
                 starts.append(match.end())
             else:

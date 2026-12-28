@@ -8,7 +8,7 @@ from dataclasses import fields, replace
 from pathlib import Path
 from typing import cast
 
-from lclang.config.logical_line import mask_config_markers
+from lclang.config.logical_line import CONFIG_LINE_BREAKS, ConfigSourceIndex, mask_config_markers
 from lclang.error import ConfigurationErrorCode, LclConfigError, LclSyntaxError
 from lclang.error.configuration_exception import LclConfigSyntaxError
 from lclang.error.operation_guard import guard_failure
@@ -29,9 +29,16 @@ def scan_config_tokens(text: str, *, origin: SourceOrigin, revision: str = "") -
     :param revision: Host-supplied document revision.
     :returns: Source tokens with physical spans before expression adaptation.
     :raises LclSyntaxError: If the source contains an invalid token.
+    :raises LclConfigSyntaxError: If a continuation is empty or changes style.
     """
+    masked, comments = mask_config_markers(text, origin)
     return scan_source_tokens(
-        text, origin=origin, revision=revision, masked_text=mask_config_markers(text)
+        masked,
+        origin=origin,
+        revision=revision,
+        source=ConfigSourceIndex(text),
+        comment_offsets=tuple(comments),
+        line_breaks=CONFIG_LINE_BREAKS,
     )
 
 

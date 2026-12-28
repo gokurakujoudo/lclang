@@ -74,6 +74,7 @@ class InternalScanner:
     :param snapshot: Original document shared by all emitted ranges.
     :param comments: Optional destination for ranges of comments outside literals.
     :param newlines: Optional destination for every physical line break.
+    :param line_breaks: Single characters that terminate a line in this document.
 
     .. note::
        The scanner owns token accumulation and source position updates for one
@@ -90,6 +91,7 @@ class InternalScanner:
     snapshot: SourceSnapshot | None = None
     comments: list[SourceSpan] | None = None
     newlines: list[SourceSpan] | None = None
+    line_breaks: str = "\r\n"
 
     @guard_failure(LclSyntaxError, LanguageErrorCode.E11_TOKEN_SCANNING_NATIVE_FAILURE)
     def scan(self) -> list[Token]:
@@ -116,10 +118,10 @@ class InternalScanner:
                 start = self.internal_position()
                 self.internal_advance_to(literal.end)
                 self.internal_emit(literal.kind, literal.lexeme, start, literal.value)
+            elif character in self.line_breaks:
+                self.internal_scan_newline()
             elif character in " \t\f":
                 self.internal_advance()
-            elif character in "\r\n":
-                self.internal_scan_newline()
             elif character == "#":
                 self.internal_scan_comment()
             elif character.isidentifier():
@@ -191,7 +193,7 @@ class InternalScanner:
            still produces a source-aware NEWLINE token.
         """
         start = self.internal_position()
-        while self.offset < len(self.text) and self.text[self.offset] not in "\r\n":
+        while self.offset < len(self.text) and self.text[self.offset] not in self.line_breaks:
             self.internal_advance()
         if self.comments is not None:
             self.comments.append(self.internal_span(start))
@@ -241,7 +243,7 @@ class InternalScanner:
            one and increment the logical line exactly once.
         """
         while self.offset < end:
-            if self.text[self.offset] in "\r\n":
+            if self.text[self.offset] in self.line_breaks:
                 self.internal_scan_newline(inside_literal=True)
             else:
                 self.internal_advance()
