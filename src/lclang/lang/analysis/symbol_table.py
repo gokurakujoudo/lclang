@@ -1,4 +1,7 @@
-"""Collect global and local declarations with ``SymbolTable`` and ``is_environment``."""
+"""Collect global and local declarations for one source document.
+
+Defines ``SymbolTable`` and ``is_environment``.
+"""
 
 from bisect import bisect_left
 from collections.abc import Mapping

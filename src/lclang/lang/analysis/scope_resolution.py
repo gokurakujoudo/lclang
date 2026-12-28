@@ -1,4 +1,7 @@
-"""Bind expression uses to lexical declarations in ``ScopeResolver`` and ``index_expression``."""
+"""Bind expression uses to lexical declarations.
+
+Defines ``ScopeResolver`` and ``index_expression``.
+"""
 
 from collections.abc import Mapping
 
