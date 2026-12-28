@@ -1,6 +1,6 @@
 """Source-aware scanning for the core LCL token vocabulary.
 
-Defines ``InternalScanner``, ``scan_tokens``.
+Defines ``InternalScanner``, ``scan_tokens`` and ``RECOVERY_LIMIT``.
 """
 
 from __future__ import annotations
@@ -20,6 +20,10 @@ from lclang.lang.common.source_location import (
 from lclang.lang.engine.lexer.literal_scanner import scan_literal
 from lclang.lang.engine.lexer.source_character import ASCII_DIGITS
 from lclang.lang.engine.lexer.token import Token, TokenKind, build_opening_locations
+
+# Maximum repairs per expression. A small fixed budget keeps a malformed
+# paste from triggering a diagnostic or a fresh scan for every character.
+RECOVERY_LIMIT = 32
 
 # Unitless token tables follow the language grammar; longest-token recognition and explicit
 # starters disambiguate operators and literals.
@@ -143,6 +147,29 @@ class InternalScanner:
         position = self.internal_position()
         self.tokens.append(Token(TokenKind.EOF, "", self.internal_span(position)))
         return self.tokens
+
+    def scan_recovering(self, errors: list[LclSyntaxError]) -> list[Token]:
+        """Resume the same strict scanner after a rejected lexical unit.
+
+        :param errors: Destination for failures in encounter order.
+        :returns: Remaining legal tokens and the final EOF sentinel.
+
+        The scanner normally consumes a failed unit before raising. A native
+        conversion failure may occur before any advance, so it needs a
+        guaranteed step. The last error absorbs the rest of a damaged paste.
+        """
+        while True:
+            try:
+                return self.scan()
+            except LclSyntaxError as error:
+                if error.span is None:
+                    start = self.internal_position()
+                    self.internal_advance_to(self.offset + 1)
+                    error.span = self.internal_span(start)
+                errors.append(error)
+                if len(errors) >= RECOVERY_LIMIT:
+                    self.internal_advance_to(len(self.text))
+                    error.span = self.internal_span(error.span.start)
 
     def internal_scan_identifier(self) -> None:
         """Consume an identifier and emit its keyword or identifier token.

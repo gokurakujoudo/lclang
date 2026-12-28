@@ -1,11 +1,12 @@
 """Parser for version metadata, colon definitions, and using declarations.
 
-Defines ``parse_config``, ``parse_document``, ``parse_definition``,
-``normalize_source_path``.
+Defines ``parse_config``, ``parse_document``, ``parse_declaration``,
+``parse_definition``, ``select_config_origin`` and ``normalize_source_path``.
 """
 
 from __future__ import annotations
 
+from os.path import abspath
 from pathlib import Path
 
 from lclang.config.config_document import ConfigDeclaration, ConfigDefinition, ConfigDocument
@@ -50,6 +51,21 @@ def parse_config(
     .. note::
        Supplying a path enables magic but never causes file I/O.
     """
+    return parse_document(text, select_config_origin(text, source_name, source_path))
+
+
+def select_config_origin(
+    text: str, source_name: str, source_path: str | Path | None, *, editing: bool = False
+) -> SourceOrigin:
+    """Validate document inputs for strict and editor entry points.
+
+    :param text: Complete configuration text.
+    :param source_name: Diagnostic display name.
+    :param source_path: Optional file identity for magic identifiers.
+    :param editing: Normalize an editor path without probing the filesystem.
+    :returns: Source identity for all declarations in this document.
+    :raises LclValidationError: If a document argument is invalid.
+    """
     if not isinstance(text, str):
         raise LclValidationError(
             "config text must be a string",
@@ -65,9 +81,8 @@ def parse_config(
             "config source name cannot be empty",
             code=ConfigurationErrorCode.E11_CONFIG_SOURCE_NAME_CANNOT_BE_EMPTY,
         )
-    path = normalize_source_path(source_path)
-    origin = SourceOrigin(SourceName(source_name), path)
-    return parse_document(text, origin)
+    path = normalize_source_path(source_path, editing=editing)
+    return SourceOrigin(SourceName(str.__str__(source_name) if editing else source_name), path)
 
 
 @guard_failure(LclConfigError, ConfigurationErrorCode.E11_CONFIG_PARSING_NATIVE_FAILURE)
@@ -85,32 +100,47 @@ def parse_document(text: str, origin: SourceOrigin) -> ConfigDocument:
     """
     declarations: list[ConfigDeclaration] = []
     version = 1
-    meaningful_seen = False
-    version_seen = False
-    for line in scan_logical_lines(text, origin):
-        stripped = line.text.lstrip(" \t\f")
-        leading = len(line.text) - len(stripped)
-        if stripped.startswith("__LCL_VERSION__"):
-            if meaningful_seen or version_seen:
-                raise LclConfigVersionError(
-                    "version metadata must be first",
-                    span=line.span,
-                    code=ConfigurationErrorCode.E11_VERSION_METADATA_MUST_BE_FIRST,
-                )
-            version = parse_version(line, leading, origin)
-            version_seen = True
-            meaningful_seen = True
-            continue
-        meaningful_seen = True
-        using_end = 6 if stripped.startswith("using?") else 5
-        import_end = 7 if stripped.startswith("import?") else 6
-        if stripped.startswith("using") and following_boundary(stripped, using_end):
-            declarations.append(parse_using(line, leading, len(declarations), origin))
-        elif stripped.startswith("import") and following_boundary(stripped, import_end):
-            declarations.append(parse_import(line, leading, len(declarations), origin))
+    for index, line in enumerate(scan_logical_lines(text, origin)):
+        item = parse_declaration(line, len(declarations), first=index == 0)
+        if isinstance(item, int):
+            version = item
         else:
-            declarations.append(parse_definition(line, leading, len(declarations), origin))
+            declarations.append(item)
     return ConfigDocument(origin, version, tuple(declarations))
+
+
+def parse_declaration(
+    line: LogicalLine, ordinal: int, *, first: bool, editing: bool = False
+) -> ConfigDeclaration | int:
+    """Dispatch one complete logical line under the strict declaration grammar.
+
+    :param line: Original-width logical line and source extent.
+    :param ordinal: Next declaration ordinal, excluding version metadata.
+    :param first: Whether this line is the first meaningful one in the file.
+    :param editing: Preserve unresolved file magic in pathless editor directives.
+    :returns: A declaration or the selected language version.
+    :raises LclConfigSyntaxError: If the declaration is malformed.
+    :raises LclConfigVersionError: If version metadata is late or invalid.
+    """
+    origin = line.span.origin
+    stripped = line.text.lstrip(" \t\f")
+    leading = len(line.text) - len(stripped)
+    if stripped.startswith("__LCL_VERSION__"):
+        if not first:
+            raise LclConfigVersionError(
+                "version metadata must be first",
+                span=line.span,
+                code=ConfigurationErrorCode.E11_VERSION_METADATA_MUST_BE_FIRST,
+            )
+        return parse_version(line, leading, origin)
+    using_end = 6 if stripped.startswith("using?") else 5
+    import_end = 7 if stripped.startswith("import?") else 6
+    defer = editing and origin.path is None
+    if stripped.startswith("using") and following_boundary(stripped, using_end):
+        return parse_using(line, leading, ordinal, origin, defer_magic=defer)
+    if stripped.startswith("import") and following_boundary(stripped, import_end):
+        return parse_import(line, leading, ordinal, origin, defer_magic=defer)
+    return parse_definition(line, leading, ordinal, origin)
 
 
 @guard_failure(LclConfigError, ConfigurationErrorCode.E11_CONFIG_PARSING_NATIVE_FAILURE)
@@ -166,10 +196,11 @@ def parse_definition(
 
 
 @guard_failure(LclConfigError, ConfigurationErrorCode.E11_CONFIG_PARSING_NATIVE_FAILURE)
-def normalize_source_path(source_path: str | Path | None) -> Path | None:
+def normalize_source_path(source_path: str | Path | None, *, editing: bool = False) -> Path | None:
     """Normalize optional file-backed parsing identity without reading it.
 
     :param source_path: Optional path-like public argument.
+    :param editing: Keep symlinks and other filesystem details unresolved for editors.
     :returns: Canonical absolute path or ``None``.
     :raises LclValidationError: If the argument is not text or a Path.
     :raises LclValidationError: If its suffix is not exactly `.lclcfg`.
@@ -184,7 +215,7 @@ def normalize_source_path(source_path: str | Path | None) -> Path | None:
             "config source path must be text or Path",
             code=ConfigurationErrorCode.E11_CONFIG_TEXT_MUST_BE_A_STRING,
         )
-    path = Path(source_path).resolve(strict=False)
+    path = Path(abspath(source_path)) if editing else Path(source_path).resolve(strict=False)
     if path.suffix != ".lclcfg":
         raise LclValidationError(
             "config source path must end in .lclcfg",
