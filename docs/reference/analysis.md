@@ -403,5 +403,6 @@ new revision and use its document IDs and positions together.
 
 If a pending file may replace a declaration, the editor can still offer
 its name. The candidate has an unknown type and the reference has no
-jump destination. Analyze again after mapping the target or confirming
-that an optional file is missing.
+jump destination. For an enum, member suggestions return once the
+declaration is known. Analyze again after mapping the target or
+confirming that an optional file is missing.

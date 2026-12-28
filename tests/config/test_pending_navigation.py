@@ -1,6 +1,33 @@
 """Reuse uncertain bindings in editor queries and navigation across revisions."""
 
+from enum import StrEnum
+
 from lclang.config import ConfigSources, analyze_config
+from lclang.lang.types import TypeEnvironment
+
+
+def test_pending_enum_preserves_unrelated_completions_and_recovers_members() -> None:
+    """Do not build an anonymous enum class for an unresolved host name."""
+
+    class TaskState(StrEnum):
+        READY = "ready"
+
+    host = TypeEnvironment()
+    host.define_enum("TaskState", TaskState)
+    environment = host.freeze()
+    sources = ConfigSources()
+    sources.define_source("empty.lclcfg", "")
+    text = 'using? f"{market}.lclcfg"\npriority: 1\nx: pri\ny: TaskState.'
+    draft = analyze_config(text, sources=sources, environment=environment)
+    position = draft.documents[0].syntax.source.get_position_at
+    prefix = position(text.index("pri\n") + 3)
+    assert "priority" in {choice.label for choice in draft.get_completions_at(prefix)}
+    cursor = position(len(text))
+    assert draft.get_completions_at(cursor) == ()
+    for target in (None, "empty.lclcfg"):
+        sources.map_target(draft.imports[0].site, target)
+        resolved = analyze_config(text, sources=sources, environment=environment)
+        assert [c.label for c in resolved.get_completions_at(cursor)] == ["READY"]
 
 
 def test_unconfirmed_definition_has_no_navigation_target_or_old_type() -> None:
