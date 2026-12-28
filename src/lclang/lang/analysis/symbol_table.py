@@ -76,7 +76,11 @@ class SymbolTable:
                         binding.kind,
                         binding.span,
                         binding.masked,
-                        annotation=binding.type,
+                        annotation=(
+                            TypeDescriptor("class", name=binding.type.name)
+                            if binding.kind == "enum"
+                            else binding.type
+                        ),
                         description=binding.description,
                         external=True,
                     )

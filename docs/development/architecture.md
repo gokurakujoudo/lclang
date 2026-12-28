@@ -25,7 +25,7 @@ src/lclang/
       dependency/  static/dynamic analytics and qualified Frame graphs
     stdlib/        manifests, namespaces, static signatures, calendar adapter and async helpers
   config/          logical lines, includes, origins and loading
-    analysis/      declaration history and single-document symbol indexing
+    analysis/      declaration history, type inference and field schemas
   logger/          configuration, process scope, queue writer, sinks and rotation
   cli/             typed contexts, parsing, routing, runners and built-ins
   workflow/        task trees, execution, CLI and status

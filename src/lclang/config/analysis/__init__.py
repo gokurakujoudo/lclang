@@ -1,4 +1,4 @@
-"""Configuration declaration indexing for static analysis.
+"""Static analysis of configuration declarations and field types.
 
-The declaration index tracks overrides and references within one document.
+The configuration facade exports schema rules, analysis results and import locations.
 """

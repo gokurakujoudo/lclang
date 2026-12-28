@@ -8,8 +8,9 @@
   members and call signatures before runtime values are available.
 - [Static analysis](analysis.md) shows how to inspect types and diagnostics
   without executing an expression.
-- [Configuration format and API](configuration.md): `.lclcfg` grammar, sources,
-  includes, precedence, origins, diagnostics, and runtime conversion.
+- [Configuration format and API](configuration.md) covers `.lclcfg` grammar,
+  field type checks, sources, includes, precedence, origins, diagnostics and
+  runtime conversion.
 - [Standard and workflow utilities](utilities.md): builtin inventory, standard
   namespaces, Python helper APIs, and execution-status values.
 - [Tree workflows](workflow.md): typed task/context definitions, mappings,
