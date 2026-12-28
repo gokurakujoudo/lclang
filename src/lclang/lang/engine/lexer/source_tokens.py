@@ -201,7 +201,13 @@ def iter_unfinished_fields(
 
 
 def scan_editable_tokens(
-    text: str, source: SourceIndex, origin: SourceOrigin, start: SourcePosition, revision: str
+    text: str,
+    source: SourceIndex,
+    origin: SourceOrigin,
+    start: SourcePosition,
+    revision: str,
+    *,
+    line_breaks: str = "\r\n",
 ) -> tuple[SourceTokens, Token, list[LclSyntaxError], list[list[LclSyntaxError]]]:
     """Collect recoverable tokens and nested fields in document coordinates.
 
@@ -210,6 +216,7 @@ def scan_editable_tokens(
     :param origin: Source identity shared by all tokens.
     :param start: Physical location of fragment offset zero.
     :param revision: Document version supplied by the caller.
+    :param line_breaks: Recognized separators in the enclosing document.
     :returns: Tokens and layout, the final sentinel, outer failures and failures per field.
     """
     comments: list[SourceSpan] = []
@@ -225,6 +232,7 @@ def scan_editable_tokens(
         snapshot=snapshot,
         comments=comments,
         newlines=newlines,
+        line_breaks=line_breaks,
     )
     scanned = scanner.scan_recovering(errors)
     tokens = tuple(
@@ -246,6 +254,7 @@ def scan_editable_tokens(
             line=point.line,
             column=point.column,
             snapshot=snapshot,
+            line_breaks=line_breaks,
         )
         stream = tuple(
             restore_lexeme(token, source)

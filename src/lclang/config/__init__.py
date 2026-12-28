@@ -3,7 +3,7 @@
 Exports ``Config``, ``ConfigDefinition``, ``ConfigDeclaration``, ``ConfigDocument``,
 ``ConfigLoadLimits``, ``ConfigLoader``, ``ConfigSourceResolver``, ``ConfigUsing``,
 ``ConfigImport``, ``FileConfigResolver``, ``ResolvedConfigSource``, ``evaluate_config``,
-``load_config``, ``parse_config``.
+``load_config``, ``parse_config`` and ``parse_config_tolerant``.
 """
 
 from lclang.config.config_document import (
@@ -21,6 +21,7 @@ from lclang.config.file_resolver import FileConfigResolver
 from lclang.config.loaded_config import Config
 from lclang.config.loading_limit import ConfigLoadLimits
 from lclang.config.source_resolver import ConfigSourceResolver
+from lclang.config.tolerant_parser import parse_config_tolerant
 
 # Unitless public export names come from this module's supported API; the explicit list keeps
 # implementation helpers out of wildcard imports.
@@ -39,4 +40,5 @@ __all__ = [
     "evaluate_config",
     "load_config",
     "parse_config",
+    "parse_config_tolerant",
 ]
