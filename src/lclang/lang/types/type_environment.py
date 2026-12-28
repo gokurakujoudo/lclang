@@ -12,7 +12,7 @@ from lclang.error.operation_guard import guard_constructor, guard_failure
 from lclang.lang.common.binding_names import validate_real_conflicts
 from lclang.lang.types.callable_signature import CallableSignature
 from lclang.lang.types.declaration_validation import require_declaration, validate_unique_names
-from lclang.lang.types.python_annotations import AnnotationReader, is_annotation
+from lclang.lang.types.python_annotations import AnnotationReader, is_annotation, read_class_name
 from lclang.lang.types.python_members import read_declaration
 from lclang.lang.types.python_signatures import read_function
 from lclang.lang.types.type_declaration import MemberSpec, TypeBinding, TypeDeclaration
@@ -147,7 +147,7 @@ class TypeEnvironment:
         :raises LclValidationError: If the declaration is invalid or conflicts.
         """
         reader = AnnotationReader()
-        name = cls if isinstance(cls, str) else cls.__name__
+        name = cls if isinstance(cls, str) else read_class_name(cls)
         owner = None if isinstance(cls, str) else cls
         self.define_type(read_declaration(reader, name, "class", owner, members, description))
         record_hints(self._inferred, self._gaps, name, reader)
@@ -174,7 +174,7 @@ class TypeEnvironment:
             self.define_binding,
             read_declaration(
                 AnnotationReader(),
-                name if enum_type is None else enum_type.__name__,
+                name if enum_type is None else read_class_name(enum_type),
                 "enum",
                 enum_type,
                 members,

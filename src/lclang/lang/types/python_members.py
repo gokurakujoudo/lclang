@@ -79,9 +79,9 @@ def read_declaration(
             fields.update((n, MemberSpec(n, target, kind="enum_member")) for n in enum.__members__)
         else:
             fields = read_members(reader, cls, {m.name for m in overrides})
-            variables: tuple[object, ...] = cls.__type_params__ or getattr_static(
-                cls, "__parameters__", ()
-            )
+            variables: tuple[object, ...] = type.__dict__["__type_params__"].__get__(
+                cls
+            ) or getattr_static(cls, "__parameters__", ())
             if type(variables) is tuple:
                 parameters = tuple(reader.read_type(v) for v in variables)
     fields.update((member.name, member) for member in overrides)
@@ -108,8 +108,8 @@ def read_members(reader: AnnotationReader, cls: type, skip: set[str]) -> dict[st
         if not name.startswith("_") and name not in skip
     }
     table: dict[str, object] = {}
-    for base in reversed(cls.__mro__[:-1]):
-        table.update(type.__getattribute__(base, "__dict__"))
+    for base in reversed(type.__dict__["__mro__"].__get__(cls)[:-1]):
+        table.update(type.__dict__["__dict__"].__get__(base))
     for key, value in table.items():
         name = OPERATORS.get(key, key)
         if name.startswith("_") or name in skip:

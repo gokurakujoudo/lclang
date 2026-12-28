@@ -1,13 +1,13 @@
 """Translate trusted Python annotations into detached host type descriptors.
 
-Defines ``AnnotationReader``, ``read_hints`` and ``is_annotation``.
+Defines ``AnnotationReader``, ``read_hints``, ``read_class_name`` and ``is_annotation``.
 """
 
 from annotationlib import Format, ForwardRef
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from enum import Enum
-from inspect import Signature
+from inspect import Signature, getattr_static
 from typing import (
     Annotated,
     Any,
@@ -30,6 +30,15 @@ from lclang.lang.types.type_declaration import TypeDeclaration
 from lclang.lang.types.type_descriptor import TypeDescriptor
 
 
+def read_class_name(cls: type) -> str:
+    """Bypass any replacement name property on a host metaclass.
+
+    :param cls: Class whose declared name identifies the type.
+    :returns: The name stored by Python itself.
+    """
+    return cast(str, type.__dict__["__name__"].__get__(cls))
+
+
 def read_hints(
     reader: AnnotationReader, target: object, owner: type | None = None
 ) -> dict[str, Any]:
@@ -40,7 +49,13 @@ def read_hints(
     :param owner: Class available for local recursive references.
     :returns: Hints including unresolved forward references, or an empty map on failure.
     """
-    localns = {owner.__name__: owner} if owner is not None else None
+    localns = {read_class_name(owner): owner} if owner is not None else None
+    if issubclass(type(target), type) and any(
+        type(getattr_static(type(target), key, None)) is property
+        for key in ("__type_params__", "__annotations__", "__module__", "__mro__", "__dict__")
+    ):
+        reader.incomplete = True
+        return {}
     try:
         return get_type_hints(target, localns=localns, format=Format.FORWARDREF)
     except Exception as error:
@@ -122,7 +137,9 @@ class AnnotationReader:
             return self.read_class(args[0], as_class=True)
         if isinstance(origin, type) and args:
             return TypeDescriptor(
-                "generic", name=origin.__name__, args=tuple(self.read_type(a) for a in args)
+                "generic",
+                name=read_class_name(cast(Any, origin)),
+                args=tuple(self.read_type(a) for a in args),
             )
         if isinstance(annotation, type):
             return self.read_class(annotation)
@@ -135,8 +152,13 @@ class AnnotationReader:
         :param as_class: Whether a class object is expected.
         :returns: A named reference with no retained class object.
         """
-        name = cls.__name__
-        if cls.__module__ in ("builtins", "datetime", "decimal", "pathlib"):
+        name = read_class_name(cls)
+        if type.__dict__["__module__"].__get__(cls) in (
+            "builtins",
+            "datetime",
+            "decimal",
+            "pathlib",
+        ):
             return TypeDescriptor("named", name=name)
         kind = "enum" if issubclass(cls, Enum) else "class"
         self.references[name] = TypeDeclaration(name, kind)

@@ -46,27 +46,21 @@ def test_class_constructor_skips_custom_metaclass_getters() -> None:
     """Only the declared constructor supplies a signature for a host class."""
     reads: list[str] = []
 
-    class Meta(type):
-        @property
-        def __signature__(cls) -> object:
-            reads.append("signature")
-            raise AssertionError
+    def record_read(cls: type) -> object:
+        reads.append("class metadata")
+        raise AssertionError
 
-        @property
-        def __parameters__(cls) -> tuple[object, ...]:
-            reads.append("parameters")
-            return ()
+    def initialize(instance: object, code: str) -> None:
+        raise AssertionError
 
-    class Ticket(metaclass=Meta):
-        code: float
+    initialize.__annotations__ = {"code": "str", "return": "None"}
+    keys = ("__type_params__", "__name__", "__signature__", "__parameters__")
+    metaclass = type("Meta", (type,), {key: property(record_read) for key in keys})
+    ticket = metaclass("Ticket", (), {"__annotations__": {"code": float}, "__init__": initialize})
 
-        def __init__(self, code: str) -> None:
-            raise AssertionError
-
-    Ticket.__init__.__annotations__ = {"code": "str", "return": "None"}
     env = TypeEnvironment()
-    env.define_class(Ticket)
-    env.define_function("ticket", Ticket)
+    env.define_class(ticket)
+    env.define_function("ticket", ticket)
     assert reads == []
     signature = env.freeze().bindings["ticket"].type.signatures[0]
     assert [p.name for p in signature.parameters] == ["code"]
@@ -137,6 +131,32 @@ def test_awaiting_follows_each_alternative_to_its_final_result() -> None:
     env.define_function("query", query)
     result = env.freeze().bindings["query"].type.signatures[0].return_type
     assert result.args == (TypeDescriptor("named", name="date"), TypeDescriptor("none"))
+
+
+def test_overloaded_class_method_retains_each_public_signature() -> None:
+    """Read the underlying function of a classmethod wrapped by overload."""
+
+    class Factory:
+        @overload
+        @classmethod
+        def make(cls, value: str) -> int: ...
+
+        @overload
+        @classmethod
+        def make(cls, value: int) -> str: ...
+
+        @classmethod
+        def make(cls, value: int | str) -> int | str:
+            raise AssertionError
+
+    env = TypeEnvironment()
+    env.define_function("make", Factory.make)
+    env.define_class(Factory)
+    snapshot = env.freeze()
+    function = snapshot.bindings["make"].type
+    assert snapshot.declarations["Factory"].members[0].type == function
+    assert [s.return_type.name for s in function.signatures] == ["int", "str"]
+    assert [s.parameters[0].name for s in function.signatures] == ["value", "value"]
 
 
 class State(StrEnum):

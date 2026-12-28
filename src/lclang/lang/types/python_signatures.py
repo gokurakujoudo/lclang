@@ -94,6 +94,8 @@ def read_signature(
     :returns: A detached signature containing no Python defaults.
     :raises ValueError: If Python cannot supply a signature.
     """
+    if type(function) in (classmethod, staticmethod):
+        function = cast(Any, function).__func__
     shape = signature(function, annotation_format=Format.FORWARDREF, follow_wrapped=False)
     hints = {name: p.annotation for name, p in shape.parameters.items()}
     hints["return"] = shape.return_annotation
