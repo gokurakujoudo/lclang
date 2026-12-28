@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from lclang.config import ConfigSchema, analyze_config, parse_config
+from lclang.config import ConfigSchema, ConfigSources, analyze_config, parse_config
 from lclang.config.analysis.declaration_index import index_config
 from lclang.config.expression_adapter import scan_config_tokens
 from lclang.lang.analysis.analysis_options import AnalysisOptions
@@ -212,6 +212,7 @@ def test_unresolved_safe_access_has_the_same_type_inside_an_arrow() -> None:
     result = analyze_config(
         'import? "unknown.lclcfg" as rates\n'
         "f: x -> rates?.missing\nanswer: f(1)\ndirect: rates?.missing",
+        source_path="root.lclcfg",
         schema=schema,
     )
     assert [d.code for d in result.diagnostics] == ["LCL342381"]
@@ -307,3 +308,19 @@ def test_nested_calls_forward_only_declared_requirements() -> None:
         signature = values[name].signatures[0]
         assert signature.parameters[0].type == signature.return_type == DATE
     assert values["bad"] == UNKNOWN
+
+
+def test_recursive_limits_and_arrow_types_belong_to_each_import_occurrence() -> None:
+    """Locate recursive inference warnings at the two actual function declarations."""
+    sources = ConfigSources()
+    sources.define_source("part.lclcfg", "f: x -> [f(x)]\nresult: f(1)")
+    text = 'import "part.lclcfg" as one\nimport "part.lclcfg" as two'
+    result = analyze_config(text, sources=sources, source_path="root.lclcfg")
+    assert [(item.document_id, item.code) for item in result.diagnostics] == [
+        (1, "LCL154591"),
+        (2, "LCL154591"),
+    ]
+    for issue in result.diagnostics:
+        assert issue.span and issue.span.start.line == 1
+        assert issue.span.origin == result.documents[issue.document_id or 0].syntax.origin
+    assert {entry.document_id for entry in result.expression_types} == {1, 2}
