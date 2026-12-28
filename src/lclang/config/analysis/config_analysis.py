@@ -7,7 +7,11 @@ from pathlib import Path
 
 from lclang.config.analysis.config_analysis_result import ConfigAnalysisResult, build_config_result
 from lclang.config.analysis.config_schema import ConfigSchema
-from lclang.config.analysis.config_sources import ConfigSources, snapshot_sources
+from lclang.config.analysis.config_sources import (
+    ConfigSources,
+    snapshot_sources,
+    snapshot_targets,
+)
 from lclang.config.analysis.declaration_inference import infer_definitions
 from lclang.config.analysis.expanded_declarations import get_expansions, join_path
 from lclang.config.analysis.expansion_index import defer_accesses, index_expansion
@@ -163,7 +167,7 @@ def analyze_config(
     if exceeded:
         return ConfigAnalysisResult((AnalysisDocument(0, syntax),), (), (), (), (exceeded,), ())
     standard = get_standard_catalog() if policy.include_standard_types else None
-    graph = ImportGraph(syntax, catalog, limits or ConfigLoadLimits())
+    graph = ImportGraph(syntax, catalog, limits or ConfigLoadLimits(), snapshot_targets(sources))
     scopes = get_expansions(graph)
     index = index_expansion(graph, scopes, environment, standard)
     state = InferenceState(index.scope, collect_declarations(standard, environment), policy)

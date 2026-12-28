@@ -363,12 +363,87 @@ can use plain string constants and file magic with no formatting or with
 (`LCL342382`). A target without a known source remains unresolved
 (`LCL342381`). Only a confirmed direct absence can be skipped by an optional
 directive. A pending optional import can supply names but reserves its
-namespace only after the target resolves. A pending `using` may supply
-names in its own scope, including nested imports. An unrelated file
-outside that scope still reports its own unbound names.
+namespace only after the target resolves. A pending `using` may replace
+an earlier definition or introduce a local name that hides one from an
+outer scope. References that depend on that choice have type `Unknown`
+until the host selects a target or confirms its absence. Later explicit
+definitions and function parameters still have their usual precedence.
+An unrelated file outside that scope still reports its own unbound names.
 Required absences, cycles, invalid targets and exceeded
 `ConfigLoadLimits` appear in the diagnostics. Character and declaration
 budgets count each distinct source once.
+
+### Select a dynamic target
+
+A host can choose a file for a path that depends on business data. Call
+`map_target(site, target)` with the `ImportSite` from the first analysis,
+then analyze the same draft again.
+
+<!-- lclang-doc-case: dynamic-target-analysis -->
+
+Suppose an unsaved task template imports rules for the current market.
+
+<!-- lclang-doc-file: tasks.lclcfg -->
+```lclcfg
+import? f"{__dir__}/rules/{market}.lclcfg" as rules
+tasks.nav.priority: rules.priority
+```
+
+The host already has an unsaved copy of the UK rules.
+
+<!-- lclang-doc-file: rules/UK.lclcfg -->
+```lclcfg
+priority: 3000
+```
+
+<!-- lclang-doc-exec -->
+```python
+from pathlib import Path
+
+from lclang.config import ConfigSources, analyze_config, parse_config_tolerant
+
+text = Path("tasks.lclcfg").read_text(encoding="utf-8")
+draft = parse_config_tolerant(text, source_path="tasks.lclcfg", revision="7")
+sources = ConfigSources()
+uk = Path("rules/UK.lclcfg")
+sources.define_source(uk, uk.read_text(encoding="utf-8"), revision="2")
+first = analyze_config(draft, sources=sources)
+directive, = first.imports
+assert directive.status == "unresolved"
+sources.map_target(directive.site, uk)
+second = analyze_config(draft, sources=sources)
+assert second.imports[0].status == "resolved"
+assert not second.diagnostics
+position = draft.source.get_position_at(text.rindex("priority"))
+field_type = second.get_type_at(position)
+assert field_type is not None and field_type.name == "int"
+assert first.imports[0].status == "unresolved"
+```
+
+<!-- /lclang-doc-case -->
+
+The first analysis knows the UK document exists but cannot choose it.
+`map_target()` supplies that choice for one occurrence. The second analysis
+uses the registered text and infers `int` for `rules.priority`. Neither pass
+evaluates `market` or reads the target from disk. The Python host reads both
+files in this example.
+
+Use the same catalog path for `map_target()` and `define_source()`.
+An unregistered target remains unresolved. An empty document counts as
+present. Pass `None` to confirm that this direct target is missing, or call
+`mark_missing()` to confirm the absence of a path for the whole catalog.
+Only a confirmed direct absence allows `using?` or `import?` to skip the
+file. Static paths keep the target written in the source.
+
+Mapping the same site again updates the next analysis. The key includes
+the source identity, revision and keyword offset of the directive and
+every parent introduction. This lets two imports of a shared template
+choose different markets. Change the revision whenever the text changes.
+A different revision at the same location leaves the target unresolved
+and reports `LCL342242`. Use the site returned by the new analysis to
+update the mapping. A moved directive has a different location and needs
+a separate mapping. Without a `source_path`, the site uses the document’s
+`source_name`. Choose a distinct name for each in-memory draft.
 
 ## Expansion and precedence
 

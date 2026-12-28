@@ -2,7 +2,7 @@
 
 import pytest
 
-from lclang.config import ConfigSources, analyze_config
+from lclang.config import ConfigSchema, ConfigSources, analyze_config
 from lclang.error import ConfigurationErrorCode, DataModelErrorCode, LanguageErrorCode
 
 
@@ -41,3 +41,63 @@ def test_unconfirmed_optional_alias_is_only_a_possible_namespace() -> None:
     assert [d.code for d in existing.diagnostics] == [
         DataModelErrorCode.E42_NAMESPACE_BINDING_CONFLICT
     ]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_pending_using_can_override_or_shadow_a_known_binding(nested: bool) -> None:
+    """Keep the old binding provisional until the host selects a file or confirms absence."""
+    sources = ConfigSources()
+    sources.define_source("uk.lclcfg", "priority: 1")
+    schema = ConfigSchema()
+    schema.define_field("tasks.*.priority", int)
+    target = 'using? f"{market}.lclcfg"'
+    if nested:
+        sources.define_source("part.lclcfg", f"{target}\nvalue: priority")
+        lookup = 'import "part.lclcfg" as rules\ntasks.nav.priority: rules.value'
+    else:
+        lookup = f"{target}\ntasks.nav.priority: priority"
+    text = f'priority: "bad"\n{lookup}\ntasks.fx.priority: "wrong"'
+    pending = analyze_config(text, sources=sources, schema=schema, source_path="root.lclcfg")
+    assert [issue.code for issue in pending.diagnostics].count(
+        ConfigurationErrorCode.E41_FIELD_TYPE_MISMATCH
+    ) == 1
+    assert (
+        next(s.type for s in pending.symbols if s.qualified_name == "tasks.nav.priority").kind
+        == "unknown"
+    )
+    site = pending.imports[-1].site
+    sources.map_target(site, "uk.lclcfg")
+    selected = analyze_config(text, sources=sources, schema=schema, source_path="root.lclcfg")
+    assert [d.code for d in selected.diagnostics] == [
+        ConfigurationErrorCode.E41_FIELD_TYPE_MISMATCH
+    ]
+    assert (
+        next(s.type for s in selected.symbols if s.qualified_name == "tasks.nav.priority").name
+        == "int"
+    )
+    sources.map_target(site, None)
+    absent = analyze_config(text, sources=sources, schema=schema, source_path="root.lclcfg")
+    assert [d.code for d in absent.diagnostics] == [
+        ConfigurationErrorCode.E41_FIELD_TYPE_MISMATCH
+    ] * 2
+
+
+def test_later_bindings_and_locals_win_even_when_a_file_is_pending() -> None:
+    """Follow the actual insertion order of nested files and preserve local variables."""
+    sources = ConfigSources()
+    sources.define_source("before.lclcfg", 'old: "before"\nvalues.old: "before"')
+    sources.define_source("middle.lclcfg", 'using? f"{market}.lclcfg"\nnew: "after"')
+    sources.define_source("after.lclcfg", 'values.new: "after"')
+    text = (
+        'using "before.lclcfg"\nusing "middle.lclcfg"\nusing "after.lclcfg"\n'
+        "a: old\nb: values.old\nc: new\nd: values.new\n"
+        "local: [old for old in [1]]"
+    )
+    result = analyze_config(text, sources=sources, source_path="root.lclcfg")
+    assert [issue.code for issue in result.diagnostics] == [
+        ConfigurationErrorCode.E42_UNRESOLVED_TARGET
+    ]
+    types = {s.qualified_name: s.type for s in result.symbols if s.kind == "definition"}
+    assert types["a"].kind == types["b"].kind == "unknown"
+    assert types["c"].name == types["d"].name == "str"
+    assert types["local"].args[0].name == "int"

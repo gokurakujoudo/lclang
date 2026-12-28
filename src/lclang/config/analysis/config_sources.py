@@ -1,12 +1,15 @@
 """Host-provided source text for offline configuration analysis.
 
-Defines ``ConfigSources``, ``SourceDocument``, ``normalize_path`` and ``snapshot_sources``.
+Defines ``ConfigSources``, ``SourceDocument``, ``normalize_path``, ``snapshot_sources`` and
+``snapshot_targets``.
 """
 
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lclang.config.analysis.dynamic_targets import DynamicTargets
+from lclang.config.analysis.import_resolution import ImportSite
 from lclang.error import ConfigurationErrorCode, LclValidationError
 from lclang.error.operation_guard import guard_constructor, guard_failure
 
@@ -59,6 +62,7 @@ class ConfigSources:
     def __init__(self) -> None:
         """Create an empty catalog where every target is initially unresolved."""
         self._documents: dict[Path, SourceDocument | None] = {}
+        self._targets: dict[ImportSite, Path | None] = {}
 
     @guard_failure(
         LclValidationError, ConfigurationErrorCode.E22_CONFIG_SOURCE_RESOLUTION_NATIVE_FAILURE
@@ -116,6 +120,32 @@ class ConfigSources:
                 "cannot mark a registered document as missing",
                 code=ConfigurationErrorCode.E42_DUPLICATE_DOCUMENT,
             )
+
+    @guard_failure(LclValidationError, ConfigurationErrorCode.E42_STALE_IMPORT_MAPPING)
+    def map_target(self, site: ImportSite, target: str | Path | None) -> None:
+        """Set or update one dynamic directive's target for this exact expansion.
+
+        :param site: Directive identity returned by a previous analysis.
+        :param target: Catalog path, or None to confirm the direct target is absent.
+        :raises LclValidationError: If the site or target path is invalid.
+        """
+        if type(site) is not ImportSite:
+            raise LclValidationError(
+                "expected an import site from the current source revision",
+                code=ConfigurationErrorCode.E42_STALE_IMPORT_MAPPING,
+            )
+        self._targets[site] = None if target is None else normalize_path(target)
+
+
+def snapshot_targets(sources: ConfigSources | None) -> DynamicTargets:
+    """Copy dynamic selections independently of the source documents.
+
+    :param sources: Source catalog already validated by ``snapshot_sources``.
+    :returns: Target lookup isolated from subsequent host edits.
+    """
+    # Copy the same writer-owned catalog that supplies the source documents.
+    targets = {} if sources is None else sources._targets  # pyright: ignore[reportPrivateUsage]
+    return DynamicTargets(targets)
 
 
 def snapshot_sources(sources: ConfigSources | None) -> dict[Path, SourceDocument | None]:

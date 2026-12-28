@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from lclang.config.analysis.config_sources import SourceDocument
+from lclang.config.analysis.dynamic_targets import DynamicTargets
 from lclang.config.analysis.import_resolution import ImportResolution, collect_imports
 from lclang.config.analysis.target_resolution import resolve_target
 from lclang.config.config_document import ConfigImport, ConfigUsing
@@ -26,6 +27,7 @@ from lclang.lang.engine.parser.tolerant_parse_result import TolerantParseResult,
 # Unitless diagnostic codes identify the failure at a directive. Keep messages
 # independent of source text, paths and the values used to select a target.
 IMPORT_MESSAGES = {
+    Code.E42_STALE_IMPORT_MAPPING: "Update the target mapping for this revision.",
     Code.E42_UNRESOLVED_TARGET: "The source for this directive is unresolved.",
     Code.E42_SOURCE_CONTEXT_REQUIRED: "Supply the path of the introducing document.",
     Code.E24_USING_TARGET_MUST_EVALUATE_TO_NON_EMPTY_TEXT: "The target is empty.",
@@ -97,14 +99,17 @@ class ImportGraph:
         root: TolerantParseResult,
         sources: dict[Path, SourceDocument | None],
         limits: ConfigLoadLimits,
+        targets: DynamicTargets | None = None,
     ) -> None:
         """Start at a validated root and follow directives in depth-first order.
 
         :param root: Original root with its own character and declaration limits checked.
         :param sources: Detached text and confirmed absences.
         :param limits: Maximum depth, unique sources, characters and declarations.
+        :param targets: Detached selections for dynamic directives.
         """
         self.sources = sources
+        self.targets = targets or DynamicTargets({})
         self.limits = limits
         self.documents = [AnalysisDocument(0, root)]
         self.edges: dict[tuple[int, int], ImportResolution] = {}
@@ -141,7 +146,7 @@ class ImportGraph:
         :returns: Outcome and optional diagnostic code for the parent.
         """
         occurrence, code = resolve_target(
-            item.declaration, item.occurrence, item.parent.syntax.origin.path
+            item.declaration, item.occurrence, item.parent.syntax.origin.path, self.targets
         )
         if occurrence.target_path is None:
             return occurrence, code
