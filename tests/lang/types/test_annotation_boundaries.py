@@ -96,6 +96,23 @@ def test_static_and_class_call_implementations_bind_correctly() -> None:
         assert binding.type.signatures[0].return_type.name == "date"
 
 
+@pytest.mark.parametrize("key", ["__dict__", "__bases__"])
+def test_custom_metaclass_layout_never_triggers_member_discovery(key: str) -> None:
+    """Skip enumeration if discovering attributes would execute a property."""
+    reads: list[str] = []
+
+    def observe(cls: type) -> object:
+        reads.append(key)
+        raise AssertionError
+
+    metaclass = type("Meta", (type,), {key: property(observe)})
+    host = metaclass("Host", (), {})
+    env = TypeEnvironment()
+    env.define_class(host)
+    assert env.freeze().declarations["Host"].members == ()
+    assert not reads
+
+
 def test_ordinary_lookup_failure_leaves_an_unknown_signature() -> None:
     """Invalid runtime signature metadata cannot expose a default or traceback."""
 

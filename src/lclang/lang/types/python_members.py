@@ -102,7 +102,15 @@ def read_members(reader: AnnotationReader, cls: type, skip: set[str]) -> dict[st
     :param skip: Names with hand-written replacements.
     :returns: Member records keyed by their LCL names.
     """
-    bases = tuple(reversed(getattr_static(type, "__mro__").__get__(cls)[:-1]))
+    bases: tuple[type, ...] = tuple(reversed(getattr_static(type, "__mro__").__get__(cls)[:-1]))
+    if any(
+        getattr_static(type(base), key) is not getattr_static(type, key)
+        for base in bases
+        for key in ("__dict__", "__bases__")
+    ):
+        # type.__dir__ consults both attributes while walking the hierarchy.
+        reader.incomplete = True
+        return {}
     annotations: dict[str, Any] = {}
     for base in bases:
         annotations.update(read_hints(reader, base, base))

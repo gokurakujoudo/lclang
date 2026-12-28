@@ -101,6 +101,9 @@ on a class declaration, `Self` keeps the receiving type open until the
 method is used. A property backed by a custom callable object can have
 an unknown type. Supply an explicit member to describe it without
 inspecting the getter object.
+If a metaclass uses a custom descriptor for its class dictionary or
+base classes, the reader skips automatic member discovery. Pass the
+members explicitly in this case.
 
 The type reader recognizes unions, generic containers, `Literal` scalars,
 `Callable`, `Self` and type variables. A fixed tuple lists each element type.
