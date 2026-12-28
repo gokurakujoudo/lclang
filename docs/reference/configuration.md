@@ -45,6 +45,27 @@ propagate to derived definitions; mark those separately when their own values
 must be hidden. Verbose parse and evaluation diagnostics render a masked
 expression, value, result, or failure as `*masked*`.
 
+## Resolving names in one file
+
+A definition can refer to a name declared later. When several definitions
+share the same name, references use the last definition, even those written
+before it. Function parameters can hide that name inside the body. Their
+default expressions still see the enclosing scope.
+
+<!-- lclang-config-parse -->
+```lclcfg
+tasks.nav.priority: priority()
+rank: 10
+priority: (rank=rank) -> rank
+rank: 20
+```
+
+Here `tasks.nav.priority` evaluates to `20`. The default for the parameter
+reads the final outer `rank`. The function body reads its parameter, so
+`priority(5)` returns `5` instead. The path `tasks.nav.priority` introduces
+the prefixes `tasks` and `tasks.nav`. Neither prefix can also hold a real
+value in the same scope.
+
 ## Multiline definitions
 
 An expression continues automatically inside open `()`, `[]` or `{}` and after
@@ -108,6 +129,51 @@ The configuration reader follows Python's `str.splitlines()` when it finds
 declarations. A form feed or Unicode line separator after a comment starts
 a new physical line. Use LF, CRLF or CR for files shared with tools that
 count lines using the standalone expression rules.
+
+## Editing incomplete configuration
+
+Use `parse_config_tolerant(text, *, source_name="<memory>", source_path=None,
+revision="")` to inspect a draft. It returns the same
+[editor result](language.md#editing-unfinished-expressions) as the expression
+parser, with `kind="config"`. Each child of `document` describes one declaration.
+The parser records syntax errors in `diagnostics` and keeps later declarations
+available for cursor queries. It never loads targets or evaluates expressions.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.config import parse_config_tolerant
+
+text = "tasks.nav.depends: prices.require(TaskState.\ntasks.nav.priority: 3"
+result = parse_config_tolerant(text, revision="draft-2")
+cursor = result.source.get_position_at(text.index("\n"))
+context = result.get_context_at(cursor)
+assert result.diagnostics and len(result.document.children) == 2
+assert context is not None and context.argument_index == 0
+assert context.assignment_target == "tasks.nav.depends"
+next_field = result.get_context_at(result.source.get_position_at(len(text)))
+assert next_field is not None and next_field.call_span is None
+assert next_field.assignment_target == "tasks.nav.priority"
+```
+
+The unfinished call stops before the second definition. A colon that can
+still belong to a dictionary, slice, `with` or `except` clause stays inside
+its expression. Diagnostics follow the same continuation rules as strict
+parsing. The editor reports one primary failure per damaged declaration and
+at most 32 diagnostics per draft. Later declarations remain available even
+when the draft reaches that limit.
+
+Editor paths are normalized without following symbolic links. Without a
+`source_path`, the parser preserves `__dir__` and `__file__` inside f-string
+`using` and `import` targets for a later resolver. Ordinary definitions still
+require a path when they use these names.
+
+An unfinished name such as `tasks.nav.` is available as `assignment_target`
+before the user enters the colon. Masked definitions keep their original
+ranges and suppress diagnostic details. The source, tokens and syntax tree
+still contain the user's input. Keep them private.
+
+For execution, pass the finished source to `parse_config()` or use `load_config()`.
+Neither API accepts the editor result as a parsed document.
 
 ## Recommended layout
 

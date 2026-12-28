@@ -22,7 +22,12 @@ from lclang.lang.engine.lexer import TokenKind, scan_tokens
 
 @guard_failure(LclConfigError, ConfigurationErrorCode.E14_CONFIG_IMPORT_PARSING_NATIVE_FAILURE)
 def parse_import(
-    line: LogicalLine, leading: int, ordinal: int, origin: SourceOrigin
+    line: LogicalLine,
+    leading: int,
+    ordinal: int,
+    origin: SourceOrigin,
+    *,
+    defer_magic: bool = False,
 ) -> ConfigImport:
     """Parse a file target followed by ``as`` and a static qualified alias.
 
@@ -30,6 +35,7 @@ def parse_import(
     :param leading: Horizontal indentation before the import keyword.
     :param ordinal: Declaration position in the owning document.
     :param origin: Unchanged physical source origin.
+    :param defer_magic: Preserve pathless editor file identifiers in the target.
     :returns: Validated independent import declaration.
     :raises LclConfigSyntaxError: If target, alias, or delimiter syntax is invalid.
     """
@@ -69,6 +75,11 @@ def parse_import(
     alias = line.text[alias_start:].strip()
     validate_definition_name(alias, line, origin)
     target = parse_using(
-        replace(line, text=line.text[:boundary]), leading, ordinal, origin, keyword="import"
+        replace(line, text=line.text[:boundary]),
+        leading,
+        ordinal,
+        origin,
+        keyword="import",
+        defer_magic=defer_magic,
     )
     return ConfigImport(target.target, line.span, ordinal, alias, target.optional)
