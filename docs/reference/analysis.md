@@ -113,10 +113,15 @@ assert result.diagnostics == ()
 ```
 
 If several classes provide the same members, the receiver stays unknown
-until a call supplies more information. The analyzer checks the arguments
-against declared requirements. It also considers default expressions in
-the enclosing scope and combines types from different calls. It never
-evaluates a default or runs the function body.
+until a call supplies more information. A parameter must satisfy each
+declared requirement in its function body. For example, if one method
+accepts `int | None` and another requires `int`, the shared parameter
+must be an `int`. Passing `None` then produces a diagnostic at the call.
+Similarly, an integer cannot supply the `prev_bd` method. Passing one
+as `cal` leaves the calendar signature available to other callers.
+The analyzer also considers default expressions in the enclosing scope
+and combines types from different calls. It never evaluates a default
+or runs the function body.
 
 Configuration analysis considers calls throughout the document, including
 calls that precede the definition.

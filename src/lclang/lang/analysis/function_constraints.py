@@ -95,10 +95,14 @@ class FunctionConstraints:
                 receiver = state.scope.resolve_node(node.value)
                 if receiver and receiver.symbol_id in self.parameters:
                     members.setdefault(receiver.symbol_id, set()).add(node.name)
+                    if isinstance(node, LclAttribute):
+                        self.evidence[id(self.parameters[receiver.symbol_id])].allow_none = False
         if members:
             owners = index_member_owners(state.declarations)
             for key, names in members.items():
-                self.evidence[id(self.parameters[key])].receiver = infer_receiver(names, owners)
+                evidence = self.evidence[id(self.parameters[key])]
+                evidence.receiver = infer_receiver(names, owners)
+                evidence.members = frozenset(names)
 
     def get_function(self, node: LclAstNode) -> LclFunction | None:
         """Find an inline or named function by lexical identity.

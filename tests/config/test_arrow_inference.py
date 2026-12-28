@@ -166,6 +166,39 @@ def test_scoped_environment_lookup_propagates_across_forward_calls() -> None:
     assert fields["env.BUMP"].signatures[0].parameters[0].type == INTEGER
 
 
+def test_invalid_calendar_does_not_change_the_other_callers_result() -> None:
+    """Preserve the inferred contract across a good and a bad receiver."""
+    host = TypeEnvironment()
+    host.define_variable("day", date)
+    result = analyze_config(
+        "previous: (cal,d)->cal.prev_bd(d)\n"
+        "invalid: previous(1,day)\n"
+        "valid: previous(calendars.ALL_WEEKDAYS,day)",
+        environment=host.freeze(),
+    )
+    (issue,) = result.diagnostics
+    assert issue.code == "LCL152191" and issue.span and issue.span.start.line == 2
+    fields = {s.name: s.type for s in result.symbols if s.document_id is not None}
+    assert fields["valid"] == DATE and fields["invalid"] == UNKNOWN
+
+
+@pytest.mark.parametrize("forward", [False, True])
+def test_nested_forwarders_do_not_exhaust_the_recursive_budget(forward: bool) -> None:
+    """Acyclic forwarding functions need the same evidence in either source order."""
+    depth = 20
+    declarations = [f"f{i}: x->[f{i+1}(x)]" for i in range(depth)]
+    declarations.append(f"f{depth}: x->x")
+    if not forward:
+        declarations.reverse()
+    result = analyze_config("\n".join([*declarations, "answer: f0(1)"]))
+    assert not result.diagnostics
+    answer = next(s.type for s in result.symbols if s.name == "answer")
+    for _ in range(depth):
+        assert answer.name == "list"
+        answer = answer.args[0]
+    assert answer == INTEGER
+
+
 def test_long_forward_chain_and_many_calls_share_one_signature() -> None:
     """A long acyclic chain should not hit a fixed document-wide iteration limit."""
     depth = 200
