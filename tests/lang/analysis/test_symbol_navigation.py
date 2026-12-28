@@ -24,7 +24,7 @@ def build_expression_navigation(text: str, *, revision: str = "") -> SymbolNavig
     """Resolve lexical scopes and a host variable with no physical declaration."""
     root = parse_expression(text)
     environment = TypeEnvironment()
-    environment.define_variable("x", TypeDescriptor("named", name="int"))
+    environment.define_variable("x", TypeDescriptor("named", name="int"), description="Host input")
     source = scan_source_tokens(text, origin=root.span.origin, revision=revision)
     scope = index_expression(root, source=source, environment=environment.freeze())
     return build_navigation(scope.symbols, scope.references)
@@ -58,9 +58,13 @@ def test_same_spelling_resolves_to_the_correct_scope(
             assert navigation.find_definition_at(offsets[use]) is declaration
             assert navigation.find_references_of(offsets[use]) is references
     for use in external:
-        assert navigation.find_definition_at(offsets[use]) is None
+        host = navigation.find_definition_at(offsets[use])
+        assert host and host.document_id is None and host.span is None
+        assert host.name == "x" and host.description == "Host input"
+        assert host.type == TypeDescriptor("named", name="int")
         matches = navigation.find_references_of(offsets[use])
         assert [r.span.start.offset for r in matches] == [offsets[i] for i in external]
+        assert all(r.symbol_id == host.symbol_id for r in matches)
 
 
 def test_half_open_identifier_ranges_exclude_separators_and_unresolved_names() -> None:

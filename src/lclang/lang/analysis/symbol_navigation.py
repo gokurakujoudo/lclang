@@ -48,10 +48,15 @@ class SymbolNavigation:
 
         :param offset: Validated code-point offset in the selected revision.
         :param document_id: Source instance containing the occurrence.
-        :returns: Declaration with its actual source range, or None if unavailable.
+        :returns: The declaration, or None for unresolved names and implicit path prefixes.
+
+        Host declarations retain their names and types even when the host
+        supplies no source location.
         """
         symbol = self.find_symbol_at(offset, document_id=document_id)
-        return symbol if symbol is not None and symbol.span is not None else None
+        if symbol is None or symbol.document_id is None:
+            return symbol
+        return symbol if symbol.span is not None else None
 
     def find_references_of(self, offset: int, *, document_id: int = 0) -> tuple[Reference, ...]:
         """Find all uses of the exact symbol selected at the cursor.
