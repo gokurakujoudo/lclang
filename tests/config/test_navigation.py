@@ -107,4 +107,5 @@ def test_masked_host_metadata_is_private_even_through_an_alias() -> None:
     assert len(result.find_references_of(position(text.index("secret")))) == 1
     local = result.find_definition_at(position(text.rindex("secret")))
     assert local and local.symbol_id != hidden.symbol_id and local.kind == "parameter"
+    assert local.type.name == "int" and not result.diagnostics
     assert "private-" not in repr((result.symbols, result.expression_types, result.diagnostics))
