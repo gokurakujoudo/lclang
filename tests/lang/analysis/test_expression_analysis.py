@@ -10,6 +10,7 @@ from lclang.error import LclValidationError
 from lclang.lang import SourceName, SourceOrigin, SourcePosition, parse_expression_tolerant
 from lclang.lang.analysis import AnalysisOptions, analyze_expression
 from lclang.lang.analysis.inference_state import describe_type
+from lclang.lang.stdlib import get_standard_types
 from lclang.lang.types import (
     CallableSignature,
     MemberSpec,
@@ -17,6 +18,14 @@ from lclang.lang.types import (
     TypeDescriptor,
     TypeEnvironment,
 )
+
+
+def test_catalog_bindings_are_not_repeated_when_inherited_by_the_host() -> None:
+    """Keep one record when both inputs declare the same standard binding."""
+    standard = get_standard_types()
+    host = TypeEnvironment(base=standard)
+    result = analyze_expression("len", environment=host.freeze())
+    assert len(result.symbols) == len(standard.bindings)
 
 
 def test_queries_distinguish_empty_space_unknown_and_independent_occurrences() -> None:

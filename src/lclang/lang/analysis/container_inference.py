@@ -157,7 +157,7 @@ def infer_index(
         return None
     if value.name not in ("str", "bytes", "bytearray", "list", "tuple", "range", "Sequence"):
         return UNKNOWN
-    if isinstance(index, LclSlice):
+    if isinstance(index, LclSlice) or label == "slice":
         if value.name == "tuple":
             return make_generic("tuple", infer_item(value), make_named("Ellipsis"))
         return value

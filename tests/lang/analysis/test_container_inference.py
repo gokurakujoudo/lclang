@@ -57,6 +57,11 @@ def test_container_results(text: str, expected: str) -> None:
     [
         ("codes[0]", "int"),
         ("codes[0:1]", "list[int]"),
+        ("codes[window]", "list[int]"),
+        ("things[window]", "tuple[str, Ellipsis]"),
+        ("data[window]", "bytearray"),
+        ("codes[None:1:True]", "list[int]"),
+        ("opaque['x':]", "Unknown"),
         ('flags["enabled"]', "bool"),
         ("[x for x in choice]", "list[int | str]"),
         ("[x for x in opaque]", "list[Unknown]"),
@@ -69,6 +74,8 @@ def test_host_container_types(text: str, expected: str) -> None:
     """Read Python generic annotations from a snapshot alone."""
     environment = TypeEnvironment()
     environment.define_variable("codes", list[int])
+    environment.define_variable("window", slice)
+    environment.define_variable("data", bytearray)
     environment.define_variable("flags", dict[str, bool])
     environment.define_variable("choice", list[int] | list[str])
     environment.define_variable("things", tuple[str, ...])
@@ -86,3 +93,13 @@ def test_invalid_subscripts_point_to_the_key(text: str) -> None:
     (issue,) = result.diagnostics
     assert issue.code == "LCL153192" and issue.actual_type
     assert issue.span and issue.span.start.offset == text.rindex("[") + 1
+
+
+@pytest.mark.parametrize("text", ["[1]['a':]", "'s'[:1.5]", "(1,2)[::1.5]"])
+def test_invalid_slice_bounds(text: str) -> None:
+    """Locate the first incompatible bound within a sequence slice."""
+    result = analyze_expression(text)
+    assert result.expression_types[0].type.kind == "unknown"
+    (issue,) = result.diagnostics
+    assert issue.code == "LCL153192" and issue.actual_type in {"float", "str"}
+    assert issue.span and text[issue.span.start.offset : issue.span.end.offset] in {"'a'", "1.5"}

@@ -7,6 +7,7 @@ from lclang.error import LanguageErrorCode
 from lclang.lang.analysis.container_inference import infer_index
 from lclang.lang.analysis.inference_state import InferenceState
 from lclang.lang.analysis.member_resolution import expand_literals, resolve_member
+from lclang.lang.analysis.operator_inference import SEQUENCES, get_builtin_name
 from lclang.lang.analysis.symbols import Reference
 from lclang.lang.analysis.type_compatibility import NONE, UNKNOWN, make_union
 from lclang.lang.ast import (
@@ -14,6 +15,7 @@ from lclang.lang.ast import (
     LclName,
     LclRecordDisplay,
     LclSafeAttribute,
+    LclSlice,
     LclSubscript,
     LclTuple,
 )
@@ -103,6 +105,17 @@ def infer_subscription(state: InferenceState, node: LclSubscript) -> TypeDescrip
     key = state.read(node.index)
     results: list[TypeDescriptor] = []
     for value in expand_literals(state.read(node.value)):
+        if isinstance(node.index, LclSlice) and value.name in (*SEQUENCES, "range", "Sequence"):
+            for bound in node.index.children():
+                for item in expand_literals(state.read(bound)):
+                    if get_builtin_name(item) not in ("", "None", "bool", "int"):
+                        state.report(
+                            LanguageErrorCode.E53_INVALID_INDEX_TYPE,
+                            bound.span,
+                            "This slice bound is incompatible with the sequence.",
+                            actual=item,
+                        )
+                        return UNKNOWN
         for option in expand_literals(key):
             inferred = infer_index(value, option, node.index)
             if inferred is None:
