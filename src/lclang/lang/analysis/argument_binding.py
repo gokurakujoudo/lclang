@@ -86,6 +86,10 @@ def expand_positional(inputs: CallInputs, index: int, value: LclAstNode, infer: 
     :param value: Expression after the star.
     :param infer: Read the type of a child expression.
     """
+    if isinstance(value, LclConstant) and isinstance(value.value, (str, bytes)):
+        element = make_named("str" if isinstance(value.value, str) else "int")
+        inputs.positional.extend(SuppliedValue(index, value, element) for _ in value.value)
+        return
     if isinstance(value, (LclTuple, LclList)):
         for item in value.elements:
             if isinstance(item, LclStarred):

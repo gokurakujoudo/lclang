@@ -11,7 +11,7 @@ from lclang.lang.analysis.call_results import CallIssue, CallResolution
 from lclang.lang.analysis.inference_state import InferenceState, describe_type
 from lclang.lang.analysis.member_resolution import resolve_member
 from lclang.lang.analysis.overload_resolution import resolve_call
-from lclang.lang.analysis.type_compatibility import UNKNOWN, get_alternatives
+from lclang.lang.analysis.type_compatibility import UNKNOWN, get_alternatives, make_union
 from lclang.lang.ast import (
     LclAttribute,
     LclBinary,
@@ -21,7 +21,7 @@ from lclang.lang.ast import (
     LclSafeAttribute,
     LclUnary,
 )
-from lclang.lang.types import TypeDescriptor
+from lclang.lang.types import CallableSignature, TypeDescriptor
 
 # Unitless issue tags are emitted by binding and overload matching. Keep their
 # codes independent of the wording in the diagnostic.
@@ -99,14 +99,33 @@ def infer_call(state: InferenceState, node: LclCall) -> TypeDescriptor:
     targets = get_alternatives(state.read(callee))
     if any(t.kind in ("unknown", "typevar", "self", "class", "instance") for t in targets):
         return UNKNOWN
-    signatures = tuple(sig for t in targets for sig in t.signatures)
-    resolution = resolve_call(
-        node,
-        signatures,
-        state.read,
-        declarations=state.declarations,
-        strict_enums=state.options.strict_enums,
+    # Each possible function must accept the call. Its overloads, in
+    # contrast, offer alternative ways to bind that same function.
+    results = tuple(
+        resolve_call(
+            node,
+            target.signatures,
+            state.read,
+            declarations=state.declarations,
+            strict_enums=state.options.strict_enums,
+        )
+        for target in targets
     )
+    resolution = next((r for r in results if not r.matched_indices), results[0])
+    if len(results) > 1 and resolution.matched_indices:
+        indices: list[int] = []
+        signatures: list[CallableSignature] = []
+        for result in results:
+            indices.extend(len(signatures) + i for i in result.matched_indices)
+            signatures.extend(result.signatures)
+        resolution = replace(
+            resolution,
+            return_type=make_union(r.return_type for r in results),
+            signatures=tuple(signatures),
+            matched_indices=tuple(indices),
+            active_signature=None,
+            issues=next((r.issues for r in results if r.issues), ()),
+        )
     for issue in resolution.issues:
         report_issue(state, issue)
     if (

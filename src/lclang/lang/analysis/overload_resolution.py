@@ -183,7 +183,18 @@ def expand_choices(inputs: CallInputs) -> list[CallInputs]:
     :returns: Individual combinations or an empty list to retain the original result.
     """
     values = [v for v in inputs.positional if v is not None] + inputs.keywords
-    options = [get_alternatives(v.actual) for v in values]
+    options = [
+        tuple(
+            part
+            for t in get_alternatives(v.actual)
+            for part in (
+                tuple(TypeDescriptor("literal", literals=(literal,)) for literal in t.literals)
+                if t.kind == "literal"
+                else (t,)
+            )
+        )
+        for v in values
+    ]
     if not 1 < prod(len(o) for o in options) <= MAX_INPUT_CHOICES:
         return []
     choices: list[CallInputs] = []

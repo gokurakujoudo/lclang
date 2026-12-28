@@ -138,7 +138,13 @@ literal matching a published enum value produces a warning. Other strings
 still fail the check. Neither setting converts values.
 
 When several overloads fit equally well, the result keeps their possible
-return types. An unpacked value of unknown length can leave the number of
+return types. One function may offer a different overload for each
+argument type. The analyzer checks up to 64 combinations of union members
+and literal values, then falls back to checking the combined argument
+types. If a variable can hold several different functions, each possible
+function must accept the call.
+
+An unpacked value of unknown length can leave the number of
 arguments undecided. In that case the analyzer reports only conflicts it
 can establish. A bad item in a list can have its own diagnostic range.
 

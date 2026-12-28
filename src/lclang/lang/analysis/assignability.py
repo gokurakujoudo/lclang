@@ -102,6 +102,18 @@ class AssignmentContext:
             if any(accepts_type(actual, t) for t in options):
                 return ()
         elif accepts_type(actual, expected):
+            if isinstance(value, (LclList, LclSet, LclTuple, LclDict)):
+                # Aggregate types cannot distinguish a bare tuple from the
+                # empty display. Check compatible displays at their own spans.
+                nested: list[tuple[CallIssue, ...]] = []
+                for t in options:
+                    if not accepts_type(actual, t):
+                        continue
+                    issues = self.check_elements(value, t) if t.kind == "generic" else None
+                    if not issues:
+                        return ()
+                    nested.append(issues)
+                return min(nested, key=len, default=())
             return ()
         literal = get_literal_value(value)
         for option in options:
