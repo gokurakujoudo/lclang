@@ -1,19 +1,26 @@
 """Original token and layout ranges for a single source revision.
 
 Defines ``SourceTokens``, ``scan_source_tokens``, ``iter_field_tokens``,
-``iter_replacement_fields`` and ``restore_lexeme``.
+``iter_replacement_fields``, ``restore_lexeme``, ``scan_editable_tokens``,
+``iter_field_sources`` and ``iter_unfinished_fields``.
 """
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 
-from lclang.error import LanguageErrorCode, LclSyntaxError, LclValidationError
+from lclang.error import FStringScanError, LanguageErrorCode, LclSyntaxError, LclValidationError
 from lclang.error.operation_guard import guard_constructor, guard_failure
 from lclang.lang.common.source_index import SourceIndex
-from lclang.lang.common.source_location import SourceOrigin, SourceSnapshot, SourceSpan
+from lclang.lang.common.source_location import (
+    SourceOrigin,
+    SourcePosition,
+    SourceSnapshot,
+    SourceSpan,
+)
 from lclang.lang.engine.lexer.fstring_parts import FStringField, FStringValue
+from lclang.lang.engine.lexer.fstring_scanner import InternalFStringScanner
 from lclang.lang.engine.lexer.token import Token, TokenKind
-from lclang.lang.engine.lexer.token_scanner import InternalScanner
+from lclang.lang.engine.lexer.token_scanner import RECOVERY_LIMIT, InternalScanner
 
 
 @guard_constructor(LclValidationError, LanguageErrorCode.E11_TOKEN_SCANNING_NATIVE_FAILURE)
@@ -28,6 +35,7 @@ class SourceTokens:
     :param field_tokens: Tokens nested inside f-string expressions and format fields.
     :param comments: Comment ranges excluding the terminating newline.
     :param newlines: Physical line breaks, including those within multiline literals.
+    :param field_streams: Individual editor field streams with their own EOF markers.
     """
 
     origin: SourceOrigin
@@ -37,6 +45,7 @@ class SourceTokens:
     field_tokens: tuple[Token, ...] = field(repr=False)
     comments: tuple[SourceSpan, ...]
     newlines: tuple[SourceSpan, ...]
+    field_streams: tuple[tuple[Token, ...], ...] = field(default=(), repr=False)
 
 
 @guard_failure(LclSyntaxError, LanguageErrorCode.E11_TOKEN_SCANNING_NATIVE_FAILURE)
@@ -147,3 +156,114 @@ def iter_field_tokens(
             if child.kind not in (TokenKind.NEWLINE, TokenKind.EOF):
                 yield restore_lexeme(child, source)
                 yield from iter_field_tokens(child, source, snapshot, line_breaks)
+
+
+def iter_field_sources(tokens: tuple[Token, ...]) -> Iterator[tuple[int, str]]:
+    """Find the exact contents of complete replacement fields.
+
+    :param tokens: Significant tokens from one lexical level.
+    :returns: Absolute source offsets and the corresponding expression text.
+    """
+    for token in tokens:
+        if isinstance(token.value, FStringValue):
+            quote = next(i for i, char in enumerate(token.lexeme) if char in "'\"")
+            for field in iter_replacement_fields(token.value):
+                yield token.span.start.offset + quote + (
+                    field.expression_offset or 0
+                ), field.expression
+
+
+def iter_unfinished_fields(
+    errors: list[LclSyntaxError], text: str, base: int
+) -> Iterator[tuple[int, str]]:
+    """Recover the open field while the user is still typing an f-string.
+
+    :param errors: Failures produced by scanning this fragment.
+    :param text: Same-width fragment supplied to the scanner.
+    :param base: Offset of the fragment in the full source.
+    :returns: Field expression starts and their available input.
+    """
+    for error in errors:
+        cause = error.__cause__
+        if error.span is None or cause is None or not isinstance(cause.__cause__, FStringScanError):
+            continue
+        start = error.span.start.offset
+        fragment = text[start - base : error.span.end.offset - base]
+        quote = next(i for i, char in enumerate(fragment) if char in "'\"")
+        scanner = InternalFStringScanner(fragment, quote, raw="r" in fragment[:quote].lower())
+        try:
+            scanner.scan()
+        except FStringScanError:
+            for closer, opening in reversed(scanner.openings):
+                if closer is TokenKind.RBRACE:
+                    yield start + opening + 1, fragment[opening + 1 :]
+                    break
+
+
+def scan_editable_tokens(
+    text: str, source: SourceIndex, origin: SourceOrigin, start: SourcePosition, revision: str
+) -> tuple[SourceTokens, Token, list[LclSyntaxError], list[list[LclSyntaxError]]]:
+    """Collect recoverable tokens and nested fields in document coordinates.
+
+    :param text: Expression fragment, optionally masked without changing its length.
+    :param source: Index of the complete original document.
+    :param origin: Source identity shared by all tokens.
+    :param start: Physical location of fragment offset zero.
+    :param revision: Document version supplied by the caller.
+    :returns: Tokens and layout, the final sentinel, outer failures and failures per field.
+    """
+    comments: list[SourceSpan] = []
+    newlines: list[SourceSpan] = []
+    snapshot = SourceSnapshot(source.text, source.get_position_at(0))
+    errors: list[LclSyntaxError] = []
+    scanner = InternalScanner(
+        text,
+        origin,
+        base_offset=start.offset,
+        line=start.line,
+        column=start.column,
+        snapshot=snapshot,
+        comments=comments,
+        newlines=newlines,
+    )
+    scanned = scanner.scan_recovering(errors)
+    tokens = tuple(
+        restore_lexeme(token, source)
+        for token in scanned
+        if token.kind not in (TokenKind.NEWLINE, TokenKind.EOF)
+    )
+    streams: list[tuple[Token, ...]] = []
+    rejected: list[list[LclSyntaxError]] = []
+    pending = list(iter_field_sources(tokens))
+    pending.extend(iter_unfinished_fields(errors, text, start.offset))
+    for offset, expression in pending:
+        point = source.get_position_at(offset)
+        field_errors: list[LclSyntaxError] = []
+        nested = InternalScanner(
+            expression,
+            origin,
+            base_offset=offset,
+            line=point.line,
+            column=point.column,
+            snapshot=snapshot,
+        )
+        stream = tuple(
+            restore_lexeme(token, source)
+            for token in nested.scan_recovering(field_errors)
+            if token.kind is not TokenKind.NEWLINE
+        )
+        streams.append(stream)
+        rejected.append(field_errors)
+        pending.extend(iter_field_sources(stream))
+        if len(streams) < RECOVERY_LIMIT:
+            pending.extend(iter_unfinished_fields(field_errors, expression, offset))
+    fields = tuple(
+        sorted(
+            (token for stream in streams for token in stream[:-1]),
+            key=lambda t: t.span.start.offset,
+        )
+    )
+    result = SourceTokens(
+        origin, revision, source, tokens, fields, tuple(comments), tuple(newlines), tuple(streams)
+    )
+    return result, scanned[-1], errors, rejected
