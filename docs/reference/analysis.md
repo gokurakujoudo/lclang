@@ -95,6 +95,77 @@ preserves `None` as a possibility, while `??` replaces only the null
 alternative. Unknown operands and opaque classes can limit inference.
 The presence of a type does not guarantee that evaluation will succeed.
 
+## Infer arrow functions
+
+An arrow's body can identify the types of its parameters even before the
+first call. In the standard catalog, only `BDCalendar` declares `prev_bd`.
+Its signature tells the analyzer that `day` and the result have type `date`.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.lang.analysis import analyze_expression
+
+result = analyze_expression("(cal, day) -> cal.prev_bd(day)")
+signature, = result.expression_types[0].type.signatures
+assert [p.type.name for p in signature.parameters] == ["BDCalendar", "date"]
+assert signature.return_type.name == "date"
+assert result.diagnostics == ()
+```
+
+If several classes provide the same members, the receiver stays unknown
+until a call supplies more information. A parameter must satisfy each
+declared requirement in its function body. For example, if one method
+accepts `int | None` and another requires `int`, the shared parameter
+must be an `int`. Passing `None` then produces a diagnostic at the call.
+An integer cannot supply the `prev_bd` method, even if several calendar
+classes declare it. The analyzer reports the integer at the call site and
+uses compatible arguments to infer the receiver. A wrapper that forwards
+its parameter to another arrow inherits that member requirement. Without
+a compatible argument or a unique class, the receiver stays unknown.
+
+When an imported source is still unresolved, an arrow keeps references
+to its missing fields open. For example, `rates?.price` has an unknown
+type both inside and outside the arrow until the source is available.
+
+The analyzer also considers default expressions in the enclosing scope
+and combines types from different calls. It never evaluates a default
+or runs the function body.
+
+Configuration analysis considers calls throughout the document, including
+calls that precede the definition.
+
+<!-- lclang-doc-exec -->
+```python
+from datetime import date
+
+from lclang.config import analyze_config
+from lclang.lang.types import TypeEnvironment
+
+types = TypeEnvironment()
+types.define_variable("business_day", date)
+result = analyze_config(
+    'tasks.nav.argv: demo("nav", "UK", business_day)\n'
+    'demo: (name, book, day) -> ["python", name, book, f"{day}"]',
+    environment=types.freeze(),
+)
+demo = next(symbol for symbol in result.symbols if symbol.name == "demo")
+signature, = demo.type.signatures
+assert [p.type.name for p in signature.parameters] == ["str", "str", "date"]
+assert signature.return_type.name == "list"
+assert signature.return_type.args[0].name == "str"
+assert result.diagnostics == ()
+```
+
+`demo` formats its date argument as text, so every list element has type
+`str`. When calls supply several types for an unconstrained parameter, the
+analyzer can keep a union. For simple functions such as `x -> x` and
+`x -> [x]`, it can preserve the input and result relationship with a type
+variable and specialize the result at each call.
+
+A recursive function can have an unknown return type. If a type keeps
+growing or changing beyond the local inference budget, the analyzer emits
+warning [`LCL154591`](errors.md) and continues checking independent expressions.
+
 ## Calls and operators
 
 Declare a signature for each callable the expression may use. The analyzer

@@ -145,6 +145,7 @@ CAUSE_OVERRIDES = {
     "15244": "Argument binding",
     "15319": "Unsupported operand type",
     "15439": "Insufficient type evidence",
+    "15459": "Type inference budget",
     "53591": "Combined workflow failures",
     "44197": "Combined CLI Frame cleanup failures",
     "45191": "Combined command failures",

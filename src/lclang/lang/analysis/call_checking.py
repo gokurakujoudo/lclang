@@ -1,6 +1,6 @@
 """Call diagnostics and return types for declared functions, methods and operators.
 
-Defines ``infer_call``, ``infer_environment_lookup``, ``report_issue`` and
+Defines ``infer_call``, ``infer_environment_lookup``, ``check_receiver``, ``report_issue`` and
 ``infer_host_operation``.
 """
 
@@ -13,6 +13,7 @@ from lclang.lang.analysis.member_resolution import resolve_member
 from lclang.lang.analysis.overload_resolution import resolve_call
 from lclang.lang.analysis.type_compatibility import UNKNOWN, get_alternatives, make_union
 from lclang.lang.ast import (
+    LclAstNode,
     LclAttribute,
     LclBinary,
     LclCall,
@@ -88,6 +89,30 @@ def infer_environment_lookup(
     return resolution.return_type
 
 
+def check_receiver(
+    state: InferenceState,
+    target: TypeDescriptor,
+    index: int,
+    name: str,
+    value: LclAstNode,
+    actual: TypeDescriptor,
+) -> CallIssue | None:
+    """Check a required member when no unique receiver type could be inferred.
+
+    :param state: Constraints retained by the arrow solver.
+    :param target: The callable descriptor of this arrow occurrence.
+    :param index: Position in the declared parameter list.
+    :param name: Parameter name for the diagnostic.
+    :param value: Supplied argument or default expression.
+    :param actual: Observed type without evaluating the expression.
+    :returns: A mismatch only for a known incompatible receiver.
+    """
+    evidence = state.receiver_checks.get((id(target), index))
+    if evidence and not evidence.supports_members(actual):
+        return CallIssue("argument_type_mismatch", value, name, actual=actual)
+    return None
+
+
 def infer_call(state: InferenceState, node: LclCall) -> TypeDescriptor:
     """Bind one call and record evidence for editor queries.
 
@@ -96,7 +121,8 @@ def infer_call(state: InferenceState, node: LclCall) -> TypeDescriptor:
     :returns: Specialized result without invoking the function.
     """
     callee = node.function
-    targets = get_alternatives(state.read(callee))
+    callable_type = state.read(callee)
+    targets = get_alternatives(callable_type)
     if any(t.kind in ("unknown", "typevar", "self", "class", "instance") for t in targets):
         return UNKNOWN
     # Each possible function must accept the call. Its overloads, in
@@ -125,6 +151,21 @@ def infer_call(state: InferenceState, node: LclCall) -> TypeDescriptor:
             matched_indices=tuple(indices),
             active_signature=None,
             issues=next((r.issues for r in results if r.issues), ()),
+        )
+    missing: list[CallIssue] = []
+    for arg in resolution.arguments:
+        problem = check_receiver(
+            state, callable_type, arg.parameter_index, arg.parameter.name, arg.value, arg.actual
+        )
+        if problem:
+            missing.append(problem)
+    if missing:
+        resolution = replace(
+            resolution,
+            return_type=UNKNOWN,
+            matched_indices=(),
+            active_signature=None,
+            issues=(*resolution.issues, *missing),
         )
     for issue in resolution.issues:
         report_issue(state, issue)
