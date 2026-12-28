@@ -130,7 +130,7 @@ def test_missing_names_and_unresolved_imports_have_distinct_diagnostics() -> Non
         "b: rates.spelling\n"
         "c: unknown\n"
     )
-    result = analyze_config(text)
+    result = analyze_config(text, source_path="root.lclcfg")
     assert [issue.code for issue in result.diagnostics] == [
         ConfigurationErrorCode.E42_UNRESOLVED_TARGET,
         LanguageErrorCode.E51_UNKNOWN_SYMBOL,
