@@ -1,12 +1,13 @@
 """Check static configuration diagnostics, selected names and snapshot reuse."""
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from enum import StrEnum
 from pathlib import Path
 from typing import cast
 
 import pytest
-from lclang.lang.analysis import AnalysisOptions
 
 from lclang.config import (
     ConfigAnalysisResult,
@@ -17,6 +18,7 @@ from lclang.config import (
 )
 from lclang.error import ConfigurationErrorCode, LanguageErrorCode, LclValidationError
 from lclang.lang import parse_expression_tolerant
+from lclang.lang.analysis import AnalysisOptions
 from lclang.lang.types import TypeDescriptor, TypeEnvironment
 
 
@@ -76,6 +78,51 @@ def test_check_effective_types_and_highlight_an_offending_list_element() -> None
     assert "tasks.nav.argv" in first.message and "list[str]" in first.message
     assert get_type(result, "tasks.nav.depends").name == "TaskDependency"
     assert result.get_type_at(first.span.start) == TypeDescriptor("named", name="int")
+
+
+def test_dependency_methods_and_enum_fields_are_checked_without_host_calls() -> None:
+    """Keep a task state's identity through a method call and a forward reference."""
+
+    class TaskState(StrEnum):
+        SUCCESS = "Success"
+
+    class StateGroup(StrEnum):
+        SUCCESS = "SuccessGroup"
+
+    class TaskDependency:
+        pass
+
+    class TaskReference:
+        def require(self, required: TaskState | StateGroup | list[TaskState]) -> TaskDependency:
+            raise AssertionError("No dependency may be created.")
+
+    class Dependencies:
+        def task(self, name: str) -> TaskReference:
+            raise AssertionError("No task may be looked up.")
+
+    env = TypeEnvironment()
+    env.define_enum("TaskState", TaskState)
+    env.define_enum("StateGroup", StateGroup)
+    env.define_class(TaskReference)
+    env.define_class(TaskDependency)
+    env.define_namespace("dep", Dependencies)
+    schema = ConfigSchema()
+    schema.define_field("tasks.*.depends", TaskDependency | None)
+    schema.define_field("tasks.*.state", TaskState)
+    text = (
+        'tasks.nav.depends: dep.task("prices").require(group)\n'
+        'tasks.fx.depends: dep.task("prices").require("Success")\n'
+        "tasks.nav.state: TaskState.SUCCESS\n"
+        "tasks.fx.state: group\n"
+        "group: StateGroup.SUCCESS\n"
+    )
+    result = analyze_config(text, environment=env.freeze(), schema=schema)
+    assert get_type(result, "tasks.nav.depends").name == "TaskDependency"
+    call, field = result.diagnostics
+    assert call.code == LanguageErrorCode.E52_ARGUMENT_TYPE_MISMATCH
+    assert call.span and text[call.span.start.offset : call.span.end.offset] == '"Success"'
+    assert field.code == ConfigurationErrorCode.E41_FIELD_TYPE_MISMATCH
+    assert (field.expected_type, field.actual_type) == ("TaskState", "StateGroup")
 
 
 def test_forward_dotted_paths_cycles_and_overrides_share_one_scope() -> None:
@@ -186,11 +233,12 @@ def test_existing_snapshot_requires_consistent_identity_and_configuration_kind()
         .syntax
         is syntax
     )
-    for invalid in (
+    incompatible: tuple[Callable[[], ConfigAnalysisResult], ...] = (
         lambda: analyze_config(syntax, revision="r2"),
         lambda: analyze_config(syntax, source_name="other"),
         lambda: analyze_config(syntax, source_path="other.lclcfg"),
-    ):
+    )
+    for invalid in incompatible:
         with pytest.raises(LclValidationError) as mismatch:
             invalid()
         assert mismatch.value.code == LanguageErrorCode.E56_CONFLICTING_DOCUMENT_METADATA
@@ -218,6 +266,14 @@ def test_scoped_environment_forward_lookups_follow_the_definition_order() -> Non
     assert get_type(result, "other").kind == "union"
     assert get_type(result, "dynamic").kind == "unknown"
     assert get_type(result, "fields").name == "list"
+
+
+def test_environment_calls_still_require_a_name_with_a_scoped_override() -> None:
+    """Do not treat the supplied default as the name of a later override."""
+    result = analyze_config('port: env.get(default="PORT")\nenv.PORT: 80')
+    (issue,) = result.diagnostics
+    assert issue.code == LanguageErrorCode.E52_NO_MATCHING_OVERLOAD
+    assert get_type(result, "port").kind == "unknown"
 
 
 def test_incomplete_replacement_keeps_its_mask_and_shadows_an_earlier_rule() -> None:

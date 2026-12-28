@@ -9,7 +9,8 @@ from typing import cast
 
 import pytest
 
-from lclang.config.analysis.config_schema import ConfigField, ConfigSchema, get_registered_fields
+from lclang.config import ConfigField, ConfigSchema
+from lclang.config.analysis.config_schema import get_registered_fields
 from lclang.error import ConfigurationErrorCode, DataModelErrorCode, LclValidationError
 from lclang.lang.types import TypeDescriptor
 

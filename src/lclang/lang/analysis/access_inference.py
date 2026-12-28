@@ -32,6 +32,8 @@ def infer_access(
     :param node: Name or access to resolve.
     :returns: Binding type or result of member or index lookup.
     """
+    if id(node) in state.deferred_accesses:
+        return UNKNOWN
     symbol = state.scope.resolve_node(node)
     if symbol is not None:
         return state.symbols[symbol.symbol_id].type

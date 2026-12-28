@@ -4,8 +4,8 @@ from typing import cast
 
 import pytest
 
-from lclang.config.analysis.import_resolution import ImportSite, collect_imports
-from lclang.config.document_parser import parse_config
+from lclang.config import ImportResolution, ImportSite, parse_config
+from lclang.config.analysis.import_resolution import collect_imports
 from lclang.config.expression_adapter import scan_config_tokens
 from lclang.error import ConfigurationErrorCode, LclValidationError
 
@@ -22,6 +22,7 @@ def test_unresolved_targets_keep_each_keyword_offset_and_parent_chain() -> None:
     chain = (("root.lclcfg", "r1", 12),)
     imports, issues = collect_imports(doc, source, document_id=4, chain=chain)
     using, alias = imports
+    assert isinstance(using, ImportResolution) and isinstance(alias, ImportResolution)
     assert using.site == ImportSite("editor", "r2", text.index("using?"), chain=chain)
     assert alias.site == ImportSite("editor", "r2", text.index("import"), chain=chain)
     assert using.kind == "using" and using.optional and using.alias is None

@@ -50,6 +50,7 @@ class InferenceState:
         self.options = options
         self.declarations = declarations
         self.document_id = scope.document.document_id
+        self.deferred_accesses: set[int] = set()
         self.symbols = list(scope.symbols)
         self.references = dict(scope.node_references)
         self.member_ids: dict[tuple[str, str], int] = {}
