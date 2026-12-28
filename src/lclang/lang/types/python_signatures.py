@@ -11,7 +11,7 @@ from typing import Any, cast, get_overloads
 
 from lclang.error.native_wrap import is_ordinary_failure
 from lclang.lang.types.callable_signature import CallableSignature, ParameterSpec
-from lclang.lang.types.python_annotations import AnnotationReader, read_hints
+from lclang.lang.types.python_annotations import AnnotationReader, has_forward_hint, read_hints
 from lclang.lang.types.type_descriptor import TypeDescriptor
 
 
@@ -103,7 +103,8 @@ def read_signature(
     shape = signature(function, annotation_format=Format.FORWARDREF, follow_wrapped=False)
     hints = {name: p.annotation for name, p in shape.parameters.items()}
     hints["return"] = shape.return_annotation
-    hints.update(read_hints(reader, function, owner))
+    if any(has_forward_hint(value) for value in hints.values()):
+        hints.update(read_hints(reader, function, owner))
     parameters = read_parameters(reader, shape, hints, bound)
     result = owner if constructor else hints["return"]
     return CallableSignature(parameters, reader.read_type(result, result=True))

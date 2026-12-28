@@ -1,5 +1,6 @@
 """Named annotations, bound methods and unusual host descriptors."""
 
+from collections.abc import Callable
 from datetime import date
 from enum import EnumType, StrEnum
 from typing import Any, Self, cast, overload
@@ -26,6 +27,14 @@ def test_forward_names_inside_generic_arguments_and_overloads() -> None:
 
     env = TypeEnvironment()
     env.define_class(Host)
+
+    def check(fn: Callable[[State], bool]) -> None:
+        raise AssertionError
+
+    check.__annotations__ = {"fn": Callable[["State"], bool], "return": None}  # noqa: UP037
+    env.define_function("check", check)
+    param = env.freeze().bindings["check"].type.signatures[0].parameters[0]
+    assert param.type.signatures[0].parameters[0].type.name == "State"
     signature = env.freeze().declarations["Host"].members[0].type.signatures[0]
     assert signature.parameters[0].type.args[0] == TypeDescriptor("enum", name="State")
     assert signature.return_type.args[1] == TypeDescriptor("instance", name="Host")
@@ -119,3 +128,28 @@ def test_primitive_class_object_is_distinct_from_an_instance() -> None:
     assert bindings["factory"].type == TypeDescriptor(
         "generic", name="type", args=[bindings["day"].type]
     )
+
+
+def test_real_classes_bypass_custom_class_properties_during_registration() -> None:
+    """Even a metaclass defining __class__ cannot observe simple type extraction."""
+    seen: list[str] = []
+
+    def observe(cls: type) -> type:
+        seen.append("read")
+        raise RuntimeError
+
+    def identity(value: object) -> object:
+        raise AssertionError
+
+    owner = type("Meta", (type,), {"__class__": property(observe)})("Owner", (), {})
+    identity.__annotations__ = {"value": owner, "return": owner}
+    env = TypeEnvironment()
+    env.define_class(owner)
+    env.define_variable("item", owner)
+    env.define_constant("origin", owner)
+    env.define_function("select_item", identity)
+    snapshot = env.freeze()
+    shape = snapshot.bindings["select_item"].type.signatures[0]
+    assert shape.return_type == shape.parameters[0].type == snapshot.bindings["item"].type
+    assert shape.return_type == snapshot.bindings["origin"].type
+    assert seen == []

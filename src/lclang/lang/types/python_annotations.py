@@ -1,6 +1,7 @@
 """Translate trusted Python annotations into detached host type descriptors.
 
-Defines ``AnnotationReader``, ``read_hints``, ``read_class_name`` and ``is_annotation``.
+Defines ``AnnotationReader``, ``read_hints``, ``read_class_name``, ``has_forward_hint``
+and ``is_annotation``.
 """
 
 from annotationlib import Format, ForwardRef
@@ -82,6 +83,21 @@ def is_annotation(value: object) -> bool:
     )
 
 
+def has_forward_hint(value: object) -> bool:
+    """Detect postponed hints without inspecting a host class or instance.
+
+    :param value: One annotation or a list of Callable parameters.
+    :returns: Whether a nested reference requires Python's hint resolution.
+    """
+    if type(value) is list:
+        return any(has_forward_hint(v) for v in cast(list[object], value))
+    if type(value) in (str, ForwardRef):
+        return True
+    if issubclass(type(value), type) or not is_annotation(value):
+        return False
+    return any(has_forward_hint(v) for v in get_args(value))
+
+
 @dataclass(slots=True)
 class AnnotationReader:
     """Collect nominal references and missing hints for one registration.
@@ -122,7 +138,9 @@ class AnnotationReader:
             return TypeDescriptor("named", name="Ellipsis")
         if annotation is Signature.empty or annotation is Any:
             return self.mark_unknown()
-        if isinstance(annotation, TypeVar):
+        if issubclass(type(annotation), type):
+            return self.read_class(cast(type, annotation))
+        if type(annotation) is TypeVar:
             return TypeDescriptor("typevar", name=annotation.__name__)
         origin = get_origin(annotation)
         args = get_args(annotation)
@@ -148,8 +166,6 @@ class AnnotationReader:
                 name=read_class_name(cast(Any, origin)),
                 args=tuple(self.read_type(a) for a in args),
             )
-        if isinstance(annotation, type):
-            return self.read_class(annotation)
         return self.mark_unknown()
 
     def read_class(self, cls: type, *, as_class: bool = False) -> TypeDescriptor:
