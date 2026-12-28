@@ -313,7 +313,9 @@ For a configuration draft, use
 [`analyze_config()`](docs/reference/configuration.md#check-field-types-before-loading)
 with a `ConfigSchema` to check the final value of each field. Supply
 [`ConfigSources`](docs/reference/configuration.md#analyze-a-set-of-source-files)
-to include unsaved revisions of other files.
+to include unsaved revisions of other files. For paths that depend on business
+data, [select a target](docs/reference/configuration.md#select-a-dynamic-target)
+for each import or include.
 
 lclang can explain calculated configuration instead of treating it as a black
 box.

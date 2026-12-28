@@ -145,8 +145,8 @@ def analyze_config(
     catalog = snapshot_sources(sources)
     syntax = select_config(text, source_name, source_path, revision)
     path = syntax.origin.path
-    if path is not None and path in catalog:
-        supplied = catalog[path]
+    if path is not None and path in catalog.documents:
+        supplied = catalog.documents[path]
         if (
             supplied is None
             or supplied.text != syntax.source.text

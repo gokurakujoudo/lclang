@@ -16,14 +16,14 @@ from lclang.error import LclValidationError
 def test_detached_catalog_and_conflicting_registration() -> None:
     """An absent key, a confirmed absence and empty text are different states."""
     sources = ConfigSources()
-    assert not snapshot_sources(None)
-    first = snapshot_sources(sources)
+    assert not snapshot_sources(None).documents
+    first = snapshot_sources(sources).documents
     sources.define_source("blank.lclcfg", "", source_name="Draft", revision="v1")
     sources.define_source(Path("temp/../blank.lclcfg"), "", source_name="Draft", revision="v1")
     sources.mark_missing("missing.lclcfg")
     sources.mark_missing(Path("missing.lclcfg"))
     assert not first
-    snapshot = snapshot_sources(sources)
+    snapshot = snapshot_sources(sources).documents
     blank = snapshot[Path("blank.lclcfg").absolute()]
     assert blank and blank.text == "" and blank.revision == "v1"
     assert snapshot[Path("missing.lclcfg").absolute()] is None

@@ -80,6 +80,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
   applies exact and wildcard `ConfigSchema` rules and records unresolved directives.
 - `ConfigSources` supplies unsaved files for static imports and includes, with
   separate source locations for each introduction and no filesystem reads.
+- `ConfigSources.map_target` resolves dynamic paths by source revision, offset
+  and parent introductions without evaluating configuration expressions.
 - UTF-8 `.lclcfg` documents with version declarations, definitions, comments,
   source origins, and sticky masked-key declarations.
 - Multiline definitions with automatic continuation inside delimiters and
