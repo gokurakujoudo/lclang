@@ -63,6 +63,7 @@ SUBSYSTEMS = {
     "85": "Masking",
     "86": "Records",
     "87": "Versions",
+    "88": "Static types",
     "91": "Manifests",
     "92": "JSON",
     "93": "Iterables",

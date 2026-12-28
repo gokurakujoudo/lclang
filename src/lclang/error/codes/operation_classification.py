@@ -92,6 +92,7 @@ OPERATIONS = {
     "851": "Masking",
     "842": "Namespace names",
     "861": "Records",
+    "881": "Declare host types",
     "243": "Model",
     "241": "Tracing",
     "242": "Ordering",

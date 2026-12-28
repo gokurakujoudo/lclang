@@ -4,6 +4,8 @@
   precedence, immutable records, functions, comprehensions, and control expressions.
 - [Runtime API](runtime.md): evaluation, Modules, Frames, presets, dependencies,
   inspection, limits, lifecycle, and public import layers.
+- [Host type declarations](host-types.md) explains how to describe bindings,
+  members and call signatures before runtime values are available.
 - [Configuration format and API](configuration.md): `.lclcfg` grammar, sources,
   includes, precedence, origins, diagnostics, and runtime conversion.
 - [Standard and workflow utilities](utilities.md): builtin inventory, standard

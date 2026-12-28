@@ -13,6 +13,7 @@ src/lclang/
   lang/            preferred parsing and Module/Frame construction APIs
     common/        identifiers, source locations, records, grammar version and markers
     ast/           immutable node families and visitor contracts
+    types/         host declarations, signatures and frozen snapshots
     engine/
       lexer/       tokens, string scanning and f-string scanning
       parser/      Pratt core, displays, comprehensions and special forms
@@ -70,6 +71,7 @@ tests/
   lang/            public language facade contracts
     common/        identifiers, source locations, records and grammar-version contracts
     ast/           node, visitor and round-trip contracts
+    types/         type descriptions, registration and snapshot isolation
     engine/        lexer/parser/printer/evaluator behaviour
     runtime/       module and preset behaviour
       frame/       cache, concurrency, lifecycle and inspection behaviour
