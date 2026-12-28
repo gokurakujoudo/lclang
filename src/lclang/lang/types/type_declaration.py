@@ -13,6 +13,7 @@ from lclang.lang.common.binding_names import validate_qualified_name
 from lclang.lang.common.source_location import SourceSpan
 from lclang.lang.types.declaration_validation import (
     Scalar,
+    detach_location,
     freeze_sequence,
     require_declaration,
     validate_label,
@@ -63,8 +64,7 @@ class MemberSpec:
             and self.kind in MEMBER_KINDS
             and type(self.name) is str
             and type(self.description) is str
-            and type(self.type) is TypeDescriptor
-            and isinstance(self.span, SourceSpan | None),
+            and type(self.type) is TypeDescriptor,
             "invalid member metadata",
         )
         require_declaration(
@@ -80,6 +80,7 @@ class MemberSpec:
             "only enum members can publish a value",
         )
         validate_scalar(self.public_value)
+        object.__setattr__(self, "span", detach_location(self.span))
 
 
 @guard_constructor(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
@@ -108,11 +109,10 @@ class TypeDeclaration:
         """Detach member and parameter lists and check local name uniqueness."""
         validate_label(self.name, self.description)
         require_declaration(
-            type(self.kind) is str
-            and self.kind in ("class", "enum", "namespace")
-            and isinstance(self.span, SourceSpan | None),
-            "invalid declaration kind or location",
+            type(self.kind) is str and self.kind in ("class", "enum", "namespace"),
+            "invalid declaration kind",
         )
+        object.__setattr__(self, "span", detach_location(self.span))
         members = freeze_sequence(self.members, MemberSpec)
         parameters = freeze_sequence(self.type_parameters, TypeDescriptor)
         validate_unique_names(m.name for m in members)
@@ -162,10 +162,10 @@ class TypeBinding:
         require_declaration(
             type(self.kind) is str
             and type(self.type) is TypeDescriptor
-            and type(self.masked) is bool
-            and isinstance(self.span, SourceSpan | None),
+            and type(self.masked) is bool,
             "invalid binding fields",
         )
+        object.__setattr__(self, "span", detach_location(self.span))
         required = {
             "function": "callable",
             "class": "class",

@@ -30,7 +30,7 @@ class TypeEnvironment:
         :param base: Catalog to extend without mutating it.
         :raises LclValidationError: If the input is not a snapshot.
         """
-        require_declaration(isinstance(base, TypeSnapshot | None), "expected a type snapshot")
+        require_declaration(base is None or type(base) is TypeSnapshot, "expected a type snapshot")
         self._base = base or TypeSnapshot({}, {})
         self._declarations: dict[str, TypeDeclaration] = {}
         self._bindings: dict[str, TypeBinding] = {}
@@ -187,6 +187,7 @@ class TypeEnvironment:
         """Overlay local records on the base and copy both tables.
 
         :returns: A read-only snapshot independent of later registrations.
+        :raises LclValidationError: If a reference has no matching declaration.
         """
         return TypeSnapshot(
             {**self._base.declarations, **self._declarations},

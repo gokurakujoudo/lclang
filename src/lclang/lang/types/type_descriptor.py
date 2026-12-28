@@ -80,11 +80,16 @@ class TypeDescriptor:
         )
         for value in literals:
             validate_scalar(value)
-        signatures = freeze_sequence(self.signatures, CallableSignature)
+        signatures = freeze_sequence(
+            self.signatures, CallableSignature, DataModelErrorCode.E81_INVALID_SIGNATURE
+        )
         require_declaration(
-            bool(signatures) == (self.kind == "callable"),
+            self.kind != "callable" or bool(signatures),
             "a callable requires at least one signature",
             DataModelErrorCode.E81_INVALID_SIGNATURE,
+        )
+        require_declaration(
+            self.kind == "callable" or not signatures, "only a callable can declare signatures"
         )
         object.__setattr__(self, "args", args)
         object.__setattr__(self, "literals", literals)

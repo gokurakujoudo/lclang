@@ -1,6 +1,6 @@
 """Immutable copies of host type catalogs.
 
-Defines ``TypeSnapshot`` and ``freeze_catalog``.
+Defines ``TypeSnapshot``, ``freeze_catalog`` and ``validate_references``.
 """
 
 from collections.abc import Mapping
@@ -12,6 +12,36 @@ from lclang.error.operation_guard import guard_constructor
 from lclang.lang.common.binding_names import validate_real_conflicts
 from lclang.lang.types.declaration_validation import require_declaration
 from lclang.lang.types.type_declaration import TypeBinding, TypeDeclaration
+
+
+def validate_references(
+    declarations: Mapping[str, TypeDeclaration], bindings: Mapping[str, TypeBinding]
+) -> None:
+    """Check inline shapes once without expanding recursive declarations.
+
+    :param declarations: Final declarations after applying overrides.
+    :param bindings: Final visible bindings, including inherited names.
+    :raises LclValidationError: If a named target is missing or incompatible.
+    """
+    pending = [binding.type for binding in bindings.values()]
+    pending.extend(m.type for d in declarations.values() for m in d.members)
+    seen: set[int] = set()
+    while pending:
+        item = pending.pop()
+        if id(item) in seen:
+            continue
+        seen.add(id(item))
+        if item.kind in ("instance", "class", "enum", "namespace"):
+            expected = "class" if item.kind == "instance" else item.kind
+            target = declarations.get(str(item.name))
+            require_declaration(
+                target is not None and target.kind == expected,
+                "type reference requires a matching declaration",
+            )
+        pending.extend(item.args)
+        for signature in item.signatures:
+            pending.append(signature.return_type)
+            pending.extend(p.type for p in signature.parameters)
 
 
 def freeze_catalog[T: (TypeDeclaration, TypeBinding)](
@@ -51,3 +81,4 @@ class TypeSnapshot:
         object.__setattr__(self, "declarations", freeze_catalog(self.declarations, TypeDeclaration))
         object.__setattr__(self, "bindings", freeze_catalog(self.bindings, TypeBinding))
         validate_real_conflicts(self.bindings)
+        validate_references(self.declarations, self.bindings)

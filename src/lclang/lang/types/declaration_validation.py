@@ -1,13 +1,15 @@
 """Validation shared by hand-written host type declarations.
 
 Defines ``require_declaration``, ``is_record_sequence``, ``freeze_sequence``, ``validate_label``,
-``validate_unique_names``, ``validate_scalar`` and ``Scalar``.
+``validate_unique_names``, ``validate_scalar``, ``detach_location`` and ``Scalar``.
 """
 
 from collections.abc import Iterable, Sequence
 from math import isfinite
+from pathlib import Path
 
 from lclang.error import DataModelErrorCode, LclValidationError
+from lclang.lang.common.source_location import SourceOrigin, SourcePosition, SourceSpan
 
 type Scalar = str | int | float | bool | None
 
@@ -37,21 +39,50 @@ def is_record_sequence(value: object) -> bool:
     return isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray))
 
 
-def freeze_sequence[T](items: Sequence[T], item_type: type[T]) -> tuple[T, ...]:
+def freeze_sequence[T](
+    items: Sequence[T],
+    item_type: type[T],
+    code: DataModelErrorCode = DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR,
+) -> tuple[T, ...]:
     """Detach a sequence of validated records.
 
     :param items: Ordered records supplied by the caller.
     :param item_type: Expected concrete record class.
+    :param code: Validation code for this sequence.
     :returns: Immutable copy with no caller-owned sequence.
     :raises LclValidationError: If the sequence or any item has the wrong type.
     """
     require_declaration(
         is_record_sequence(items),
         "expected a sequence of declaration records",
+        code,
     )
     result = tuple(items)
-    require_declaration(all(type(item) is item_type for item in result), "invalid declaration item")
+    require_declaration(
+        all(type(item) is item_type for item in result), "invalid declaration item", code
+    )
     return result
+
+
+def detach_location(span: SourceSpan | None) -> SourceSpan | None:
+    """Keep a plain navigation range without the attached source buffer.
+
+    :param span: Optional location supplied by the host.
+    :returns: Location without a source snapshot, or no location.
+    :raises LclValidationError: If any location field carries unsupported data.
+    """
+    if span is None:
+        return None
+    require_declaration(
+        type(span) is SourceSpan
+        and type(span.origin) is SourceOrigin
+        and type(span.origin.name) is str
+        and (span.origin.path is None or type(span.origin.path) is type(Path()))
+        and type(span.start) is SourcePosition
+        and type(span.end) is SourcePosition,
+        "invalid declaration location",
+    )
+    return SourceSpan(span.origin, span.start, span.end)
 
 
 def validate_label(name: str, description: str) -> None:

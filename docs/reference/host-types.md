@@ -28,6 +28,12 @@ the types that own members. Each snapshot keeps the registrations in effect
 when you took it. To extend one in a separate environment, pass it to
 `TypeEnvironment(base=dates)`.
 
+You can refer to classes, instances, enums and namespaces before you
+declare them. At `freeze()`, each such reference must resolve to the
+matching kind of declaration, including references in nested signatures.
+The same check applies when you construct a `TypeSnapshot` directly.
+Use `named` for types such as `date` that need no member declaration.
+
 Registration takes explicit descriptors and leaves any runtime preset
 untouched. Pass the actual values under the same names
 when you [create a Frame](runtime.md#preferred-definitions-and-canonical-hierarchy).
@@ -151,7 +157,9 @@ after waiting for an asynchronous call.
 
 The variable, constant, function, class, enum and namespace helpers accept
 an optional `description` keyword. To attach a source location, pass a
-`SourceSpan` from `lclang.lang` to the corresponding record.
+`SourceSpan` from `lclang.lang` to the corresponding record. The record
+keeps the origin and range and drops the source text. Use plain strings
+for source names and concrete `pathlib.Path` objects for file paths.
 
 `MemberSpec(name, type, *, kind="attribute", description="", public_value=None, span=None)`
 describes a member. Other kinds are `property`, `method`, `staticmethod`,

@@ -109,7 +109,9 @@ class CallableSignature:
 
     def __post_init__(self) -> None:
         """Check the parameter list and retain a detached tuple."""
-        parameters = freeze_sequence(self.parameters, ParameterSpec)
+        parameters = freeze_sequence(
+            self.parameters, ParameterSpec, DataModelErrorCode.E81_INVALID_SIGNATURE
+        )
         validate_parameters(parameters)
         require_declaration(
             type(self.return_type) is TypeDescriptor
