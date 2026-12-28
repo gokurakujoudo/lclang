@@ -9,6 +9,8 @@
 
 ### Features
 
+- Inspect the types and call signatures of default LCL bindings with
+  `lclang.lang.stdlib.get_standard_types()` and extend them with host declarations.
 - In `.lclcfg` files, expressions now continue automatically inside open
   delimiters and after operators. You can add a trailing comment on each line.
   Existing backslash continuations still work. Use one style per definition.
