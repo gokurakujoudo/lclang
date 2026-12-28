@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from lclang.config import analyze_config, parse_config
+from lclang.config import ConfigSchema, analyze_config, parse_config
 from lclang.config.analysis.declaration_index import index_config
 from lclang.config.expression_adapter import scan_config_tokens
 from lclang.lang.analysis.analysis_options import AnalysisOptions
@@ -141,6 +141,29 @@ def test_public_analysis_warns_for_growth_without_losing_independent_fields() ->
     assert fields["result"] == UNKNOWN
 
 
+def test_inference_limit_uses_the_enclosing_declaration_document() -> None:
+    """A nested function has its owner's document ID even in a shared inference state."""
+    source = "f: x->[f(x)]\nanswer: f(1)"
+    document = parse_config(source)
+    index = index_config(
+        document,
+        document_id=7,
+        source=scan_config_tokens(source, origin=document.origin),
+    )
+    state = InferenceState(index.scope, {}, AnalysisOptions())
+    state.document_id = 0
+    definitions = {s.symbol.symbol_id: s.expression for s in index.declarations}
+    prepare_functions(
+        state,
+        index.scope.roots,
+        definitions,
+        root_documents={id(n): 7 for n in index.scope.roots},
+    )
+    (issue,) = state.diagnostics
+    assert issue.code == "LCL154591" and issue.document_id == 7
+    assert state.document_id == 0
+
+
 def test_an_unrelated_large_tuple_never_consumes_an_arrows_budget() -> None:
     """An ordinary declaration needs no extra work when a function is present."""
     items = ",".join(["1"] * 300)
@@ -180,6 +203,50 @@ def test_invalid_calendar_does_not_change_the_other_callers_result() -> None:
     assert issue.code == "LCL152191" and issue.span and issue.span.start.line == 2
     fields = {s.name: s.type for s in result.symbols if s.document_id is not None}
     assert fields["valid"] == DATE and fields["invalid"] == UNKNOWN
+
+
+def test_unresolved_safe_access_has_the_same_type_inside_an_arrow() -> None:
+    """Do not infer a concrete null or a field error before the import resolves."""
+    schema = ConfigSchema()
+    schema.define_field("answer", int)
+    result = analyze_config(
+        'import? "unknown.lclcfg" as rates\n'
+        "f: x -> rates?.missing\nanswer: f(1)\ndirect: rates?.missing",
+        schema=schema,
+    )
+    assert [d.code for d in result.diagnostics] == ["LCL342381"]
+    fields = {s.name: s.type for s in result.symbols if s.document_id is not None}
+    assert fields["f"].signatures[0].return_type == UNKNOWN
+    assert fields["answer"] == fields["direct"] == UNKNOWN
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+@pytest.mark.parametrize("forward", [False, True])
+def test_calendar_arguments_reach_their_own_call_sites(ambiguous: bool, forward: bool) -> None:
+    """Reject a known bad receiver without invalidating a valid call through a wrapper."""
+
+    class Another:
+        def prev_bd(self, day: date) -> date:
+            raise AssertionError("Analysis must not query a host calendar.")
+
+    env = TypeEnvironment()
+    env.define_variable("day", date)
+    if ambiguous:
+        env.define_class(Another)
+    wrapper = "outer: (cal,day)->previous(d=day,c=cal)\n" if forward else ""
+    target = "outer" if forward else "previous"
+    source = (
+        "previous: (c,d)->c.prev_bd(d)\n"
+        f"{wrapper}good: {target}(calendars.ALL_WEEKDAYS,day)\nbad: {target}(1,day)"
+    )
+    result = analyze_config(source, environment=env.freeze())
+    (issue,) = result.diagnostics
+    assert issue.code == "LCL152191" and issue.span
+    assert issue.span.start.offset == source.rindex("1")
+    assert issue.expected_type == "BDCalendar" and issue.actual_type == "int"
+    fields = {s.name: s.type for s in result.symbols if s.document_id is not None}
+    assert fields["good"] == DATE and fields["bad"] == UNKNOWN
+    assert fields[target].signatures[0].parameters[0].type.name == "BDCalendar"
 
 
 @pytest.mark.parametrize("forward", [False, True])

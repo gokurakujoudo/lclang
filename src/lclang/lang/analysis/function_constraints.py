@@ -3,9 +3,10 @@
 Defines ``Contribution``, ``LookupDependency``, ``index_functions`` and ``FunctionConstraints``.
 """
 
-from collections import deque
+from collections import defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
 
+from lclang.lang.analysis.argument_binding import bind_arguments, expand_arguments
 from lclang.lang.analysis.arrow_signatures import make_parameter
 from lclang.lang.analysis.call_results import CallResolution
 from lclang.lang.analysis.inference_state import InferenceState
@@ -85,24 +86,72 @@ class FunctionConstraints:
         self.evidence: dict[int, ParameterEvidence] = {}
         self.contributions: dict[int, tuple[Contribution, ...]] = {}
         members: dict[int, set[str]] = {}
+        calls: list[LclCall] = []
         for node in nodes:
             if isinstance(node, LclParameter):
                 symbol = state.scope.node_symbols[id(node)]
                 self.parameters[symbol.symbol_id] = node
                 self.parameters_by_node[id(node)] = node
                 self.evidence[id(node)] = ParameterEvidence()
+            elif isinstance(node, LclCall):
+                calls.append(node)
             elif isinstance(node, (LclAttribute, LclSafeAttribute)):
-                receiver = state.scope.resolve_node(node.value)
-                if receiver and receiver.symbol_id in self.parameters:
-                    members.setdefault(receiver.symbol_id, set()).add(node.name)
+                receiver = self.get_parameter(node.value)
+                if receiver is not None:
+                    members.setdefault(id(receiver), set()).add(node.name)
                     if isinstance(node, LclAttribute):
-                        self.evidence[id(self.parameters[receiver.symbol_id])].allow_none = False
+                        self.evidence[id(receiver)].allow_none = False
         if members:
+            self.forward_members(calls, members)
             owners = index_member_owners(state.declarations)
             for key, names in members.items():
-                evidence = self.evidence[id(self.parameters[key])]
+                evidence = self.evidence[key]
                 evidence.receiver = infer_receiver(names, owners)
                 evidence.members = frozenset(names)
+
+    def get_parameter(self, node: LclAstNode) -> LclParameter | None:
+        """Find a direct parameter reference, excluding locally packed collections.
+
+        :param node: Receiver or argument expression.
+        :returns: Parameter accepting a single input, if this occurrence names one.
+        """
+        symbol = self.state.scope.resolve_node(node)
+        parameter = self.parameters.get(symbol.symbol_id) if symbol else None
+        if parameter and parameter.kind in (ParameterKind.POSITIONAL, ParameterKind.KEYWORD_ONLY):
+            return parameter
+        return None
+
+    def forward_members(self, calls: Iterable[LclCall], members: dict[int, set[str]]) -> None:
+        """Follow direct parameter forwarding before observing types at the outer calls.
+
+        :param calls: Call sites in the arrow component.
+        :param members: Required members by parameter identity, extended in place.
+        """
+        links: dict[int, set[int]] = defaultdict(set)
+        for call in calls:
+            target = self.get_function(call.function)
+            if target is None:
+                continue
+            signature = CallableSignature(tuple(map(make_parameter, target.parameters)), UNKNOWN)
+            bound, errors = bind_arguments(call, expand_arguments(call, self.state.read), signature)
+            if errors:
+                continue
+            for argument in bound:
+                outer = self.get_parameter(argument.value)
+                if outer is not None:
+                    links[id(target.parameters[argument.parameter_index])].add(id(outer))
+
+        pending = deque(members)
+        while pending:
+            inner = pending.popleft()
+            for outer_id in links[inner]:
+                names = members.setdefault(outer_id, set())
+                evidence = self.evidence[outer_id]
+                optional = evidence.allow_none and self.evidence[inner].allow_none
+                if optional != evidence.allow_none or not members[inner].issubset(names):
+                    names.update(members[inner])
+                    evidence.allow_none = optional
+                    pending.append(outer_id)
 
     def get_function(self, node: LclAstNode) -> LclFunction | None:
         """Find an inline or named function by lexical identity.
@@ -135,11 +184,9 @@ class FunctionConstraints:
                 if not self.evidence[id(parameter)].requirements:
                     continue
             expected = argument.parameter.type
-            reference = self.state.scope.resolve_node(argument.value)
-            if reference is not None and reference.symbol_id in self.parameters:
-                parameter = self.parameters[reference.symbol_id]
-                if parameter.kind in (ParameterKind.POSITIONAL, ParameterKind.KEYWORD_ONLY):
-                    yield id(parameter), expected, True
+            outer = self.get_parameter(argument.value)
+            if outer is not None:
+                yield id(outer), expected, True
             callback = self.get_function(argument.value)
             if callback and expected.signatures:
                 # Match only the binding shape so a provisional type cannot

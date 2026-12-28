@@ -63,6 +63,7 @@ class FunctionSolver:
         self.state = state
         self.trial = InferenceState(state.scope, state.declarations, state.options)
         self.trial.symbols = state.symbols.copy()
+        self.trial.deferred_accesses = state.deferred_accesses.copy()
         self.constraints = FunctionConstraints(self.trial, definitions, nodes, lookup)
         self.inputs: dict[int, TypeDescriptor] = {}
         self.queue = deque(nodes)
@@ -202,6 +203,8 @@ def prepare_functions(
     roots: Sequence[LclAstNode],
     definitions: Mapping[int, LclAstNode],
     lookup: LookupDependency = SymbolIndex.resolve_node,
+    *,
+    root_documents: Mapping[int, int] | None = None,
 ) -> tuple[LclAstNode, ...]:
     """Collect arrow constraints across all roots before publishing diagnostics.
 
@@ -209,6 +212,7 @@ def prepare_functions(
     :param roots: Parsed roots, including inline arrow expressions.
     :param definitions: Effective global definitions by symbol identity.
     :param lookup: Optional document-specific rule for resolving dependencies.
+    :param root_documents: Document ID by root expression identity for shared analysis.
     :returns: Source occurrences where inference stopped at a local budget.
     """
     nodes = select_nodes(state, roots, definitions, lookup)
@@ -218,12 +222,29 @@ def prepare_functions(
     solver = FunctionSolver(state, nodes, definitions, lookup)
     limited = solver.solve()
     for function in functions:
-        state.record(function, solver.trial.read(function))
+        signature = solver.trial.read(function)
+        state.record(function, signature)
+        for index, parameter in enumerate(function.parameters):
+            evidence = solver.constraints.evidence[id(parameter)]
+            if (
+                signature.signatures
+                and evidence.members
+                and solver.trial.read(parameter) == UNKNOWN
+            ):
+                state.receiver_checks[id(signature), index] = evidence
+    original = state.document_id
+    owners: dict[int, int] = {}
+    if limited and root_documents:
+        for root in roots:
+            owner = root_documents.get(id(root), original)
+            owners.update((id(node), owner) for node in visit_order(root))
     for node in limited:
+        state.document_id = owners.get(id(node), original)
         state.report(
             LanguageErrorCode.E54_INFERENCE_LIMIT,
             node.span,
             "Type inference stopped at the local work limit.",
             severity="warning",
         )
+    state.document_id = original
     return limited

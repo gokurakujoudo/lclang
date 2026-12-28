@@ -117,8 +117,16 @@ until a call supplies more information. A parameter must satisfy each
 declared requirement in its function body. For example, if one method
 accepts `int | None` and another requires `int`, the shared parameter
 must be an `int`. Passing `None` then produces a diagnostic at the call.
-Similarly, an integer cannot supply the `prev_bd` method. Passing one
-as `cal` leaves the calendar signature available to other callers.
+An integer cannot supply the `prev_bd` method, even if several calendar
+classes declare it. The analyzer reports the integer at the call site and
+uses compatible arguments to infer the receiver. A wrapper that forwards
+its parameter to another arrow inherits that member requirement. Without
+a compatible argument or a unique class, the receiver stays unknown.
+
+When an imported source is still unresolved, an arrow keeps references
+to its missing fields open. For example, `rates?.price` has an unknown
+type both inside and outside the arrow until the source is available.
+
 The analyzer also considers default expressions in the enclosing scope
 and combines types from different calls. It never evaluates a default
 or runs the function body.

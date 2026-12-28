@@ -130,3 +130,46 @@ def test_unique_receiver_remains_a_hint_for_opaque_hosts_and_matching_builtins()
         result = analyze_expression(source, environment=host.freeze())
         assert not result.diagnostics
         assert [s.type for s in result.symbols if s.kind == "parameter"] == [expected]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "((c)->c.prev_bd)(1)",
+        "((c=1)->c.prev_bd)()",
+        "((x)->((c)->c.prev_bd)(x))(1)",
+    ],
+)
+def test_unknown_receiver_rejects_an_impossible_argument_without_guessing_a_class(
+    source: str,
+) -> None:
+    """Preserve the structural requirement even without any compatible observations."""
+    host = TypeEnvironment()
+    host.define_class("Other", members=(MemberSpec("prev_bd", TEXT),))
+    result = analyze_expression(source, environment=host.freeze())
+    (issue,) = result.diagnostics
+    assert issue.code == "LCL152191" and issue.span
+    assert issue.span.start.offset == source.index("1")
+    assert issue.expected_type is None and issue.actual_type == "int"
+    assert all(s.type == UNKNOWN for s in result.symbols if s.kind == "parameter")
+
+
+def test_forwarded_safe_access_accepts_none_and_ignores_an_unrelated_argument() -> None:
+    """Retain optional access through a wrapper and leave other inputs unconstrained."""
+    result = analyze_expression('((a,b)->((c)->c?.prev_bd)(a))(None,"note")')
+    assert not result.diagnostics
+    assert result.expression_types[0].type == NONE
+    assert [s.type for s in result.symbols if s.kind == "parameter"] == [NONE, TEXT, NONE]
+
+
+def test_forwarded_members_do_not_duplicate_direct_constraints_or_invalid_calls() -> None:
+    """Collect each required member once and ignore unbound calls during propagation."""
+    host = TypeEnvironment()
+    day = make_named("date")
+    host.define_variable("day", day)
+    source = "((x)->(x.prev_bd(day), ((y)->y.prev_bd(day))(x)))(calendars.ALL_WEEKDAYS)"
+    result = analyze_expression(source, environment=host.freeze())
+    assert not result.diagnostics
+    assert result.expression_types[0].type == make_generic("tuple", day, day)
+    missing = analyze_expression("((c,d)->c.prev_bd(d))()")
+    assert [issue.code for issue in missing.diagnostics] == ["LCL152271", "LCL152271"]

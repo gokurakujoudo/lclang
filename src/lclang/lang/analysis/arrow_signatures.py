@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from lclang.lang.analysis.assignability import check_assignment
-from lclang.lang.analysis.call_checking import report_issue
+from lclang.lang.analysis.call_checking import check_receiver, report_issue
 from lclang.lang.analysis.inference_state import InferenceState
 from lclang.lang.analysis.type_compatibility import UNKNOWN, make_generic, make_named
 from lclang.lang.ast import LclAstNode, LclFunction, LclList, LclName, LclParameter, ParameterKind
@@ -101,13 +101,18 @@ def check_defaults(state: InferenceState, function: LclFunction) -> None:
     :param state: Complete evidence for the parameters and their default expressions.
     :param function: Arrow whose defaults are evaluated in the enclosing scope.
     """
-    for parameter in function.parameters:
+    for index, parameter in enumerate(function.parameters):
         default = parameter.default
         if default is None:
             continue
         symbol = state.scope.node_symbols[id(parameter)]
         expected = state.symbols[symbol.symbol_id].type
         state.expected_types[id(default)] = expected
+        problem = check_receiver(
+            state, state.read(function), index, str(parameter.name), default, state.read(default)
+        )
+        if problem:
+            report_issue(state, problem)
         for issue in check_assignment(
             default,
             state.read(default),

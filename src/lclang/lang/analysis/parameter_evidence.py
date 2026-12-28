@@ -88,7 +88,7 @@ class ParameterEvidence:
             item
             for value in seen
             for item in get_alternatives(value)
-            if self.receiver == UNKNOWN or self.supports_members(item)
+            if self.supports_members(item)
         ]
         return make_union(candidates) if candidates else self.receiver
 

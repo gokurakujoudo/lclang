@@ -143,7 +143,8 @@ def infer_definitions(
     roots = [site.expression for site in ordered]
     seen = set(map(id, roots))
     roots.extend(node for node in index.scope.roots if id(node) not in seen)
-    prepare_functions(state, roots, expressions, find_dependency)
+    owners = {id(site.expression): site.symbol.document_id or 0 for site in ordered}
+    prepare_functions(state, roots, expressions, find_dependency, root_documents=owners)
     for site in ordered:
         infer_definition(state, site)
     state.masked = False
