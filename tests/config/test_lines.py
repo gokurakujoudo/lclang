@@ -34,6 +34,6 @@ def test_logical_line_rainy_continuations_are_structured() -> None:
     """Missing and empty physical fragments cannot masquerade as continuation."""
     origin = SourceOrigin(SourceName("lines"))
     with pytest.raises(LclConfigSyntaxError, match="another physical"):
-        scan_logical_lines("value: 1 \\", origin)
+        tuple(scan_logical_lines("value: 1 \\", origin))
     with pytest.raises(LclConfigSyntaxError, match="blank or comment"):
-        scan_logical_lines("value: 1 \\\n# only comment\n", origin)
+        tuple(scan_logical_lines("value: 1 \\\n# only comment\n", origin))

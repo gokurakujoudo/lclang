@@ -55,7 +55,9 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
 ## Configuration
 
 - UTF-8 `.lclcfg` documents with version declarations, definitions, comments,
-  multiline expressions, source origins, and sticky masked-key declarations.
+  source origins, and sticky masked-key declarations.
+- Multiline definitions with automatic continuation inside delimiters and
+  after operators, or explicit backslashes throughout a definition.
 - Asynchronous in-memory and file loading, source-ordered `using` expansion,
   deterministic precedence, caching, concurrency sharing, and cycle detection.
 - Optional `using?` expansion for missing literal or f-string targets, while

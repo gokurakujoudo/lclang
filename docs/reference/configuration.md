@@ -16,8 +16,8 @@ __LCL_VERSION__: 1
 # Definitions use a colon.
 base: 2
 api_token!: "secret"
-total: (base + \ # the next physical line continues
-  3)
+total: base +
+    3
 
 # The target is a quoted path or semantic f-string.
 using f"{__dir__}/parts/common.lclcfg"
@@ -26,11 +26,9 @@ using? f"{__dir__}/parts/local.lclcfg"
 using? f"{__dir__}/parts/{profile}-local.lclcfg"
 ```
 
-Blank lines and full-line comments are ignored. A trailing `#` comment is valid
-after version metadata, a definition, a continuation marker, or any file introduction. A
-backslash outside literals is the only continuation mechanism; open `()`, `[]`,
-or `{}` never continues a definition by itself. Blank and comment-only lines are
-not valid inside a continuation chain.
+Blank lines and full-line comments can separate declarations. Keep version
+metadata, `using`, `using?`, `import` and `import?` on one line each. Any
+declaration can end with a `#` comment.
 
 Definition names may be one LCL identifier or a dot-separated qualified path
 of LCL identifiers. Top-level names beginning with `__` remain reserved; the
@@ -46,6 +44,58 @@ same-name definitions and runtime overrides remain masked. Masking does not
 propagate to derived definitions; mark those separately when their own values
 must be hidden. Verbose parse and evaluation diagnostics render a masked
 expression, value, result, or failure as `*masked*`.
+
+## Multiline definitions
+
+An expression continues automatically inside open `()`, `[]` or `{}` and after
+an operator that needs more input. You can use both rules in one definition.
+
+<!-- lclang-config-parse -->
+```lclcfg
+ports: [
+    80,    # HTTP
+    443    # HTTPS
+]
+total: subtotal +  # Add shipping before tax.
+    shipping +
+    tax
+price: (amount, rate) ->
+    amount * (1 + rate)
+host: service?.
+    host ?? "localhost"
+```
+
+The last token before a trailing comment determines whether an operator
+continues the line. The operators are `+ - * ** / // % @ << >> & ^ | ~`,
+`< <= > >= == != in is`, `and or not`, `if else`, `??`, `.`, `?.` and `->`.
+Keep symbols such as `?.` together. A decimal point in `1.` belongs to the
+number. Symbols inside strings or comments have no effect on continuation.
+
+Indentation, the definition colon, a top-level comma and an operator at the
+start of the next line do not trigger continuation. For example, `items: 1,`
+defines a one-element tuple. To put an operator at the start of a line, wrap
+the expression in parentheses.
+
+Outside open delimiters, a new definition takes precedence over an operator
+at the end of the previous line. If `total: subtotal +` is followed by
+`tax: 3`, the parser reports the incomplete sum. Inside braces, a line such
+as `tax: 3` can still be a dictionary entry.
+
+You can also continue a definition explicitly. Put a backslash outside any
+literal at each line break, before any trailing comment.
+
+<!-- lclang-config-parse -->
+```lclcfg
+total: subtotal + \ # Add shipping before tax.
+    shipping + \
+    tax
+```
+
+A backslash always counts as explicit continuation, even after an operator
+or inside open delimiters. It joins the next line even if that line looks
+like a new definition. Each definition must use one style throughout.
+Mixing explicit and automatic continuation, leaving a blank line or inserting
+a comment-only line within a definition raises `LclConfigSyntaxError`.
 
 ## Recommended layout
 
