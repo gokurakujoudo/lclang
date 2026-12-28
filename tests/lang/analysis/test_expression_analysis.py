@@ -171,7 +171,7 @@ def test_host_members_keep_receiver_identity_and_specialize_self() -> None:
         ("assert(4)", "int"),
         ("try: 1 except: 'fallback' finally: 2", "int | str"),
         ("with 1 as x: 2", "int"),
-        ("(x) -> x", "Unknown"),
+        ("(x) -> x", "callable"),
     ],
 )
 def test_propagate_operands_without_evaluating_them(text: str, expected: str) -> None:

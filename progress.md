@@ -19,6 +19,9 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
   lexical references and structured type diagnostics.
 - Static checks for bound methods, overloads, enum arguments, generic
   return types and host operators.
+- Arrow function inference across forward references, aliases and calls.
+  The analyzer checks defaults and bounds recursive type growth without
+  executing the function.
 - Versioned JSON metadata for editors through `export_type_metadata()`, with
   named references for recursive types and filtering for masked bindings.
 

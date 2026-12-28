@@ -8,6 +8,7 @@ from collections.abc import Iterator
 
 from lclang.error import LanguageErrorCode
 from lclang.lang.analysis.access_inference import infer_access
+from lclang.lang.analysis.arrow_signatures import check_defaults
 from lclang.lang.analysis.call_checking import infer_call, infer_host_operation
 from lclang.lang.analysis.container_inference import infer_dictionary, infer_item, infer_sequence
 from lclang.lang.analysis.inference_state import InferenceState
@@ -157,9 +158,12 @@ def infer_node(state: InferenceState, node: LclAstNode) -> TypeDescriptor | None
         return read(node.body)
     if isinstance(node, LclTry):
         return make_union((read(node.body), *(read(handler.body) for handler in node.handlers)))
+    if isinstance(node, LclFunction):
+        check_defaults(state, node)
+        return read(node)
     if isinstance(node, LclCall):
         return infer_call(state, node)
-    if isinstance(node, (LclFunction, LclRaise, LclSlice)):
+    if isinstance(node, (LclRaise, LclSlice)):
         return UNKNOWN
     return None
 
