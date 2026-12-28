@@ -149,8 +149,6 @@ class ImportGraph:
         if path in item.ancestors:
             return replace(occurrence, status="cycle"), Code.E23_CYCLE
         failed = replace(occurrence, status="invalid")
-        if len(item.ancestors) >= self.limits.max_depth:
-            return failed, Code.E23_CONFIG_USING_DEPTH_LIMIT_EXCEEDED
         if path not in self.requested:
             if len(self.requested) >= self.limits.max_sources:
                 return failed, Code.E23_CONFIG_SOURCE_LIMIT_EXCEEDED
@@ -159,9 +157,12 @@ class ImportGraph:
             return occurrence, Code.E42_UNRESOLVED_TARGET
         entry = self.sources[path]
         if entry is None:
+            self.requested.discard(path)
             return replace(occurrence, status="missing"), (
                 None if occurrence.optional else Code.E21_FILE_MISSING
             )
+        if len(item.ancestors) >= self.limits.max_depth:
+            return failed, Code.E23_CONFIG_USING_DEPTH_LIMIT_EXCEEDED
         first = path not in self.accepted
         if first and self.characters + len(entry.text) > self.limits.max_characters:
             return failed, Code.E23_CONFIG_CHARACTER_LIMIT_EXCEEDED

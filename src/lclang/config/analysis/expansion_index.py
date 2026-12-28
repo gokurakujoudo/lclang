@@ -17,6 +17,7 @@ from lclang.config.analysis.expanded_declarations import (
     join_path,
 )
 from lclang.config.analysis.import_graph import ImportGraph
+from lclang.config.analysis.namespace_checking import check_namespaces
 from lclang.config.config_document import ConfigDefinition, ConfigImport
 from lclang.lang.analysis.scope_resolution import ScopeResolver
 from lclang.lang.analysis.symbols import Symbol
@@ -119,6 +120,7 @@ def index_expansion(
     aliases: dict[str, Symbol] = {}
     expressions: list[tuple[int, LclAstNode]] = []
     entries = tuple(iter_bindings(graph, scopes))
+    history: list[Symbol] = []
     for entry in entries:
         owner = entry.expansion.document.document_id
         resolver = resolvers[owner]
@@ -126,6 +128,7 @@ def index_expansion(
         name = entry.qualified_name
         if isinstance(declaration, ConfigImport):
             aliases[name] = add_namespace(resolver, declaration, name)
+            history.append(aliases[name])
         elif isinstance(declaration, ConfigDefinition):
             site = add_definition(resolver, declaration, name)
             sites.append(site)
@@ -140,11 +143,12 @@ def index_expansion(
             bindings[name] = resolver.add_symbol(name, "incomplete", location, declaration.masked)
             effective.pop(name, None)
             expressions.extend((owner, node) for node in declaration.fragments)
+        if not isinstance(declaration, ConfigImport):
+            history.append(bindings[name])
     for name, alias in aliases.items():
-        value = bindings.setdefault(name, alias)
-        if value.kind != "proxy":
-            root.report_conflict(value, alias)
+        bindings.setdefault(name, alias)
     root.select_bindings(bindings)
+    check_namespaces(root, scopes, entries, history)
     locals_by_scope = collect_roots(entries, scopes, root)
     for owner, node in expressions:
         scope_id = scopes[owner].scope_id
