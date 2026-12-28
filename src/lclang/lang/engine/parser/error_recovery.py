@@ -82,6 +82,7 @@ def prepare_repairs(stream: tuple[Token, ...], repairs: dict[int, SyntaxNode]) -
     """
     tokens: list[Token] = []
     closers: list[TokenKind] = []
+    named: set[int] = set()
     for token in stream:
         kind = token.kind
         previous = tokens[-1].kind if tokens else None
@@ -92,14 +93,24 @@ def prepare_repairs(stream: tuple[Token, ...], repairs: dict[int, SyntaxNode]) -
                 )
             elif previous in _NEEDS_OPERAND or (
                 kind is TokenKind.EOF
-                and (previous in CLOSERS or previous in (None, TokenKind.COMMA))
+                and (
+                    previous in CLOSERS
+                    or previous is None
+                    # After a keyword a positional placeholder would invalidate
+                    # the call. Close the trailing comma and retain the callee.
+                    or previous is TokenKind.COMMA
+                    and len(closers) not in named
+                )
             ):
                 tokens.append(
                     make_placeholder(token.span, "missing_expression", "expression", repairs)
                 )
         if kind in CLOSERS:
             closers.append(CLOSERS[kind])
+        elif kind is TokenKind.EQUAL and closers and closers[-1] is TokenKind.RPAREN:
+            named.add(len(closers))
         elif kind in CLOSERS.values() and closers:
+            named.discard(len(closers))
             expected = closers.pop()
             if expected != kind:
                 token = make_placeholder(token.span, "missing_delimiter", expected.value, repairs)
