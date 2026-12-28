@@ -1,7 +1,8 @@
 """Physical and logical lines in `.lclcfg` text.
 
-Defines ``LogicalLine``, ``scan_logical_lines``, ``split_physical_lines``,
-``mask_physical_line``, ``comment_offset``, ``collect_declaration``.
+Defines ``CONFIG_LINE_BREAKS``, ``ConfigSourceIndex``, ``LogicalLine``, ``scan_logical_lines``,
+``split_physical_lines``, ``mask_physical_line``, ``mask_config_markers``,
+``comment_offset`` and ``collect_declaration``.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from lclang.error.configuration_exception import LclConfigSyntaxError
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_constructor, guard_failure
 from lclang.error.verbose_diagnostic import internal_masked_scope
+from lclang.lang.common.source_index import SourceIndex
 from lclang.lang.common.source_location import (
     SourceOrigin,
     SourcePosition,
@@ -24,6 +26,21 @@ from lclang.lang.common.source_location import (
 )
 from lclang.lang.engine.lexer import TokenKind
 from lclang.lang.engine.lexer.literal_scanner import scan_literal
+
+# Unitless physical line separators recognized by str.splitlines() in configuration files.
+# The lexer and the coordinate index must agree even when a comment precedes a separator.
+CONFIG_LINE_BREAKS = "\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+
+
+class ConfigSourceIndex(SourceIndex):
+    """Locate tokens using the same physical boundaries as configuration declarations.
+
+    :param text: Original configuration source, including all physical separators.
+    :raises LclValidationError: If the source is not a string.
+    """
+
+    __slots__ = ()
+    _line_breaks = CONFIG_LINE_BREAKS
 
 
 @guard_constructor(
@@ -48,11 +65,14 @@ class LogicalLine:
     continued: bool = False
 
 
-def scan_logical_lines(text: str, origin: SourceOrigin) -> Iterator[LogicalLine]:
+def scan_logical_lines(
+    text: str, origin: SourceOrigin, *, comments: list[tuple[int, int]] | None = None
+) -> Iterator[LogicalLine]:
     """Yield each declaration before scanning the next one to preserve error order.
 
     :param text: Complete Unicode configuration source.
     :param origin: Origin attached to emitted spans and failures.
+    :param comments: Optional destination for half-open comment offsets.
     :returns: An iterator over meaningful comment-masked logical lines.
     :raises LclConfigSyntaxError: If a continuation is empty or changes style.
 
@@ -63,13 +83,15 @@ def scan_logical_lines(text: str, origin: SourceOrigin) -> Iterator[LogicalLine]
     snapshot = SourceSnapshot(text, SourcePosition(1, 1, 0))
     index = 0
     while index < len(physical):
-        masked, marker = mask_physical_line(physical[index][0])
+        masked, marker = mask_physical_line(
+            physical[index][0], offset=physical[index][3], comments=comments
+        )
         if not masked.strip():
             index += 1
             continue
         with internal_masked_scope(masked.partition(":")[0].rstrip().endswith("!")):
             declaration, index = collect_declaration(
-                physical, index, masked, marker, origin, snapshot
+                physical, index, masked, marker, origin, snapshot, comments
             )
         yield declaration
 
@@ -82,6 +104,7 @@ def collect_declaration(
     marker: bool,
     origin: SourceOrigin,
     snapshot: SourceSnapshot,
+    comments: list[tuple[int, int]] | None = None,
 ) -> tuple[LogicalLine, int]:
     """Read one declaration, choosing the style at its first continued break.
 
@@ -91,6 +114,7 @@ def collect_declaration(
     :param marker: Whether the first line ends with an explicit backslash.
     :param origin: Owner of the declaration.
     :param snapshot: Original file text for diagnostics.
+    :param comments: Optional destination for comments within continuation fragments.
     :returns: Combined declaration with its full span and the next unread index.
     :raises LclConfigSyntaxError: If a continuation is empty or changes style.
     """
@@ -127,7 +151,9 @@ def collect_declaration(
                 code=ConfigurationErrorCode.E12_MIXED_CONTINUATION_STYLES,
             )
         index += 1
-        masked, marker = mask_physical_line(physical[index][0])
+        masked, marker = mask_physical_line(
+            physical[index][0], offset=physical[index][3], comments=comments
+        )
         if not masked.strip():
             raise LclConfigSyntaxError(
                 "blank or comment-only continuation fragment",
@@ -164,10 +190,14 @@ def split_physical_lines(text: str) -> list[tuple[str, str, int, int]]:
 
 
 @guard_failure(LclConfigError, ConfigurationErrorCode.E12_CONFIG_LINE_SCANNING_NATIVE_FAILURE)
-def mask_physical_line(content: str) -> tuple[str, bool]:
+def mask_physical_line(
+    content: str, *, offset: int = 0, comments: list[tuple[int, int]] | None = None
+) -> tuple[str, bool]:
     """Mask comments and a final outside-literal continuation marker.
 
     :param content: One physical line without its newline.
+    :param offset: Code-point offset of this line in its document.
+    :param comments: Optional destination for the comment range without its separator.
     :returns: Same-length masked content and whether it continues.
 
     .. note::
@@ -182,8 +212,39 @@ def mask_physical_line(content: str) -> tuple[str, bool]:
     if marker:
         chars[len(trimmed) - 1] = " "
     if comment is not None:
+        if comments is not None:
+            comments.append((offset + comment, offset + len(content.rstrip(CONFIG_LINE_BREAKS))))
         chars[comment:] = " " * (len(chars) - comment)
     return "".join(chars), marker
+
+
+def mask_config_markers(text: str, origin: SourceOrigin) -> tuple[str, list[tuple[int, int]]]:
+    """Use the strict declaration mask and preserve original comment ranges.
+
+    :param text: Original configuration document.
+    :param origin: Identity used in strict continuation errors.
+    :returns: Same-width token input and half-open offsets of physical comments.
+    :raises LclConfigSyntaxError: If a continuation is empty or changes style.
+    """
+    chars = list(text)
+    comments: list[tuple[int, int]] = []
+    for declaration in scan_logical_lines(text, origin, comments=comments):
+        line = declaration.text
+        start = declaration.start.offset
+        chars[start : start + len(line)] = line
+        if starts_definition(line, nested=True):
+            marker = len(line.partition(":")[0].rstrip(" \t\f")) - 1
+            chars[start + marker] = " "
+        else:
+            word = line.split(maxsplit=1)[0]
+            if word in ("using?", "import?"):
+                chars[start + line.index("?")] = " "
+    for start, end in comments:
+        # Standalone comments have no declaration. Restore any separator
+        # consumed by the strict mask at the end of a physical comment.
+        chars[start:end] = " " * (end - start)
+        chars[end : end + 1] = text[end : end + 1]
+    return "".join(chars), comments
 
 
 @guard_failure(LclConfigError, ConfigurationErrorCode.E12_CONFIG_LINE_SCANNING_NATIVE_FAILURE)

@@ -6,9 +6,13 @@
 
 - Declare host variables, classes, enums, callable signatures and operators in
   `lclang.lang.types`. Freeze the declarations for reuse without runtime values.
+- Share a frozen type catalog with an editor using `export_type_metadata()`.
+  The versioned JSON data omits masked bindings and source locations.
 
 ### Features
 
+- `SourceIndex` and `Utf16Position` in `lclang.lang` convert between source
+  offsets, LCL line and column numbers, and UTF-16 editor coordinates.
 - Inspect the types and call signatures of default LCL bindings with
   `lclang.lang.stdlib.get_standard_types()` and extend them with host declarations.
 - In `.lclcfg` files, expressions now continue automatically inside open

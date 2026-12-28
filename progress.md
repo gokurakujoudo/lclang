@@ -13,9 +13,13 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
 
 - Manual host type declarations, overloads, operators and immutable type snapshots
   in `lclang.lang.types`.
+- Versioned JSON metadata for editors through `export_type_metadata()`, with
+  named references for recursive types and filtering for masked bindings.
 
 - Unicode lexer with source spans, comments, literals, bytes, raw strings, and
   semantic f-strings.
+- `SourceIndex` converts between Unicode offsets, LCL positions and zero-based
+  UTF-16 editor positions on the original text.
 - Immutable AST, versioned parser, structured syntax diagnostics, and
   precedence-aware canonical source rendering.
 - Arithmetic, comparisons, boolean short-circuiting, conditionals, null

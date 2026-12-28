@@ -9,6 +9,35 @@ This guide describes the implemented expression language. The implemented
 [`.lclcfg` format](configuration.md) adds colon definitions and source-ordered
 `using` expansion around these expressions.
 
+## Source positions in editors
+
+Use `SourceIndex` to translate between offsets in the original Python string,
+LCL source positions and UTF-16 editor positions. Build a new index whenever
+the text changes, even if an edit preserves the number of characters.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.lang import SourceIndex, SourcePosition, Utf16Position
+
+source = SourceIndex("A😀\r\n東京")
+point = source.get_position_at(2)
+assert point == SourcePosition(1, 3, 2)
+assert source.get_offset_at(point) == 2
+assert source.convert_to_utf16(point) == Utf16Position(0, 3)
+assert source.convert_from_utf16(Utf16Position(1, 0)) == SourcePosition(2, 1, 4)
+```
+
+LCL counts lines and columns from one and code-point offsets from zero.
+`Utf16Position(line, character)` counts both fields from zero. Each emoji
+outside the Basic Multilingual Plane occupies one Python code point and two
+UTF-16 code units. The end of a line sits before its newline. CRLF advances
+two offsets and one line. A final newline starts an empty last line.
+
+The index accepts the end of the text, including offset zero for an empty
+document. It raises `LclValidationError` for out-of-range coordinates, a
+position between CR and LF, or a position inside a UTF-16 surrogate pair.
+The line, column and offset of a supplied `SourcePosition` must agree.
+
 ## Lexical structure
 
 Source is Unicode text. Positions use one-based lines/columns and zero-based
