@@ -50,7 +50,12 @@ def parse_import(
             )
         )
     except LclSyntaxError as error:
-        raise LclConfigSyntaxError(error.message, span=error.span, code=error.code) from error
+        raise LclConfigSyntaxError(
+            error.message,
+            span=error.span,
+            code=error.code,
+            related_locations=error.related_locations,
+        ) from error
     separators = [token for token in tokens if token.kind is TokenKind.KW_AS]
     if len(separators) != 1:
         raise LclConfigSyntaxError(

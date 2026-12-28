@@ -17,6 +17,7 @@ from lclang.lang.common.source_location import SourceOrigin, merge_source_spans
 from lclang.lang.engine.lexer import Token, TokenKind, scan_tokens
 from lclang.lang.engine.parser.atom_parser import parse_atom
 from lclang.lang.engine.parser.control_form_parser import parse_control_form
+from lclang.lang.engine.parser.delimiter_matching import attach_opening_location
 from lclang.lang.engine.parser.function_error_parser import parse_form
 from lclang.lang.engine.parser.logical_parser import parse_logical
 from lclang.lang.engine.parser.parse_tracing import trace_parse_result
@@ -235,7 +236,12 @@ def parse_tokens(
             f"unsupported LCL language version: {version}",
             code=LanguageErrorCode.E21_UNSUPPORTED_LCL_LANGUAGE_VERSION,
         )
-    node = InternalPrattParser(TokenStream(tokens)).parse()
+    stream = TokenStream(tokens)
+    try:
+        node = InternalPrattParser(stream).parse()
+    except LclSyntaxError as error:
+        attach_opening_location(error, stream)
+        raise
     markers = tuple(
         item for item in node.walk() if is_frame_proxy(item) or get_override_marker(item)
     )

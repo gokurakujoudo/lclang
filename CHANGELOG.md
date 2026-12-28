@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Related locations and editor diagnostics
+
+- Syntax errors can point back to the opening delimiter when a closer is
+  missing or mismatched. `lclang.error` now exports `RelatedLocation`,
+  `AnalysisDiagnostic` and `TextEdit` for reporting issues and proposing edits
+  without retaining the source text.
+- An f-string ending at an empty field or a conversion marker now reports
+  `LCL114493` or `LCL114471` with a source range. The scanner previously read
+  past the input and reported `LCL111890`.
+
 ### Host type declarations
 
 - Declare host variables, classes, enums, callable signatures and operators in

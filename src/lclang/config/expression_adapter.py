@@ -77,7 +77,12 @@ def parse_config_expression(
         )
         raise
     except LclSyntaxError as error:
-        converted = LclConfigSyntaxError(error.message, span=error.span, code=error.code)
+        converted = LclConfigSyntaxError(
+            error.message,
+            span=error.span,
+            code=error.code,
+            related_locations=error.related_locations,
+        )
         converted.verbose_failure_id = error.verbose_failure_id
         trace_verbose_failure(
             converted,

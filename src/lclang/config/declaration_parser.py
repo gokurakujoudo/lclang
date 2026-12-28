@@ -54,7 +54,12 @@ def parse_version(line: LogicalLine, leading: int, origin: SourceOrigin) -> int:
             scan_tokens(value_text, origin=origin, start=start, snapshot=line.span.snapshot)
         )
     except LclSyntaxError as error:
-        raise LclConfigVersionError(error.message, span=error.span, code=error.code) from error
+        raise LclConfigVersionError(
+            error.message,
+            span=error.span,
+            code=error.code,
+            related_locations=error.related_locations,
+        ) from error
     if len(tokens) != 2 or tokens[0].kind is not TokenKind.INTEGER:
         raise LclConfigVersionError(
             "version metadata requires one integer",

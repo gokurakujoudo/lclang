@@ -83,7 +83,9 @@ def internal_convert_part(
     try:
         expression = internal_parse_field_expression(part.expression, expression_span)
     except LclSyntaxError as error:
-        raise LclSyntaxError(error.message, span=span, code=error.code) from error
+        raise LclSyntaxError(
+            error.message, span=span, code=error.code, related_locations=error.related_locations
+        ) from error
     format_spec = (
         None if part.format_spec is None else internal_convert_value(part.format_spec, span)
     )
@@ -117,5 +119,8 @@ def internal_parse_field_expression(source: str, span: SourceSpan) -> LclAstNode
     except LclSyntaxError as error:
         message = f"invalid f-string expression: {error.message}"
         raise LclSyntaxError(
-            message, span=span, code=LanguageErrorCode.E26_PARSE_FIELD_EXPRESSION_FAILURE
+            message,
+            span=span,
+            code=LanguageErrorCode.E26_PARSE_FIELD_EXPRESSION_FAILURE,
+            related_locations=error.related_locations,
         ) from error

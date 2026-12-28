@@ -52,6 +52,13 @@ class TokenStream:
         """
         return self._tokens[self.internal_index]
 
+    def get_consumed_tokens(self) -> tuple[Token, ...]:
+        """Read the parsed prefix without changing lookahead or consuming EOF.
+
+        :returns: Significant tokens preceding the current cursor in source order.
+        """
+        return self._tokens[: self.internal_index]
+
     @guard_failure(LclSyntaxError, LanguageErrorCode.E21_EXPRESSION_PARSING_NATIVE_FAILURE)
     def advance(self) -> Token:
         """Consume and return the current token.

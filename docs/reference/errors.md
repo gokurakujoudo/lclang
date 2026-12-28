@@ -91,6 +91,7 @@ retain their native propagation behavior.
 | `code` | Builtin identifier or application code |
 | `message` | Description of the detected failure |
 | `span` | Source range, with its retained source snapshot when available |
+| `related_locations` | Tuple of other ranges that explain the error, such as an opening bracket |
 | `variable_stack` | Active definition names, from the request to the failure |
 | `evaluation_context` | Detached definition, LCL/Python call and using-target frames with values already read |
 | `config_stack` | Loading route, including source introductions and their ranges |
@@ -137,6 +138,75 @@ families provide corresponding application boundaries.
 `LclAttributeError` also inherits `AttributeError`. Missing attributes therefore
 work with `hasattr` and `getattr(obj, name, default)`. Frozen data uses
 `LclFrozenAttributeError`, which also preserves `FrozenInstanceError`.
+
+## Related locations and editor diagnostics
+
+If a closing delimiter does not match, the parser keeps its usual exception,
+code and primary span. The first related location points to the opening
+delimiter and names the expected closer. At the end of an unfinished expression,
+the primary span can be empty. Inside an f-string it can cover the enclosing
+literal. The related range still selects the opening character.
+
+If input ends immediately after `f"{` or after whitespace in that field,
+the scanner reports an empty expression (`LCL114493`). An unfinished conversion
+such as `f"{day!` reports `LCL114471`. Both ranges end at the source boundary
+and refer back to the nearest open `{`. A closed empty field such as `f"{}"`
+has no missing delimiter.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.config import parse_config
+from lclang.error import AnalysisDiagnostic, LclConfigSyntaxError, TextEdit
+
+try:
+    parse_config("values: [\n    1,\n    2,\n    3\n)")
+except LclConfigSyntaxError as error:
+    assert error.code == "LCL121414"
+    assert error.span is not None
+    assert (error.span.start.line, error.span.start.column) == (5, 1)
+    (opening,) = error.related_locations
+    assert (opening.span.start.line, opening.span.start.column) == (1, 9)
+    diagnostic = AnalysisDiagnostic(
+        error.code, "error", error.message, error.span,
+        document_id=7,
+        related_locations=error.related_locations,
+        fixes=(TextEdit(error.span, "]", document_id=7),),
+    )
+    assert diagnostic.span is not None and diagnostic.span.snapshot is None
+    assert diagnostic.fixes[0].replacement == "]"
+else:
+    raise AssertionError("expected a closing bracket")
+```
+
+The host can use the two locations to highlight `)` and `[` together. It decides
+whether to offer or apply the replacement. Constructing a record never edits a
+file. The three frozen records in `lclang.error` use the following fields.
+
+| Record | Required arguments | Optional keyword arguments |
+| --- | --- | --- |
+| `RelatedLocation` | `span`, `message` | `document_id` |
+| `TextEdit` | `span`, `replacement` (empty text deletes the range) | `document_id` |
+| `AnalysisDiagnostic` | `code`, `severity`, `message`, `span` (can be `None`) | `document_id`, `related_locations`, `expected_type`, `actual_type`, `suggestions`, `fixes` |
+
+Use `error`, `warning` or `information` for severity. A document ID is an
+integer supplied by the host. It defaults to `None`, as do the two type
+descriptions, which take display text. Related locations, suggestion strings
+and edits each form a tuple and default to `()`. Invalid fields raise
+`LclValidationError`.
+
+These records keep coordinates and origins but drop source snapshots, including
+those in proposed edits. Use display-safe text for messages, suggestions and
+replacements. Keep credentials and runtime values out of those fields. Exception
+rendering shows related coordinates once across a chain of wrappers, omits
+related source excerpts and hides related messages under masking.
+Use plain text, tuples and source coordinates for detached records. They
+reject container subclasses and malformed origins that could retain extra
+host data. A `StrEnum` error code becomes a plain string.
+
+Strict parsing still accepts a source name supplied as a string subclass,
+including a `StrEnum`. The primary range keeps the caller's origin. Related
+locations use a plain name. When the parser cannot safely copy an origin,
+it leaves the related range out and preserves the original syntax error.
 
 ## Multiple failures and control signals
 
@@ -1241,6 +1311,7 @@ inspect common failures.
 | `LCL831113` | Core → Diagnostic records → Error context → Input type → Text type → evaluation context requires a sourcespan and boolean mask | Evaluation context requires a SourceSpan and Boolean mask. | Call `EvaluationContextFrame` with `self.span=None` for the required evaluation context requires a sourcespan and boolean mask. | Supply the declared input type. | LclValidationError |
 | `LCL831131` | Core → Diagnostic records → Error context → Input type → Sequence type → argument must be a tuple of value records | The supplied value must be a tuple of the supplied value records. | Call `validate_record_tuple` with `value=None` for the required the supplied value must be a tuple of the supplied value records. | Supply the declared input type. | LclValidationError |
 | `LCL831141` | Core → Diagnostic records → Error context → Input type → Numeric or boolean type → diagnostic value requires a sourcespan and boolean mask | Diagnostic value requires a SourceSpan and Boolean mask. | Call `DiagnosticValue` with `self.span=None` for the required diagnostic value requires a sourcespan and boolean mask. | Supply the declared input type. | LclValidationError |
+| `LCL831142` | Core → Diagnostic records → Error context → Input type → Numeric or boolean type → document id type | A diagnostic document ID has the wrong type. | Pass `document_id=True` to `TextEdit`. | Use an integer other than a Boolean, or `None`. | LclValidationError |
 | `LCL831181` | Core → Diagnostic records → Error context → Input type → Annotation or source type → config load declaration span must be a sourcespan or none | Config load declaration span must be a SourceSpan or None. | Call `ConfigLoadFrame` with `self.declaration_span=None` for the required config load declaration span must be a sourcespan or none. | Supply the declared input type. | LclValidationError |
 | `LCL831191` | Core → Diagnostic records → Error context → Input type → Other input type → config load origin must be a sourceorigin | Config load origin must be a SourceOrigin. | Call `ConfigLoadFrame` with `self.origin=None` for the required config load origin must be a sourceorigin. | Supply the declared input type. | LclValidationError |
 | `LCL831192` | Core → Diagnostic records → Error context → Input type → Other input type → callable definition type | Diagnostic callable metadata has an unsupported type. | Pass `callable_definition=1` to `DiagnosticValue`. | Pass PythonCallableDefinition or None. | LclValidationError |
@@ -1248,6 +1319,7 @@ inspect common failures.
 | `LCL831212` | Core → Diagnostic records → Error context → Input value → Empty value → callable definition text | Callable definition text is empty or not text. | Call `PythonCallableDefinition('', 'app.py', 1)`. | Provide nonempty qualified-name and filename text. | LclValidationError |
 | `LCL831221` | Core → Diagnostic records → Error context → Input value → Range violation → callable definition line | Callable definition line is not a positive integer. | Call `PythonCallableDefinition('callback', 'app.py', 0)`. | Use a positive integer line; Boolean values are invalid. | LclValidationError |
 | `LCL831251` | Core → Diagnostic records → Error context → Input value → Invalid spelling or format → evaluation context name or kind is invalid | Evaluation context name or kind is invalid. | Call `EvaluationContextFrame` when `not self.name or self.kind not in {'definition', 'function', 'target'}` is true. | Correct the invalid value or declaration. | LclValidationError |
+| `LCL831252` | Core → Diagnostic records → Error context → Input value → Invalid spelling or format → diagnostic severity | The severity is unsupported. | Call `AnalysisDiagnostic("APP", "info", "Check this call", None)`. | Use `error`, `warning` or `information`. | LclValidationError |
 | `LCL831890` | Core → Diagnostic records → Error context → External operation → Native boundary failure → No further refinement | A native operation failed after entering this boundary. | A supplied value or implementation raises during `DiagnosticValue`. | Inspect the native cause and the operation note. | LclErrorGroup (grouped failures) / LclValidationError |
 | `LCL841111` | Core → Binding names → Scopes → Input type → Text type → binding name must be a string | Binding name must be a string. | Call `validate_qualified_name` with `name=None` for the required binding name must be a string. | Supply the declared input type. | LclValidationError |
 | `LCL841221` | Core → Binding names → Scopes → Input value → Range violation → scoped binding prefix conflict | Scoped binding conflict between the supplied value and the supplied value. | Supply the conflicting declarations to `validate_real_conflicts`. | Correct the invalid value or declaration. | LclValidationError |

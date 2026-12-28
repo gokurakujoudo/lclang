@@ -92,7 +92,9 @@ def scan_literal(text: str, start: int) -> LiteralMatch | None:
         try:
             match = scan_fstring(text, quote_at, raw="r" in prefix.lower())
         except FStringScanError as error:
-            raise InternalLiteralScanError(error.message, error.end, code=error.code) from error
+            failure = InternalLiteralScanError(error.message, error.end, code=error.code)
+            failure.opening_offset = error.opening_offset
+            raise failure from error
         return LiteralMatch(
             TokenKind.FSTRING,
             text[start : match.end],
