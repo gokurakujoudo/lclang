@@ -4,13 +4,14 @@ Exports ``Config``, ``ConfigDefinition``, ``ConfigDeclaration``, ``ConfigDocumen
 ``ConfigLoadLimits``, ``ConfigLoader``, ``ConfigSourceResolver``, ``ConfigUsing``,
 ``ConfigImport``, ``FileConfigResolver``, ``ResolvedConfigSource``, ``evaluate_config``,
 ``load_config``, ``parse_config``, ``parse_config_tolerant``, ``analyze_config``,
-``ConfigAnalysisResult``, ``ConfigField``, ``ConfigSchema``, ``ImportSite`` and
+``ConfigAnalysisResult``, ``ConfigField``, ``ConfigSchema``, ``ConfigSources``, ``ImportSite`` and
 ``ImportResolution``.
 """
 
 from lclang.config.analysis.config_analysis import analyze_config
 from lclang.config.analysis.config_analysis_result import ConfigAnalysisResult
 from lclang.config.analysis.config_schema import ConfigField, ConfigSchema
+from lclang.config.analysis.config_sources import ConfigSources
 from lclang.config.analysis.import_resolution import ImportResolution, ImportSite
 from lclang.config.config_document import (
     ConfigDeclaration,
@@ -41,6 +42,7 @@ __all__ = [
     "ConfigLoadLimits",
     "ConfigLoader",
     "ConfigSchema",
+    "ConfigSources",
     "ConfigSourceResolver",
     "ConfigUsing",
     "ConfigImport",

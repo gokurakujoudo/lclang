@@ -3,13 +3,12 @@
 Defines ``ConfigAnalysisResult`` and ``build_config_result``.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from lclang.config.analysis.import_resolution import ImportResolution
+from lclang.lang.analysis.analysis_document import AnalysisDocument
 from lclang.lang.analysis.analysis_result import AnalysisResult
-from lclang.lang.analysis.expression_analysis import build_result
 from lclang.lang.analysis.inference_state import InferenceState
-from lclang.lang.engine.parser.tolerant_parse_result import TolerantParseResult
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,26 +27,47 @@ class ConfigAnalysisResult(AnalysisResult):
 
 
 def build_config_result(
-    syntax: TolerantParseResult,
+    documents: tuple[AnalysisDocument, ...],
     state: InferenceState,
     imports: tuple[ImportResolution, ...],
 ) -> ConfigAnalysisResult:
     """Combine the shared expression results with directive outcomes.
 
-    :param syntax: Original editor snapshot.
-    :param state: Completed single-document inference.
+    :param documents: Input documents in expansion order.
+    :param state: Completed inference over all occurrences.
     :param imports: Outcomes in source order.
     :returns: Independent configuration analysis evidence.
     """
-    result = build_result(syntax, state)
-    diagnostics = sorted(
-        result.diagnostics, key=lambda issue: issue.span.start.offset if issue.span else -1
+    diagnostics = [
+        replace(
+            issue,
+            document_id=document.document_id,
+            related_locations=tuple(
+                replace(location, document_id=document.document_id)
+                for location in issue.related_locations
+            ),
+        )
+        for document in documents
+        for issue in document.syntax.diagnostics
+    ]
+    diagnostics.extend(state.diagnostics)
+    diagnostics.sort(
+        key=lambda item: (item.document_id or 0, item.span.start.offset if item.span else -1)
     )
     return ConfigAnalysisResult(
-        result.documents,
-        result.symbols,
-        result.expression_types,
-        result.references,
+        documents,
+        tuple(state.symbols),
+        tuple(
+            sorted(
+                state.expressions.values(),
+                key=lambda item: (item.document_id, item.span.start.offset, -item.span.end.offset),
+            )
+        ),
+        tuple(
+            sorted(
+                state.references.values(), key=lambda ref: (ref.document_id, ref.span.start.offset)
+            )
+        ),
         tuple(diagnostics),
         imports,
     )

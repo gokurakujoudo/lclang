@@ -75,6 +75,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
   syntax diagnostics available while editing a draft.
 - `analyze_config` infers field types across forward references and overrides,
   applies exact and wildcard `ConfigSchema` rules and records unresolved directives.
+- `ConfigSources` supplies unsaved files for static imports and includes, with
+  separate source locations for each introduction and no filesystem reads.
 - UTF-8 `.lclcfg` documents with version declarations, definitions, comments,
   source origins, and sticky masked-key declarations.
 - Multiline definitions with automatic continuation inside delimiters and
