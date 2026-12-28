@@ -52,6 +52,7 @@ def parse_config_expression(
     start: SourcePosition,
     snapshot: SourceSnapshot | None = None,
     trace_result: bool = True,
+    defer_magic: bool = False,
 ) -> LclAstNode:
     """Parse an expression with eager file-magic substitution.
 
@@ -60,6 +61,7 @@ def parse_config_expression(
     :param start: Position of the expression text's first character.
     :param snapshot: Optional original physical source owning the expression.
     :param trace_result: Whether to print the ordinary parse event for this expression.
+    :param defer_magic: Preserve file identifiers in pathless editor targets.
     :returns: Immutable semantic AST containing no file-magic references.
     :raises LclConfigSyntaxError: If syntax is invalid or magic lacks a path.
 
@@ -68,9 +70,9 @@ def parse_config_expression(
     """
     try:
         tokens = scan_tokens(text, origin=origin, start=start, snapshot=snapshot)
-        adapted = adapt_magic_tokens(tokens, origin.path)
+        adapted = tokens if defer_magic else adapt_magic_tokens(tokens, origin.path)
         parsed = parse_tokens(adapted)
-        result = replace_magic_nodes(parsed, origin.path)
+        result = parsed if defer_magic else replace_magic_nodes(parsed, origin.path)
     except LclConfigSyntaxError as error:
         trace_verbose_failure(
             error, "configuration expression", phase="parsing configuration source", stage="parse"

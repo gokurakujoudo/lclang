@@ -96,6 +96,7 @@ class DataModelErrorCode(StrEnum):
     E81_TYPE_DECLARATION_CONFLICT = "LCL881241"
     E81_INVALID_TYPE_DESCRIPTOR = "LCL881251"
     E81_INVALID_SIGNATURE = "LCL881271"
+    E82_UNKNOWN_DOCUMENT = "LCL882311"
 
 
 # Unitless export names expose this reviewed error vocabulary.

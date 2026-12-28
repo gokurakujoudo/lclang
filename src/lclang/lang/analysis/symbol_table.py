@@ -65,12 +65,22 @@ class SymbolTable:
         for snapshot in (standard_types, environment):
             if snapshot is not None:
                 for name, binding in snapshot.bindings.items():
+                    if (
+                        name in self.bindings
+                        and standard_types
+                        and standard_types.bindings[name] == binding
+                    ):
+                        continue
                     self.bindings[name] = self.add_symbol(
                         name,
                         binding.kind,
                         binding.span,
                         binding.masked,
-                        annotation=binding.type,
+                        annotation=(
+                            TypeDescriptor("class", name=binding.type.name)
+                            if binding.kind == "enum"
+                            else binding.type
+                        ),
                         description=binding.description,
                         external=True,
                     )

@@ -130,6 +130,51 @@ declarations. A form feed or Unicode line separator after a comment starts
 a new physical line. Use LF, CRLF or CR for files shared with tools that
 count lines using the standalone expression rules.
 
+## Editing incomplete configuration
+
+Use `parse_config_tolerant(text, *, source_name="<memory>", source_path=None,
+revision="")` to inspect a draft. It returns the same
+[editor result](language.md#editing-unfinished-expressions) as the expression
+parser, with `kind="config"`. Each child of `document` describes one declaration.
+The parser records syntax errors in `diagnostics` and keeps later declarations
+available for cursor queries. It never loads targets or evaluates expressions.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.config import parse_config_tolerant
+
+text = "tasks.nav.depends: prices.require(TaskState.\ntasks.nav.priority: 3"
+result = parse_config_tolerant(text, revision="draft-2")
+cursor = result.source.get_position_at(text.index("\n"))
+context = result.get_context_at(cursor)
+assert result.diagnostics and len(result.document.children) == 2
+assert context is not None and context.argument_index == 0
+assert context.assignment_target == "tasks.nav.depends"
+next_field = result.get_context_at(result.source.get_position_at(len(text)))
+assert next_field is not None and next_field.call_span is None
+assert next_field.assignment_target == "tasks.nav.priority"
+```
+
+The unfinished call stops before the second definition. A colon that can
+still belong to a dictionary, slice, `with` or `except` clause stays inside
+its expression. Diagnostics follow the same continuation rules as strict
+parsing. The editor reports one primary failure per damaged declaration and
+at most 32 diagnostics per draft. Later declarations remain available even
+when the draft reaches that limit.
+
+Editor paths are normalized without following symbolic links. Without a
+`source_path`, the parser preserves `__dir__` and `__file__` inside f-string
+`using` and `import` targets for a later resolver. Ordinary definitions still
+require a path when they use these names.
+
+An unfinished name such as `tasks.nav.` is available as `assignment_target`
+before the user enters the colon. Masked definitions keep their original
+ranges and suppress diagnostic details. The source, tokens and syntax tree
+still contain the user's input. Keep them private.
+
+For execution, pass the finished source to `parse_config()` or use `load_config()`.
+Neither API accepts the editor result as a parsed document.
+
 ## Recommended layout
 
 Keep definitions from the same scope on consecutive rows without blank lines.
@@ -177,6 +222,86 @@ Files decode as UTF-8; a BOM is accepted only at byte zero. Loading performs no
 globbing or network access. A `using` target may be a literal string or an LCL
 f-string and must evaluate to non-empty text ending in `.lclcfg`; other target
 expression forms are rejected.
+
+## Check field types before loading
+
+Use `analyze_config()` to check an editor draft against the types your
+application expects. You can supply a string or reuse the result of
+`parse_config_tolerant()`. The analyzer reads the source and the host's
+type declarations without creating a Frame, calling a business function or
+opening a referenced file.
+
+<!-- lclang-doc-case: task-field-analysis -->
+
+Suppose `tasks.lclcfg` contains an old priority and a command that mixes a
+string with a number.
+
+<!-- lclang-doc-file: tasks.lclcfg -->
+```lclcfg
+tasks.nav.priority: "old"
+tasks.nav.argv: [command, 12]
+tasks.nav.priority: 3000
+```
+
+The host knows the type of `command` before it knows the command itself.
+It supplies that type and two field rules.
+
+<!-- lclang-doc-exec -->
+```python
+from pathlib import Path
+
+from lclang.config import ConfigSchema, analyze_config
+from lclang.lang.types import TypeEnvironment
+
+schema = ConfigSchema()
+schema.define_field("tasks.*.argv", list[str], description="Command arguments")
+schema.define_field("tasks.*.priority", int, default_display="100")
+types = TypeEnvironment()
+types.define_variable("command", str)
+
+draft = Path("tasks.lclcfg").read_text(encoding="utf-8")
+result = analyze_config(draft, schema=schema, environment=types.freeze(), revision="1")
+issue, = result.diagnostics
+assert issue.code == "LCL341191"
+assert issue.span is not None
+assert draft[issue.span.start.offset:issue.span.end.offset] == "12"
+assert (issue.expected_type, issue.actual_type) == ("str", "int")
+```
+
+<!-- /lclang-doc-case -->
+
+Only the last `priority` definition needs to satisfy the integer rule.
+The diagnostic points to the second argument because the host requires
+every list element to be a string. A masked field keeps the diagnostic
+range but omits value details. Long type labels in diagnostics stop at
+32 nested components or 512 Unicode code points. An ellipsis marks the
+omission. The underlying type descriptor remains available for queries.
+For an enum field, use a member such as `Status.READY` or a variable
+of type `Status`. The name `Status` alone refers to the class. To require the
+class itself, declare the field as `type[Status]`.
+
+Each `*` matches one path segment. An exact path takes precedence, followed
+by rules with fewer wildcards. If equally specific rules overlap,
+`define_field()` raises `LclValidationError` with code `LCL341241` before
+changing the schema. Use `get_field("tasks.nav.argv")` to inspect the
+selected immutable `ConfigField`. It returns `None` for paths without a rule.
+
+Register dynamic field names before analysis. Field types accept the same
+[trusted Python annotations and explicit descriptors](host-types.md) as
+host variables. Use `description`, `allowed_values` and `default_display` only
+for public editor hints. Suggestions do not restrict the accepted values,
+and the analyzer never supplies a missing default. The host checks required
+fields and business rules such as priority ranges. `schema.export_metadata()`
+returns a detached JSON object with `schema_version` and `fields`. Each
+pattern maps to its type and hints, in Unicode order.
+
+`ConfigAnalysisResult` provides the same symbols, references, diagnostics and
+position queries as [expression analysis](analysis.md). Its `imports` tuple
+records each `using` and `import` directive, including optional ones. A
+single-document check reports an unresolved target once with `LCL342381`.
+That status leaves dependent names open, even for optional directives.
+The directive's `ImportSite` records its source path or logical name, revision,
+keyword offset and chain of parent sites.
 
 ## Expansion and precedence
 

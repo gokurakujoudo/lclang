@@ -2,12 +2,12 @@
 
 Defines ``CONFIG_LINE_BREAKS``, ``ConfigSourceIndex``, ``LogicalLine``, ``scan_logical_lines``,
 ``split_physical_lines``, ``mask_physical_line``, ``mask_config_markers``,
-``comment_offset`` and ``collect_declaration``.
+``comment_offset``, ``mask_declaration_marker`` and ``collect_declaration``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 
 from lclang.config.definition_continuation import continues_expression, starts_definition
@@ -105,6 +105,8 @@ def collect_declaration(
     origin: SourceOrigin,
     snapshot: SourceSnapshot,
     comments: list[tuple[int, int]] | None = None,
+    *,
+    restart: Callable[[list[str], str, list[TokenKind]], bool] | None = None,
 ) -> tuple[LogicalLine, int]:
     """Read one declaration, choosing the style at its first continued break.
 
@@ -115,6 +117,7 @@ def collect_declaration(
     :param origin: Owner of the declaration.
     :param snapshot: Original file text for diagnostics.
     :param comments: Optional destination for comments within continuation fragments.
+    :param restart: Optional editor check for an impossible continuation before a header.
     :returns: Combined declaration with its full span and the next unread index.
     :raises LclConfigSyntaxError: If a continuation is empty or changes style.
     """
@@ -138,7 +141,11 @@ def collect_declaration(
                 span=SourceSpan(origin, start, physical_end(physical[index]), snapshot=snapshot),
                 code=ConfigurationErrorCode.E12_CONTINUED_DEFINITION_REQUIRES_ANOTHER_PHYSICAL_LINE,
             )
-        if not marker and starts_definition(physical[index + 1][0], nested=bool(closers)):
+        following = physical[index + 1][0]
+        if not marker and (
+            starts_definition(following, nested=bool(closers))
+            or (restart is not None and not explicit and restart(pieces, following, closers))
+        ):
             # Keep the parser's EOF on the incomplete expression, away from the next value.
             pieces[-1] = masked.rstrip()
             break
@@ -231,20 +238,28 @@ def mask_config_markers(text: str, origin: SourceOrigin) -> tuple[str, list[tupl
     for declaration in scan_logical_lines(text, origin, comments=comments):
         line = declaration.text
         start = declaration.start.offset
-        chars[start : start + len(line)] = line
-        if starts_definition(line, nested=True):
-            marker = len(line.partition(":")[0].rstrip(" \t\f")) - 1
-            chars[start + marker] = " "
-        else:
-            word = line.split(maxsplit=1)[0]
-            if word in ("using?", "import?"):
-                chars[start + line.index("?")] = " "
+        chars[start : start + len(line)] = mask_declaration_marker(line)
     for start, end in comments:
         # Standalone comments have no declaration. Restore any separator
         # consumed by the strict mask at the end of a physical comment.
         chars[start:end] = " " * (end - start)
         chars[end : end + 1] = text[end : end + 1]
     return "".join(chars), comments
+
+
+def mask_declaration_marker(line: str) -> str:
+    """Blank only the leading definition or directive marker for expression lexing.
+
+    :param line: Nonempty logical declaration with comments already masked.
+    :returns: Same-width text with any configuration-only punctuation hidden.
+    """
+    if starts_definition(line, nested=True):
+        marker = len(line.partition(":")[0].rstrip(" \t\f")) - 1
+    elif line.split(maxsplit=1)[0] in ("using?", "import?"):
+        marker = line.index("?")
+    else:
+        return line
+    return line[:marker] + " " + line[marker + 1 :]
 
 
 @guard_failure(LclConfigError, ConfigurationErrorCode.E12_CONFIG_LINE_SCANNING_NATIVE_FAILURE)
