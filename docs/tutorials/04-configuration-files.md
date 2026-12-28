@@ -12,10 +12,9 @@ directory. This convention makes each defining file's path base explicit.
 
 ## Parse text that another system owns
 
-Version 1 is the default. An optional version declaration must be the first
-meaningful declaration. Definitions use a colon, and a backslash is the only
-physical-line continuation marker. Opening a bracket alone does not continue
-the declaration.
+Version 1 is the default. If you specify a version, put it before the first
+definition or file introduction. Write a colon between each name and its
+expression. To split a sum across lines, put `+` at the end of a line.
 
 <!-- lclang-doc-case: parse-text -->
 
@@ -26,8 +25,8 @@ the declaration.
 __LCL_VERSION__: 1
 # Expressions may refer to inputs supplied later.
 subtotal: unit_price * quantity
-total: subtotal + \
-  shipping
+total: subtotal +  # Add the delivery charge.
+    shipping
 ```
 
 Read the text and parse it without asking the parser to access a file:
@@ -44,14 +43,21 @@ assert str(document.origin.name) == "generated pricing"
 print(document.version, len(document.declarations))
 ```
 
-This prints version `1` and two definitions. Metadata and comments do not
-contribute definitions, and continuation keeps `total` as one expression.
+This prints version `1` and two definitions. The parser sees `+` before the
+comment, so `shipping` belongs to `total`. The application can supply
+`unit_price`, `quantity` and `shipping` later.
 
 <!-- lclang-doc-output: stdout -->
 ```text
 1 2
 ```
 <!-- /lclang-doc-case -->
+
+Inside `()`, `[]` or `{}`, you can break a line even when it ends with a
+value. Keep blank lines and standalone comments between definitions. If
+you use a trailing backslash for one line break, use it for every break in
+that definition. See [multiline definitions](../reference/configuration.md#multiline-definitions)
+for the full rules.
 
 ## Keep related definitions together
 
@@ -99,7 +105,10 @@ using f"{__dir__}/shared.lclcfg"
 discount_rate: 0.10 # Application discount
 
 subtotal: unit_price * quantity
-total: subtotal * (1 - discount_rate) + shipping
+total: (
+    subtotal * (1 - discount_rate)
+    + shipping
+)
 label: f"{currency} {total:.2f}"
 ```
 
@@ -123,8 +132,10 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-The subtotal is `100`. The final discount rate is `0.10`, so the discounted
-subtotal is `90`; shipping brings it to `98`. The program prints:
+The outer parentheses keep `+ shipping` in the same definition as the
+discounted subtotal. The subtotal is `100`. The application overrides the
+discount rate with `0.10`, bringing the price to `90`. Shipping adds `8`,
+so the label shows `USD 98.00`.
 
 <!-- lclang-doc-output: stdout -->
 ```text

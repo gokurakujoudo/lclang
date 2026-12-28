@@ -1,24 +1,29 @@
-"""Physical and explicit-continuation line handling for `.lclcfg` text.
+"""Physical and logical lines in `.lclcfg` text.
 
 Defines ``LogicalLine``, ``scan_logical_lines``, ``split_physical_lines``,
-``mask_physical_line``, ``comment_offset``.
+``mask_physical_line``, ``comment_offset``, ``collect_declaration``.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
-from lclang.config.source_coordinate import end_position, physical_end, span_for_physical
-from lclang.error import ConfigurationErrorCode, LclConfigError
+from lclang.config.definition_continuation import continues_expression, starts_definition
+from lclang.config.source_coordinate import physical_end, span_for_physical
+from lclang.error import ConfigurationErrorCode, InternalLiteralScanError, LclConfigError
 from lclang.error.configuration_exception import LclConfigSyntaxError
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_constructor, guard_failure
+from lclang.error.verbose_diagnostic import internal_masked_scope
 from lclang.lang.common.source_location import (
     SourceOrigin,
     SourcePosition,
     SourceSnapshot,
     SourceSpan,
 )
+from lclang.lang.engine.lexer import TokenKind
+from lclang.lang.engine.lexer.literal_scanner import scan_literal
 
 
 @guard_constructor(
@@ -31,7 +36,7 @@ class LogicalLine:
     :param text: Comment-masked text including retained newline sequences.
     :param start: Physical position of the first character.
     :param span: Complete physical range occupied by the declaration.
-    :param continued: Whether at least one explicit marker was consumed.
+    :param continued: Whether the declaration spans multiple physical lines.
 
     .. note::
        Masking retains source width so downstream token spans remain physical.
@@ -43,59 +48,95 @@ class LogicalLine:
     continued: bool = False
 
 
-@guard_failure(LclConfigError, ConfigurationErrorCode.E12_CONFIG_LINE_SCANNING_NATIVE_FAILURE)
-def scan_logical_lines(text: str, origin: SourceOrigin) -> tuple[LogicalLine, ...]:
-    """Scan meaningful logical declarations with explicit continuation.
+def scan_logical_lines(text: str, origin: SourceOrigin) -> Iterator[LogicalLine]:
+    """Yield each declaration before scanning the next one to preserve error order.
 
     :param text: Complete Unicode configuration source.
     :param origin: Origin attached to emitted spans and failures.
-    :returns: Meaningful comment-masked logical lines.
-    :raises LclConfigSyntaxError: If a continuation has an empty next fragment.
+    :returns: An iterator over meaningful comment-masked logical lines.
+    :raises LclConfigSyntaxError: If a continuation is empty or changes style.
 
     .. note::
        Blank lines are ignored only outside active continuation chains.
     """
     physical = split_physical_lines(text)
     snapshot = SourceSnapshot(text, SourcePosition(1, 1, 0))
-    output: list[LogicalLine] = []
     index = 0
     while index < len(physical):
-        content, newline, line, offset = physical[index]
-        masked, marker = mask_physical_line(content)
+        masked, marker = mask_physical_line(physical[index][0])
         if not masked.strip():
             index += 1
             continue
-        pieces = [masked + newline]
-        start = SourcePosition(line, 1, offset)
-        continued = marker
-        while marker:
-            index += 1
-            if index >= len(physical):
-                raise LclConfigSyntaxError(
-                    "continued definition requires another physical line",
-                    span=SourceSpan(origin, start, end_position(text), snapshot=snapshot),
-                    code=ConfigurationErrorCode.E12_CONTINUED_DEFINITION_REQUIRES_ANOTHER_PHYSICAL_LINE,
-                )
-            content, newline, _, _ = physical[index]
-            masked, marker = mask_physical_line(content)
-            if not masked.strip():
-                raise LclConfigSyntaxError(
-                    "blank or comment-only continuation fragment",
-                    span=replace(span_for_physical(origin, physical[index]), snapshot=snapshot),
-                    code=ConfigurationErrorCode.E12_BLANK_OR_COMMENT_ONLY_CONTINUATION_FRAGMENT,
-                )
-            pieces.append(masked + newline)
-        final = physical[index]
-        output.append(
-            LogicalLine(
-                "".join(pieces),
-                start,
-                SourceSpan(origin, start, physical_end(final), snapshot=snapshot),
-                continued,
+        with internal_masked_scope(masked.partition(":")[0].rstrip().endswith("!")):
+            declaration, index = collect_declaration(
+                physical, index, masked, marker, origin, snapshot
             )
-        )
+        yield declaration
+
+
+@guard_failure(LclConfigError, ConfigurationErrorCode.E12_CONFIG_LINE_SCANNING_NATIVE_FAILURE)
+def collect_declaration(
+    physical: list[tuple[str, str, int, int]],
+    index: int,
+    masked: str,
+    marker: bool,
+    origin: SourceOrigin,
+    snapshot: SourceSnapshot,
+) -> tuple[LogicalLine, int]:
+    """Read one declaration, choosing the style at its first continued break.
+
+    :param physical: Source lines with their original coordinates.
+    :param index: Zero-based index of the first line.
+    :param masked: First line with its comment and marker replaced by spaces.
+    :param marker: Whether the first line ends with an explicit backslash.
+    :param origin: Owner of the declaration.
+    :param snapshot: Original file text for diagnostics.
+    :returns: Combined declaration with its full span and the next unread index.
+    :raises LclConfigSyntaxError: If a continuation is empty or changes style.
+    """
+    pieces: list[str] = []
+    closers: list[TokenKind] = []
+    start = SourcePosition(physical[index][2], 1, physical[index][3])
+    explicit = marker
+    definition = starts_definition(masked)
+    fragment = masked.partition(":")[2]
+    while True:
+        content, newline, number, offset = physical[index]
+        pieces.append(masked + newline)
+        implicit = definition and continues_expression(fragment, closers)
+        if not marker and not implicit:
+            break
+        if index + 1 == len(physical):
+            if not marker:
+                break
+            raise LclConfigSyntaxError(
+                "continued definition requires another physical line",
+                span=SourceSpan(origin, start, physical_end(physical[index]), snapshot=snapshot),
+                code=ConfigurationErrorCode.E12_CONTINUED_DEFINITION_REQUIRES_ANOTHER_PHYSICAL_LINE,
+            )
+        if not marker and starts_definition(physical[index + 1][0], nested=bool(closers)):
+            # Keep the parser's EOF on the incomplete expression, away from the next value.
+            pieces[-1] = masked.rstrip()
+            break
+        if marker != explicit:
+            column = len(content[: comment_offset(content)].rstrip())
+            point = SourcePosition(number, column, offset + column - 1)
+            raise LclConfigSyntaxError(
+                "cannot mix explicit and implicit continuation in one definition",
+                span=SourceSpan(origin, point, point, snapshot=snapshot),
+                code=ConfigurationErrorCode.E12_MIXED_CONTINUATION_STYLES,
+            )
         index += 1
-    return tuple(output)
+        masked, marker = mask_physical_line(physical[index][0])
+        if not masked.strip():
+            raise LclConfigSyntaxError(
+                "blank or comment-only continuation fragment",
+                span=replace(span_for_physical(origin, physical[index]), snapshot=snapshot),
+                code=ConfigurationErrorCode.E12_BLANK_OR_COMMENT_ONLY_CONTINUATION_FRAGMENT,
+            )
+        fragment = masked
+    span = SourceSpan(origin, start, physical_end(physical[index]), snapshot=snapshot)
+    return LogicalLine("".join(pieces), start, span, len(pieces) > 1), index + 1
 
 
 @guard_failure(LclConfigError, ConfigurationErrorCode.E12_CONFIG_LINE_SCANNING_NATIVE_FAILURE)
@@ -155,27 +196,21 @@ def comment_offset(content: str) -> int | None:
     .. note::
        Complete literal parsing remains the responsibility of the core lexer.
     """
-    quote: str | None = None
-    triple = False
-    escaped = False
+    if "#" not in content:
+        return None
     index = 0
     while index < len(content):
         char = content[index]
-        if quote is None:
-            if char == "#":
-                return index
-            if char in "'\"":
-                quote = char
-                triple = content[index : index + 3] == char * 3
-                index += 2 if triple else 0
-        elif escaped:
-            escaped = False
-        elif char == "\\":
-            escaped = True
-        elif triple and content[index : index + 3] == quote * 3:
-            quote = None
-            index += 2
-        elif not triple and char == quote:
-            quote = None
+        if char == "#":
+            return index
+        if char in "'\"rRbBfF":
+            try:
+                literal = scan_literal(content, index)
+            except InternalLiteralScanError:
+                # Report malformed literals with their original expression coordinates.
+                return None
+            if literal is not None:
+                index = literal.end
+                continue
         index += 1
     return None

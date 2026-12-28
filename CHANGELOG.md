@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Features
+
+- In `.lclcfg` files, expressions now continue automatically inside open
+  delimiters and after operators. You can add a trailing comment on each line.
+  Existing backslash continuations still work. Use one style per definition.
+
 ## 1.1.4 - 2026-12-17
 
 ### Changed

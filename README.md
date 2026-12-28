@@ -248,6 +248,10 @@ address: f"{host}:{port}"
 
 The application supplies `environment`; the file owns the stable relationship
 between it and the final address. Definitions can refer forward or backward.
+To [split a definition across lines](docs/reference/configuration.md#multiline-definitions),
+break inside `()`, `[]` or `{}`, or after an operator such as `+` or `??`.
+You can also use a backslash at every line break in a definition.
+
 `using` declarations expand other `.lclcfg` files in source order, later
 definitions win, and complete history remains available for diagnostics.
 `using?` skips a directly missing optional file while preserving errors in

@@ -177,7 +177,7 @@ def test_masked_definition_marker_normalizes_exact_qualified_names() -> None:
     ("text", "error"),
     [
         ("value = 1\n", LclConfigSyntaxError),
-        ("value: [1,\n2]\n", LclConfigSyntaxError),
+        ("value: [1,\n2)\n", LclConfigSyntaxError),
         ("value: 1 \\\n# broken\n", LclConfigSyntaxError),
         ("value: __file__\n", LclConfigSyntaxError),
         ("value: 1\n__LCL_VERSION__: 1\n", LclConfigVersionError),
