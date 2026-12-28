@@ -8,6 +8,7 @@ OPERATIONS = {
     "115": "Validate token values",
     "244": "Resolve dependencies",
     "331": "Compose configuration results",
+    "341": "Check configuration fields",
     "416": "Construct CLI application policy",
     "418": "Describe command parameters",
     "443": "Resolve CLI logging policy",

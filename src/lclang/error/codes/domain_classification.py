@@ -34,6 +34,7 @@ SUBSYSTEMS = {
     "31": "Configuration syntax",
     "32": "Source loading",
     "33": "Configuration composition",
+    "34": "Static analysis",
     "41": "Command declarations",
     "42": "Routing",
     "43": "Arguments",
