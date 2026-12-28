@@ -6,6 +6,8 @@
 
 - Declare host variables, classes, enums, callable signatures and operators in
   `lclang.lang.types`. Freeze the declarations for reuse without runtime values.
+- Share a frozen type catalog with an editor using `export_type_metadata()`.
+  The versioned JSON data omits masked bindings and source locations.
 
 ### Features
 

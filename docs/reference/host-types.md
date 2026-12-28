@@ -189,3 +189,61 @@ Invalid declarations raise `LclValidationError` from `lclang.error`.
 Check the [error code](errors.md) for a conflicting declaration
 (`LCL881241`), an invalid type descriptor (`LCL881251`) or an invalid
 signature (`LCL881271`).
+
+## Export type metadata for an editor
+
+Pass a frozen snapshot to `export_type_metadata()` to get a fresh dictionary
+that you can send to an editor as JSON. The editor can look up a variable by
+name, then follow its type to the corresponding declaration.
+
+<!-- lclang-doc-exec -->
+```python
+import json
+
+from lclang.lang.types import (
+    MemberSpec,
+    TypeBinding,
+    TypeDescriptor,
+    TypeEnvironment,
+    export_type_metadata,
+)
+
+environment = TypeEnvironment()
+task = TypeDescriptor("instance", name="Task")
+environment.define_class("Task", members=[MemberSpec("parent", task)])
+environment.define_variable("prices", task)
+environment.define_binding(TypeBinding("token", TypeDescriptor("named", name="str"), masked=True))
+
+metadata = export_type_metadata(environment.freeze())
+catalog = json.loads(json.dumps(metadata, allow_nan=False))
+assert catalog["schema_version"] == 1
+assert list(catalog["bindings"]) == ["prices"]
+reference = catalog["bindings"]["prices"]["type"]
+assert reference == {"kind": "instance", "name": "Task"}
+members = catalog["declarations"][reference["name"]]["members"]
+assert members[0]["name"] == "parent"
+assert members[0]["type"] == reference
+```
+
+The `parent` member points back to `Task` by name. Even for a recursive type,
+the editor receives the member list only once. The masked `token` binding
+never appears in the catalog.
+
+Version 1 uses three top-level keys. `schema_version` is the integer `1`.
+`declarations` and `bindings` are objects keyed by name in sorted order.
+Arrays preserve the order in the snapshot.
+
+| Record | Fields |
+| --- | --- |
+| Declaration | `kind`, `description`, `type_parameters` and `members` |
+| Binding | `kind`, `description` and `type` |
+| Member | `name`, `kind`, `description` and `type`. An enum member also has `value` if the host supplied a non-`None` `public_value`. |
+| Type | `kind`, plus `name`, `args`, `literals` or `signatures` when applicable |
+| Signature | `parameters`, `return_type`, `description` and `return_description` |
+| Parameter | `name`, `kind`, `type`, `required` and `description` |
+
+The export omits masked bindings and declarations that only those bindings
+use. Independently declared types and types shared with a public binding
+remain available. The editor receives no source text, paths or runtime
+defaults. Treat names, descriptions, literal alternatives and published
+enum values as public text or data. Keep credentials out of those fields.

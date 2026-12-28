@@ -13,6 +13,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
 
 - Manual host type declarations, overloads, operators and immutable type snapshots
   in `lclang.lang.types`.
+- Versioned JSON metadata for editors through `export_type_metadata()`, with
+  named references for recursive types and filtering for masked bindings.
 
 - Unicode lexer with source spans, comments, literals, bytes, raw strings, and
   semantic f-strings.
