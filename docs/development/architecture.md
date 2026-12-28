@@ -14,6 +14,7 @@ src/lclang/
     common/        identifiers, source locations, records, grammar version and markers
     ast/           immutable node families and visitor contracts
     types/         host declarations, signatures and frozen snapshots
+    analysis/      lexical scopes, binding selection and reference locations
     engine/
       lexer/       tokens, string scanning and f-string scanning
       parser/      Pratt core, displays, comprehensions and special forms
@@ -24,6 +25,7 @@ src/lclang/
       dependency/  static/dynamic analytics and qualified Frame graphs
     stdlib/        manifests, namespaces, static signatures, calendar adapter and async helpers
   config/          logical lines, includes, origins and loading
+    analysis/      declaration history and single-document symbol indexing
   logger/          configuration, process scope, queue writer, sinks and rotation
   cli/             typed contexts, parsing, routing, runners and built-ins
   workflow/        task trees, execution, CLI and status
@@ -72,6 +74,7 @@ tests/
     common/        identifiers, source locations, records and grammar-version contracts
     ast/           node, visitor and round-trip contracts
     types/         type descriptions, registration and snapshot isolation
+    analysis/      local visibility, shadowing and source references
     engine/        lexer/parser/printer/evaluator behaviour
     runtime/       module and preset behaviour
       frame/       cache, concurrency, lifecycle and inspection behaviour

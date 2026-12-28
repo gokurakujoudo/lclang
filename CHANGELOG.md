@@ -32,6 +32,9 @@
 
 - `SourceIndex` and `Utf16Position` in `lclang.lang` convert between source
   offsets, LCL line and column numbers, and UTF-16 editor coordinates.
+- An internal index now links names to declarations in a parsed expression or
+  a single configuration file. It tracks local scopes and overridden definitions
+  without evaluating the code or opening other files.
 - Inspect the types and call signatures of default LCL bindings with
   `lclang.lang.stdlib.get_standard_types()` and extend them with host declarations.
 - In `.lclcfg` files, expressions now continue automatically inside open
