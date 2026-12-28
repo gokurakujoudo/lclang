@@ -1,7 +1,7 @@
 """Host-provided source text for offline configuration analysis.
 
-Defines ``ConfigSources``, ``SourceDocument``, ``normalize_path``, ``snapshot_sources`` and
-``snapshot_targets``.
+Defines ``ConfigSources``, ``SourceDocument``, ``SourceCatalog``, ``normalize_path`` and
+``snapshot_sources``.
 """
 
 import os
@@ -137,29 +137,33 @@ class ConfigSources:
         self._targets[site] = None if target is None else normalize_path(target)
 
 
-def snapshot_targets(sources: ConfigSources | None) -> DynamicTargets:
-    """Copy dynamic selections independently of the source documents.
+@dataclass(frozen=True, slots=True)
+class SourceCatalog:
+    """Retain the two source tables for the lifetime of one analysis.
 
-    :param sources: Source catalog already validated by ``snapshot_sources``.
-    :returns: Target lookup isolated from subsequent host edits.
+    :param documents: Detached source revisions and confirmed absences by path.
+    :param targets: Exact dynamic selections for this analysis.
     """
-    # Copy the same writer-owned catalog that supplies the source documents.
-    targets = {} if sources is None else sources._targets  # pyright: ignore[reportPrivateUsage]
-    return DynamicTargets(targets)
+
+    documents: dict[Path, SourceDocument | None]
+    targets: DynamicTargets
 
 
-def snapshot_sources(sources: ConfigSources | None) -> dict[Path, SourceDocument | None]:
-    """Detach the current inputs before walking any declarations.
+def snapshot_sources(sources: ConfigSources | None) -> SourceCatalog:
+    """Copy source revisions and target selections before analyzing any declarations.
 
     :param sources: Host catalog or None for an empty catalog.
-    :returns: Independent path table. Missing entries have no key until confirmed.
+    :returns: Independent tables of source documents and directive targets.
     :raises LclValidationError: If the input is not a source catalog.
     """
     if sources is None:
-        return {}
+        return SourceCatalog({}, DynamicTargets({}))
     if type(sources) is not ConfigSources:
         raise LclValidationError(
             "expected a ConfigSources catalog", code=ConfigurationErrorCode.E23_RESOLVER_RESULT_TYPE
         )
     # Only this module snapshots the mutable catalog for the import walker.
-    return sources._documents.copy()  # pyright: ignore[reportPrivateUsage]
+    return SourceCatalog(
+        sources._documents.copy(),  # pyright: ignore[reportPrivateUsage]
+        DynamicTargets(sources._targets),  # pyright: ignore[reportPrivateUsage]
+    )

@@ -1,9 +1,12 @@
 """Limit uncertain introductions to the places where they can provide a binding."""
 
+from datetime import date
+
 import pytest
 
 from lclang.config import ConfigSchema, ConfigSources, analyze_config
 from lclang.error import ConfigurationErrorCode, DataModelErrorCode, LanguageErrorCode
+from lclang.lang.types import TypeEnvironment
 
 
 @pytest.mark.parametrize("target", ['"pending.lclcfg"', 'f"{market}.lclcfg"'])
@@ -101,3 +104,38 @@ def test_later_bindings_and_locals_win_even_when_a_file_is_pending() -> None:
     assert types["a"].kind == types["b"].kind == "unknown"
     assert types["c"].name == types["d"].name == "str"
     assert types["local"].args[0].name == "int"
+
+
+@pytest.mark.parametrize("callee", ["previous", "alias"])
+def test_pending_overrides_do_not_constrain_forwarded_arguments(callee: str) -> None:
+    """Defer both direct and aliased calls until an earlier function is confirmed."""
+    host = TypeEnvironment()
+    host.define_variable("day", date)
+    sources = ConfigSources()
+    sources.define_source("identity.lclcfg", "previous: c -> c")
+    text = (
+        'previous: c -> c.prev_bd(day)\nusing? f"{market}.lclcfg"\n'
+        f"alias: previous\nouter: x -> {callee}(x)\ny: outer(1)"
+    )
+    environment = host.freeze()
+    draft = analyze_config(text, environment=environment, sources=sources)
+    assert [item.code for item in draft.diagnostics] == [
+        ConfigurationErrorCode.E42_UNRESOLVED_TARGET
+    ]
+    refs = [r for r in draft.references if r.name == "previous"]
+    assert refs and all(r.symbol_id is None for r in refs)
+    assert next(s.type for s in draft.symbols if s.name == "y").kind == "unknown"
+    site = draft.imports[0].site
+    sources.map_target(site, "identity.lclcfg")
+    selected = analyze_config(text, environment=environment, sources=sources)
+    assert not selected.diagnostics
+    assert next(s.type for s in selected.symbols if s.name == "y").name == "int"
+    replacement = next(s for s in selected.symbols if s.document_id == 1 and s.name == "previous")
+    assert all(
+        r.symbol_id == replacement.symbol_id for r in selected.references if r.name == "previous"
+    )
+    sources.map_target(site, None)
+    absent = analyze_config(text, environment=environment, sources=sources)
+    (issue,) = absent.diagnostics
+    assert issue.code == LanguageErrorCode.E52_ARGUMENT_TYPE_MISMATCH
+    assert issue.span and issue.span.start.line == 5

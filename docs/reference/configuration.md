@@ -366,7 +366,9 @@ directive. A pending optional import can supply names but reserves its
 namespace only after the target resolves. A pending `using` may replace
 an earlier definition or introduce a local name that hides one from an
 outer scope. References that depend on that choice have type `Unknown`
-until the host selects a target or confirms its absence. Later explicit
+until the host selects a target or confirms its absence. A pending
+replacement also leaves the reference unbound. An earlier function's
+signature cannot constrain calls through that name or an alias. Later explicit
 definitions and function parameters still have their usual precedence.
 An unrelated file outside that scope still reports its own unbound names.
 Required absences, cycles, invalid targets and exceeded

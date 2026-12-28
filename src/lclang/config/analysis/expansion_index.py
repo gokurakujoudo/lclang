@@ -4,6 +4,7 @@ Defines ``create_resolvers``, ``index_expansion``, ``add_namespace``,
 ``collect_roots`` and ``defer_accesses``.
 """
 
+from dataclasses import replace
 from types import MappingProxyType
 
 from lclang.config.analysis.declaration_index import (
@@ -207,3 +208,24 @@ def defer_accesses(state: InferenceState, graph: ImportGraph, scopes: list[Expan
             pending.get(".".join(parts[:end]), ()) > declared for end in range(len(parts))
         ):
             state.deferred_accesses.add(identity)
+
+            state.references[identity] = replace(reference, symbol_id=None)
+    # Function inference follows lexical aliases, even before a call has a
+    # type. Those aliases and editor queries must see the same unresolved use.
+    state.scope = replace(
+        state.scope,
+        node_symbols=MappingProxyType(
+            {
+                key: symbol
+                for key, symbol in state.scope.node_symbols.items()
+                if key not in state.deferred_accesses
+            }
+        ),
+        node_references=MappingProxyType(state.references.copy()),
+        references=tuple(
+            sorted(
+                state.references.values(),
+                key=lambda item: (item.document_id, item.span.start.offset),
+            )
+        ),
+    )

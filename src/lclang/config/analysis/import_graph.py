@@ -7,8 +7,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from lclang.config.analysis.config_sources import SourceDocument
-from lclang.config.analysis.dynamic_targets import DynamicTargets
+from lclang.config.analysis.config_sources import SourceCatalog
 from lclang.config.analysis.import_resolution import ImportResolution, collect_imports
 from lclang.config.analysis.target_resolution import resolve_target
 from lclang.config.config_document import ConfigImport, ConfigUsing
@@ -97,19 +96,17 @@ class ImportGraph:
     def __init__(
         self,
         root: TolerantParseResult,
-        sources: dict[Path, SourceDocument | None],
+        catalog: SourceCatalog,
         limits: ConfigLoadLimits,
-        targets: DynamicTargets | None = None,
     ) -> None:
         """Start at a validated root and follow directives in depth-first order.
 
         :param root: Original root with its own character and declaration limits checked.
-        :param sources: Detached text and confirmed absences.
+        :param catalog: Detached text, confirmed absences and dynamic selections.
         :param limits: Maximum depth, unique sources, characters and declarations.
-        :param targets: Detached selections for dynamic directives.
         """
-        self.sources = sources
-        self.targets = targets or DynamicTargets({})
+        self.sources = catalog.documents
+        self.targets = catalog.targets
         self.limits = limits
         self.documents = [AnalysisDocument(0, root)]
         self.edges: dict[tuple[int, int], ImportResolution] = {}
