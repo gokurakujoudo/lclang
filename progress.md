@@ -17,6 +17,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
   in `lclang.lang.types`.
 - Static expression analysis in `lclang.lang.analysis` with source queries,
   lexical references and structured type diagnostics.
+- Cursor queries on expression and configuration results return expected
+  types, call signatures and completion edits for each document instance.
 - Static checks for bound methods, overloads, enum arguments, generic
   return types and host operators.
 - Arrow function inference across forward references, aliases and calls.

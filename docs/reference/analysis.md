@@ -223,3 +223,81 @@ Operators on host types use their declared signatures. For instance,
 declaring a method `__and__(self, other: Self) -> Self` on a dependency
 type allows `prices & positions` when both operands have that type.
 An incompatible right operand produces `LCL153191`.
+
+## Complete an unfinished call
+
+Use the position immediately after the dot to request enum members.
+The same query identifies the enclosing method and the type it expects.
+
+<!-- lclang-doc-exec -->
+```python
+from enum import StrEnum
+
+from lclang.config import ConfigSchema, analyze_config, parse_config_tolerant
+from lclang.lang.types import TypeEnvironment
+
+
+class TaskState(StrEnum):
+    SUCCESS = "Success"
+    ERROR = "Error"
+
+
+class PriceTask:
+    def require(self, required: TaskState) -> bool:
+        raise AssertionError("Analysis must never call this method.")
+
+
+types = TypeEnvironment()
+types.define_enum("TaskState", TaskState)
+types.define_class(PriceTask)
+types.define_variable("prices", PriceTask)
+schema = ConfigSchema()
+schema.define_field("tasks.*.priority", int)
+text = 'tasks.nav.depends: prices.require(TaskState.\ntasks.nav.priority: "3000"'
+draft = parse_config_tolerant(text, revision="7")
+result = analyze_config(draft, environment=types.freeze(), schema=schema)
+position = draft.source.get_position_at(text.index("\n"))
+context = result.get_context_at(position)
+assert context and context.receiver_type and context.receiver_type.kind == "class"
+assert context.expected_type and context.expected_type.kind == "enum"
+help_info = result.get_signature_at(position)
+assert help_info and help_info.argument_index == 0
+items = result.get_completions_at(position)
+assert [item.label for item in items] == ["SUCCESS", "ERROR"]
+assert all(item.replacement_span.snapshot is None for item in items)
+assert any(issue.code == "LCL341191" for issue in result.diagnostics)
+```
+
+`TaskState` names the class. Its members are the enum values that
+`require` accepts. The missing member and closing parenthesis leave the
+next declaration available for checking. Its quoted priority is a string,
+so the field rule reports a mismatch.
+
+The three queries also work on `analyze_expression()` results. Each takes
+a `SourcePosition` and an optional keyword-only `document_id` that defaults
+to zero. When an import appears twice, use the ID of the occurrence being
+edited and the position from that document's own source index. An invalid
+position or document ID raises `LclValidationError`.
+
+| Query | Result |
+| --- | --- |
+| `get_context_at()` | `AnalysisContext` with the parser's `syntax`, `receiver_type`, `expected_type`, `visible_symbols` and optional `signature`. |
+| `get_signature_at()` | `SignatureHelp` with `signatures`, `active_signature`, `argument_index` and `keyword_name`. Indices start at zero. The active signature can be unknown when several overloads fit. |
+| `get_completions_at()` | A tuple of `Completion` records. Display the `label`, `kind`, `description` and optional `type`. Apply `insert_text` to the half-open `replacement_span` in that revision. |
+
+Without a matching context or a known signature, the corresponding query
+returns `None`. Unavailable completions produce an empty tuple. Keyword
+suggestions omit arguments already supplied, including those in a known
+tuple or dictionary expansion. After a named argument, the expected type
+reflects the remaining keyword choices. A literal argument can select an
+overload even before the closing parenthesis. If several signatures still
+fit, a shared keyword can accept a union of their types.
+
+Registered configuration fields can suggest concrete names and allowed
+scalar values. The edit replaces the whole scalar, including a numeric
+sign. The result keeps the field rules in effect at analysis time.
+
+Edit ranges omit the source snapshot. The parser's syntax context still
+belongs to the original source. A host can use its `callee_span` and
+`argument_spans` to locate a string passed to `dep.task("publish_prices")`
+and decide how to navigate to that task.

@@ -21,6 +21,7 @@ from lclang.config.analysis.expanded_declarations import (
 from lclang.config.analysis.import_graph import ImportGraph
 from lclang.config.analysis.namespace_checking import check_namespaces
 from lclang.config.config_document import ConfigDefinition, ConfigImport
+from lclang.lang.analysis.fragment_scopes import visit_fragments
 from lclang.lang.analysis.inference_state import InferenceState
 from lclang.lang.analysis.scope_resolution import ScopeResolver
 from lclang.lang.analysis.symbols import Symbol
@@ -153,12 +154,28 @@ def index_expansion(
     root.select_bindings(bindings)
     check_namespaces(root, scopes, entries, history, graph)
     locals_by_scope = collect_roots(entries, scopes, root)
+    groups: list[list[LclAstNode]] = [[] for _ in scopes]
     for owner, node in expressions:
-        scope_id = scopes[owner].scope_id
-        resolver = resolvers[owner]
-        resolver.visit(node, locals_by_scope[scope_id])
+        groups[owner].append(node)
+    iterations: dict[int, Symbol] = {}
+    aliases_by_document = tuple(MappingProxyType(locals_by_scope[s.scope_id]) for s in scopes)
+    for owner, roots in enumerate(groups):
+        iterations.update(
+            visit_fragments(
+                resolvers[owner],
+                graph.documents[owner].syntax,
+                roots,
+                outer=aliases_by_document[owner],
+            )
+        )
     index = root.freeze(tuple(node for _, node in expressions))
-    return DeclarationIndex(index, tuple(sites), MappingProxyType(effective))
+    return DeclarationIndex(
+        index,
+        tuple(sites),
+        MappingProxyType(effective),
+        MappingProxyType(iterations),
+        aliases_by_document,
+    )
 
 
 def defer_accesses(state: InferenceState, graph: ImportGraph, scopes: list[Expansion]) -> None:

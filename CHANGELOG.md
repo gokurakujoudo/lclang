@@ -18,6 +18,9 @@
 
 ### Expression editing
 
+- Use `get_context_at()`, `get_signature_at()` and `get_completions_at()`
+  on expression and configuration analysis results. Editors can suggest
+  members, keywords and configuration fields while a call is still open.
 - `lclang.lang.parse_expression_tolerant()` keeps the syntax and source
   ranges of unfinished expressions. Query the cursor for the active member,
   call, keyword or replacement range. Strict parsing remains available for

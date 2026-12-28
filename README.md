@@ -309,6 +309,9 @@ ordinary file layout.
 For type checking before evaluation, start with
 [`analyze_expression()`](docs/reference/analysis.md). It accepts a host type
 snapshot and reports inferred types at the original source locations.
+On both expression and configuration results, editors can
+[request completions and signatures](docs/reference/analysis.md#complete-an-unfinished-call)
+even when the call is incomplete.
 For a configuration draft, use
 [`analyze_config()`](docs/reference/configuration.md#check-field-types-before-loading)
 with a `ConfigSchema` to check the final value of each field. Supply

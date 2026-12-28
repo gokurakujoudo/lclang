@@ -71,17 +71,18 @@ class SymbolTable:
                         and standard_types.bindings[name] == binding
                     ):
                         continue
+                    annotation = binding.type
+                    if binding.masked:
+                        annotation = UNKNOWN
+                    elif binding.kind == "enum":
+                        annotation = TypeDescriptor("class", name=binding.type.name)
                     self.bindings[name] = self.add_symbol(
                         name,
                         binding.kind,
                         binding.span,
                         binding.masked,
-                        annotation=(
-                            TypeDescriptor("class", name=binding.type.name)
-                            if binding.kind == "enum"
-                            else binding.type
-                        ),
-                        description=binding.description,
+                        annotation=annotation,
+                        description="" if binding.masked else binding.description,
                         external=True,
                     )
 
