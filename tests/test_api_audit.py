@@ -14,6 +14,7 @@ import lclang.cli
 import lclang.config
 import lclang.error
 import lclang.lang
+import lclang.lang.analysis
 import lclang.lang.ast
 import lclang.lang.common
 import lclang.lang.engine
@@ -29,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_MODULES = (
     lclang,
     lclang.lang,
+    lclang.lang.analysis,
     lclang.error,
     lclang.lang.ast,
     lclang.lang.common,

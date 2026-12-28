@@ -15,6 +15,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
   enums, with explicit member and signature overrides.
 - Manual host type declarations, overloads, operators and immutable type snapshots
   in `lclang.lang.types`.
+- Static expression analysis in `lclang.lang.analysis` with source queries,
+  lexical references and structured type diagnostics.
 - Versioned JSON metadata for editors through `export_type_metadata()`, with
   named references for recursive types and filtering for masked bindings.
 
