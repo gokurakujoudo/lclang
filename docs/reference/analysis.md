@@ -223,3 +223,185 @@ Operators on host types use their declared signatures. For instance,
 declaring a method `__and__(self, other: Self) -> Self` on a dependency
 type allows `prices & positions` when both operands have that type.
 An incompatible right operand produces `LCL153191`.
+
+## Complete an unfinished call
+
+Use the position immediately after the dot to request enum members.
+The same query identifies the enclosing method and the type it expects.
+
+<!-- lclang-doc-exec -->
+```python
+from enum import StrEnum
+
+from lclang.config import ConfigSchema, analyze_config, parse_config_tolerant
+from lclang.lang.types import TypeEnvironment
+
+
+class TaskState(StrEnum):
+    SUCCESS = "Success"
+    ERROR = "Error"
+
+
+class PriceTask:
+    def require(self, required: TaskState) -> bool:
+        raise AssertionError("Analysis must never call this method.")
+
+
+types = TypeEnvironment()
+types.define_enum("TaskState", TaskState)
+types.define_class(PriceTask)
+types.define_variable("prices", PriceTask)
+schema = ConfigSchema()
+schema.define_field("tasks.*.priority", int)
+text = 'tasks.nav.depends: prices.require(TaskState.\ntasks.nav.priority: "3000"'
+draft = parse_config_tolerant(text, revision="7")
+result = analyze_config(draft, environment=types.freeze(), schema=schema)
+position = draft.source.get_position_at(text.index("\n"))
+context = result.get_context_at(position)
+assert context and context.receiver_type and context.receiver_type.kind == "class"
+assert context.expected_type and context.expected_type.kind == "enum"
+help_info = result.get_signature_at(position)
+assert help_info and help_info.argument_index == 0
+items = result.get_completions_at(position)
+assert [item.label for item in items] == ["SUCCESS", "ERROR"]
+assert all(item.replacement_span.snapshot is None for item in items)
+assert any(issue.code == "LCL341191" for issue in result.diagnostics)
+```
+
+`TaskState` names the class. Its members are the enum values that
+`require` accepts. The missing member and closing parenthesis leave the
+next declaration available for checking. Its quoted priority is a string,
+so the field rule reports a mismatch.
+
+The three queries also work on `analyze_expression()` results. Each takes
+a `SourcePosition` and an optional keyword-only `document_id` that defaults
+to zero. When an import appears twice, use the ID of the occurrence being
+edited and the position from that document's own source index. An invalid
+position or document ID raises `LclValidationError`.
+
+| Query | Result |
+| --- | --- |
+| `get_context_at()` | `AnalysisContext` with the parser's `syntax`, `receiver_type`, `expected_type`, `visible_symbols` and optional `signature`. |
+| `get_signature_at()` | `SignatureHelp` with `signatures`, `active_signature`, `argument_index` and `keyword_name`. Indices start at zero. The active signature can be unknown when several overloads fit. |
+| `get_completions_at()` | A tuple of `Completion` records. Display the `label`, `kind`, `description` and optional `type`. Apply `insert_text` to the half-open `replacement_span` in that revision. |
+
+Without a matching context or a known signature, the corresponding query
+returns `None`. Unavailable completions produce an empty tuple. Keyword
+suggestions omit arguments already supplied, including those in a known
+tuple or dictionary expansion. After a named argument, the expected type
+reflects the remaining keyword choices. A literal argument can select an
+overload even before the closing parenthesis. If several signatures still
+fit, a shared keyword can accept a union of their types.
+
+Registered configuration fields can suggest concrete names and allowed
+scalar values. The edit replaces the whole scalar, including a numeric
+sign. The result keeps the field rules in effect at analysis time.
+
+Edit ranges omit the source snapshot. The parser's syntax context still
+belongs to the original source. A host can use its `callee_span` and
+`argument_spans` to locate a string passed to `dep.task("publish_prices")`
+and decide how to navigate to that task.
+
+## Connect a configuration editor
+
+Register the host's types once and share the exported catalog with the
+editor. The host can analyze an unfinished call, locate a definition and
+show other errors from the same revision.
+
+<!-- lclang-doc-case: editor-integration -->
+
+<!-- lclang-doc-file: tasks.lclcfg -->
+```lclcfg
+prices: dep.task("publish_prices")
+tasks.nav.depends: prices.require(TaskState.
+tasks.nav.priority: "3000"
+```
+
+<!-- lclang-doc-exec -->
+```python
+from enum import StrEnum
+from pathlib import Path
+
+from lclang.config import ConfigSchema, analyze_config, parse_config_tolerant
+from lclang.lang.types import TypeEnvironment, export_type_metadata
+
+
+class TaskState(StrEnum):
+    SUCCESS = "Success"
+    FAILURE = "Failure"
+
+
+class TaskDependency:
+    pass
+
+
+class TaskReference:
+    def require(self, state: TaskState) -> TaskDependency:
+        raise AssertionError("No task lookup is needed.")
+
+
+class Dependencies:
+    def task(self, name: str) -> TaskReference:
+        raise AssertionError("The editor needs only the signature.")
+
+
+types = TypeEnvironment()
+types.define_class(TaskDependency)
+types.define_class(TaskReference)
+types.define_enum("TaskState", TaskState)
+types.define_namespace("dep", Dependencies)
+environment = types.freeze()
+metadata = export_type_metadata(environment)
+assert metadata["schema_version"] == 1
+
+schema = ConfigSchema()
+schema.define_field("tasks.*.depends", TaskDependency | None)
+schema.define_field("tasks.*.priority", int)
+text = Path("tasks.lclcfg").read_text(encoding="utf-8")
+draft = parse_config_tolerant(text, source_name="tasks.lclcfg", revision="7")
+result = analyze_config(draft, environment=environment, schema=schema)
+position = draft.source.get_position_at
+cursor = position(text.index("TaskState.") + len("TaskState."))
+assert {item.label for item in result.get_completions_at(cursor)} == {
+    "SUCCESS", "FAILURE"
+}
+signature = result.get_signature_at(cursor)
+assert signature and signature.argument_index == 0
+assert any(d.code == "LCL341191" for d in result.diagnostics)
+
+use = position(text.index("prices.require"))
+symbol = result.find_definition_at(use)
+assert symbol and symbol.span and symbol.span.start.line == 1
+references = result.find_references_of(symbol.span.start)
+assert len(references) == 1 and references[0].span.start == use
+
+argument = result.get_context_at(position(text.index("publish_prices")))
+assert argument and argument.syntax.callee_span
+callee = argument.syntax.callee_span
+assert text[callee.start.offset:callee.end.offset] == "dep.task"
+value, = argument.syntax.argument_spans
+assert text[value.start.offset:value.end.offset] == '"publish_prices"'
+```
+
+<!-- /lclang-doc-case -->
+
+The editor can offer the two enum members at the cursor and mark the
+priority string on the next line. The definition of `prices` is in the
+first line. The host decides whether the string argument identifies a task
+in another system.
+
+`find_definition_at(position, *, document_id=0)` returns the selected
+`Symbol`. A host declaration without a source location has a name and type
+but no span. Check the span before jumping. `find_references_of()` returns
+only uses of that exact declaration. Both queries follow bindings across
+import instances, local parameters and overrides.
+
+The full dotted name on the left side of a definition shares one range,
+including its separators. Each segment of a reference has its own range.
+Positions use the original source revision. After an edit, analyze the
+new revision and use its document IDs and positions together.
+
+If a pending file may replace a declaration, the editor can still offer
+its name. The candidate has an unknown type and the reference has no
+jump destination. Analyze again after mapping the target or confirming
+that an optional file is missing.

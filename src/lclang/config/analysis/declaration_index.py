@@ -5,7 +5,7 @@ Defines ``DefinitionSite``, ``DeclarationIndex``, ``get_definition_kind``,
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from lclang.config.config_document import ConfigDefinition, ConfigDocument
@@ -42,11 +42,15 @@ class DeclarationIndex:
     :param scope: Resolved references, local scopes and selected global bindings.
     :param declarations: Definitions in source order, including replaced definitions.
     :param effective: Last definition of each exact spelling before host fallback.
+    :param iterations: Target symbols for complete inputs of unfinished comprehensions.
+    :param local_bindings: Unqualified aliases visible inside each physical source.
     """
 
     scope: SymbolIndex
     declarations: tuple[DefinitionSite, ...]
     effective: Mapping[str, DefinitionSite]
+    iterations: Mapping[int, Symbol] = field(default_factory=lambda: MappingProxyType({}))
+    local_bindings: tuple[Mapping[str, Symbol], ...] = ()
 
     @property
     def masked_names(self) -> frozenset[str]:

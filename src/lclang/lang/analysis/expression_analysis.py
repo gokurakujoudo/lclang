@@ -13,11 +13,12 @@ from lclang.lang.analysis.analysis_options import (
     get_standard_catalog,
     resolve_options,
 )
-from lclang.lang.analysis.analysis_result import AnalysisResult
+from lclang.lang.analysis.analysis_result import AnalysisResult, attach_queries
+from lclang.lang.analysis.fragment_scopes import infer_fragments, visit_fragments
 from lclang.lang.analysis.function_inference import prepare_functions
 from lclang.lang.analysis.inference_state import InferenceState
+from lclang.lang.analysis.query_index import freeze_query_index
 from lclang.lang.analysis.scope_resolution import ScopeResolver
-from lclang.lang.analysis.type_inference import infer_expression
 from lclang.lang.common.language_version import LCL_V1, LanguageVersion
 from lclang.lang.common.source_location import SourceOrigin
 from lclang.lang.engine.parser.tolerant_parse_result import (
@@ -55,14 +56,12 @@ def analyze_expression(
     resolver = ScopeResolver(get_source_tokens(syntax), 0, environment, standard, None, None)
     resolver.select_bindings({})
     roots = get_expression_fragments(syntax)
-    for root in roots:
-        resolver.visit(root, {})
+    iterations = visit_fragments(resolver, syntax, roots)
     state = InferenceState(
         resolver.freeze(roots), collect_declarations(standard, environment), policy
     )
     prepare_functions(state, roots, {})
-    for root in roots:
-        infer_expression(state, root)
+    infer_fragments(state, roots, iterations)
     return build_result(syntax, state)
 
 
@@ -127,7 +126,7 @@ def build_result(syntax: TolerantParseResult, state: InferenceState) -> Analysis
     :returns: Independent result for the public queries.
     """
     syntax_issues = tuple(replace(issue, document_id=0) for issue in syntax.diagnostics)
-    return AnalysisResult(
+    result = AnalysisResult(
         (AnalysisDocument(0, syntax),),
         tuple(state.symbols),
         tuple(
@@ -139,3 +138,12 @@ def build_result(syntax: TolerantParseResult, state: InferenceState) -> Analysis
         tuple(sorted(state.references.values(), key=lambda ref: ref.span.start.offset)),
         (*syntax_issues, *state.diagnostics),
     )
+    query = freeze_query_index(
+        state.scope,
+        state.symbols,
+        state.declarations,
+        state.expressions,
+        state.expected_types,
+        state.calls,
+    )
+    return attach_queries(result, (query,))
