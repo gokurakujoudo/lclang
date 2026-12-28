@@ -2,8 +2,22 @@
 
 ## Unreleased
 
+### Configuration editing
+
+- `lclang.config.parse_config_tolerant()` reports errors across a draft,
+  keeps later definitions available and identifies the field under the cursor.
+  Strict parsing and loading retain their existing continuation rules.
+- `lclang.config.analyze_config()` checks the final value of each field
+  against a host-defined `ConfigSchema`. It resolves forward references and
+  reports mismatches at the original source locations without running the draft.
+- Pass `ConfigSources` to analyze file introductions from in-memory revisions.
+  Each occurrence has its own document ID, even under repeated aliases.
+
 ### Expression editing
 
+- Use `get_context_at()`, `get_signature_at()` and `get_completions_at()`
+  on expression and configuration analysis results. Editors can suggest
+  members, keywords and configuration fields while a call is still open.
 - `lclang.lang.parse_expression_tolerant()` keeps the syntax and source
   ranges of unfinished expressions. Query the cursor for the active member,
   call, keyword or replacement range. Strict parsing remains available for
@@ -20,6 +34,14 @@
   past the input and reported `LCL111890`.
 
 ### Host type declarations
+
+- Inspect expression types and references with `analyze_expression()` in
+  `lclang.lang.analysis`. Type queries use the exact source revision.
+- Check arguments against host signatures and overloads. The analyzer
+  respects enum identity and declared operator results.
+- Infer parameter and return types for LCL arrow functions from declared
+  signatures, defaults and calls, including calls before a definition.
+  Recursive types that exceed the inference budget produce warning `LCL154591`.
 
 - Use trusted Python annotations to declare host types and overloaded
   functions. Explicit signatures and members take precedence.

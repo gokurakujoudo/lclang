@@ -40,7 +40,8 @@ def validate_references(
             expected = "class" if item.kind == "instance" else item.kind
             target = declarations.get(str(item.name))
             require_declaration(
-                target is not None and target.kind == expected,
+                target is not None
+                and (target.kind == expected or item.kind == "class" and target.kind == "enum"),
                 "type reference requires a matching declaration",
             )
         pending.extend(item.args)

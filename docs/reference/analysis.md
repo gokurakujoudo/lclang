@@ -1,0 +1,298 @@
+# Static analysis
+
+Use `analyze_expression()` to check an expression before you have values
+for its inputs. It reads declarations from a [host type snapshot](host-types.md)
+and the standard catalog. It never creates a Frame, runs an LCL function,
+awaits a service or calls a Python property.
+
+## Check an expression
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.lang.analysis import analyze_expression
+from lclang.lang.types import TypeEnvironment
+
+types = TypeEnvironment()
+types.define_variable("codes", list[int])
+catalog = types.freeze()
+
+result = analyze_expression("codes[0] + 1", environment=catalog, revision="v1")
+source = result.documents[0].syntax.source
+item = result.get_type_at(source.get_position_at(5))
+assert item is not None and item.name == "int"
+assert result.expression_types[0].type.name == "int"
+assert result.diagnostics == ()
+```
+
+The opening bracket belongs to the subscription. The catalog tells the
+analyzer that an item of `codes` has type `int`. It does not tell the
+analyzer whether index zero exists.
+
+The synchronous entry point accepts source text or the result of
+`parse_expression_tolerant()`. The keyword arguments are `environment`,
+`options`, `origin`, `version` and `revision`. A parsed input keeps its
+own origin and revision. Leave them unspecified or supply matching values.
+A configuration document, conflicting metadata or an invalid Python argument
+raises `LclValidationError`. Source errors appear in `diagnostics`.
+
+## Interpret the result
+
+An `AnalysisResult` holds immutable tuples. Each `AnalysisDocument` keeps its
+syntax and the coordinate index for that exact revision. The expression
+document has ID zero, no parent, no introduction site and no alias.
+Reanalyzing edited text leaves the original result intact.
+
+| Attribute | Contents |
+| --- | --- |
+| `documents` | Source revisions indexed by document ID. |
+| `symbols` | Declarations with a local identity, name, qualified name, kind, type, description and optional location. |
+| `references` | Identifier uses in source order. A resolved reference carries its declaration's symbol ID. |
+| `expression_types` | `TypedExpression` records with document ID, span and type. For a shared start offset the outer expression comes first. |
+| `diagnostics` | [Structured issues](errors.md), including syntax errors and incompatible types. |
+
+`get_type_at(position, *, document_id=0)` selects the smallest expression
+whose half-open span contains the specified code point. It returns `None`
+outside expressions and a descriptor with `kind="unknown"` when the type
+cannot be established. Invalid positions and unknown document IDs raise
+`LclValidationError`. Use the document's own index to convert UTF-16 editor
+coordinates. Source text, syntax and tokens belong to the caller and may
+contain sensitive values.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.lang.analysis import AnalysisOptions, analyze_expression
+
+options = AnalysisOptions(include_standard_types=False)
+result = analyze_expression("[1, 2]['first']", options=options)
+issue, = result.diagnostics
+assert issue.code == "LCL153192"
+assert issue.actual_type == "str"
+assert issue.span is not None and issue.span.start.offset == 7
+```
+
+A list needs an integer index or a slice. A host can declare a variable
+of type `slice`. For slices written in LCL, each bound must be an integer,
+an object that supports indexing or `None`. The diagnostic points to the
+incompatible index or bound. For a tuple with known positions a literal index
+can select the exact element type. For dictionaries the result uses the
+declared or inferred value type. An incompatible key or an unhashable
+list, dictionary or set produces an index diagnostic. Mixed displays preserve distinct
+alternatives, and an empty list starts with an unknown element type.
+
+## Type evidence and options
+
+All `AnalysisOptions` arguments are keyword-only Booleans.
+`include_standard_types=True` makes default names available. An explicit
+host declaration takes precedence. `strict_enums=True` preserves enum
+identity. `report_unknown_types=False` suppresses optional information
+messages about incomplete root types. A name with no declaration still
+produces an error.
+
+The analyzer handles literals, interpolated strings, built-in operators,
+conditionals, containers, indexing, comprehensions and declared members.
+It keeps possible operand types for `and` and `or`. Null-safe access
+preserves `None` as a possibility, while `??` replaces only the null
+alternative. Unknown operands and opaque classes can limit inference.
+The presence of a type does not guarantee that evaluation will succeed.
+
+## Infer arrow functions
+
+An arrow's body can identify the types of its parameters even before the
+first call. In the standard catalog, only `BDCalendar` declares `prev_bd`.
+Its signature tells the analyzer that `day` and the result have type `date`.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.lang.analysis import analyze_expression
+
+result = analyze_expression("(cal, day) -> cal.prev_bd(day)")
+signature, = result.expression_types[0].type.signatures
+assert [p.type.name for p in signature.parameters] == ["BDCalendar", "date"]
+assert signature.return_type.name == "date"
+assert result.diagnostics == ()
+```
+
+If several classes provide the same members, the receiver stays unknown
+until a call supplies more information. A parameter must satisfy each
+declared requirement in its function body. For example, if one method
+accepts `int | None` and another requires `int`, the shared parameter
+must be an `int`. Passing `None` then produces a diagnostic at the call.
+An integer cannot supply the `prev_bd` method, even if several calendar
+classes declare it. The analyzer reports the integer at the call site and
+uses compatible arguments to infer the receiver. A wrapper that forwards
+its parameter to another arrow inherits that member requirement. Without
+a compatible argument or a unique class, the receiver stays unknown.
+
+When an imported source is still unresolved, an arrow keeps references
+to its missing fields open. For example, `rates?.price` has an unknown
+type both inside and outside the arrow until the source is available.
+
+The analyzer also considers default expressions in the enclosing scope
+and combines types from different calls. It never evaluates a default
+or runs the function body.
+
+Configuration analysis considers calls throughout the document, including
+calls that precede the definition.
+
+<!-- lclang-doc-exec -->
+```python
+from datetime import date
+
+from lclang.config import analyze_config
+from lclang.lang.types import TypeEnvironment
+
+types = TypeEnvironment()
+types.define_variable("business_day", date)
+result = analyze_config(
+    'tasks.nav.argv: demo("nav", "UK", business_day)\n'
+    'demo: (name, book, day) -> ["python", name, book, f"{day}"]',
+    environment=types.freeze(),
+)
+demo = next(symbol for symbol in result.symbols if symbol.name == "demo")
+signature, = demo.type.signatures
+assert [p.type.name for p in signature.parameters] == ["str", "str", "date"]
+assert signature.return_type.name == "list"
+assert signature.return_type.args[0].name == "str"
+assert result.diagnostics == ()
+```
+
+`demo` formats its date argument as text, so every list element has type
+`str`. When calls supply several types for an unconstrained parameter, the
+analyzer can keep a union. For simple functions such as `x -> x` and
+`x -> [x]`, it can preserve the input and result relationship with a type
+variable and specialize the result at each call.
+
+A recursive function can have an unknown return type. If a type keeps
+growing or changing beyond the local inference budget, the analyzer emits
+warning [`LCL154591`](errors.md) and continues checking independent expressions.
+
+## Calls and operators
+
+Declare a signature for each callable the expression may use. The analyzer
+matches positional and keyword arguments, specializes generic parameters
+and checks bound methods without invoking them. It can use an async
+function's declared result even when no event loop is running.
+
+<!-- lclang-doc-exec -->
+```python
+from enum import StrEnum
+
+from lclang.lang.analysis import analyze_expression
+from lclang.lang.types import TypeEnvironment
+
+
+class State(StrEnum):
+    READY = "ready"
+
+
+async def accepts(state: State) -> bool:
+    raise AssertionError("Static checks must not call the host.")
+
+
+types = TypeEnvironment()
+types.define_enum("State", State)
+types.define_function("accepts", accepts)
+catalog = types.freeze()
+valid = analyze_expression("accepts(State.READY)", environment=catalog)
+assert not valid.diagnostics
+assert valid.expression_types[0].type.name == "bool"
+
+invalid = analyze_expression('accepts("ready")', environment=catalog)
+issue, = invalid.diagnostics
+assert issue.code == "LCL152191" and issue.severity == "error"
+assert issue.expected_type == "State" and issue.actual_type == "str"
+```
+
+The string has the same value as the enum member. Only the member has
+the declared type. With `AnalysisOptions(strict_enums=False)` a string
+literal matching a published enum value produces a warning. Other strings
+still fail the check. Neither setting converts values.
+
+When several overloads fit equally well, the result keeps their possible
+return types. One function may offer a different overload for each
+argument type. The analyzer checks up to 64 combinations of union members
+and literal values, then falls back to checking the combined argument
+types. If a variable can hold several different functions, each possible
+function must accept the call.
+
+An unpacked value of unknown length can leave the number of
+arguments undecided. In that case the analyzer reports only conflicts it
+can establish. A bad item in a list can have its own diagnostic range.
+
+Operators on host types use their declared signatures. For instance,
+declaring a method `__and__(self, other: Self) -> Self` on a dependency
+type allows `prices & positions` when both operands have that type.
+An incompatible right operand produces `LCL153191`.
+
+## Complete an unfinished call
+
+Use the position immediately after the dot to request enum members.
+The same query identifies the enclosing method and the type it expects.
+
+<!-- lclang-doc-exec -->
+```python
+from enum import StrEnum
+
+from lclang.config import ConfigSchema, analyze_config, parse_config_tolerant
+from lclang.lang.types import TypeEnvironment
+
+
+class TaskState(StrEnum):
+    SUCCESS = "Success"
+    ERROR = "Error"
+
+
+class PriceTask:
+    def require(self, required: TaskState) -> bool:
+        raise AssertionError("Analysis must never call this method.")
+
+
+types = TypeEnvironment()
+types.define_enum("TaskState", TaskState)
+types.define_class(PriceTask)
+types.define_variable("prices", PriceTask)
+schema = ConfigSchema()
+schema.define_field("tasks.*.priority", int)
+text = 'tasks.nav.depends: prices.require(TaskState.\ntasks.nav.priority: "3000"'
+draft = parse_config_tolerant(text, revision="7")
+result = analyze_config(draft, environment=types.freeze(), schema=schema)
+position = draft.source.get_position_at(text.index("\n"))
+context = result.get_context_at(position)
+assert context and context.receiver_type and context.receiver_type.kind == "class"
+assert context.expected_type and context.expected_type.kind == "enum"
+help_info = result.get_signature_at(position)
+assert help_info and help_info.argument_index == 0
+items = result.get_completions_at(position)
+assert [item.label for item in items] == ["SUCCESS", "ERROR"]
+assert all(item.replacement_span.snapshot is None for item in items)
+assert any(issue.code == "LCL341191" for issue in result.diagnostics)
+```
+
+`TaskState` names the class. Its members are the enum values that
+`require` accepts. The missing member and closing parenthesis leave the
+next declaration available for checking. Its quoted priority is a string,
+so the field rule reports a mismatch.
+
+The three queries also work on `analyze_expression()` results. Each takes
+a `SourcePosition` and an optional keyword-only `document_id` that defaults
+to zero. When an import appears twice, use the ID of the occurrence being
+edited and the position from that document's own source index. An invalid
+position or document ID raises `LclValidationError`.
+
+| Query | Result |
+| --- | --- |
+| `get_context_at()` | `AnalysisContext` with the parser's `syntax`, `receiver_type`, `expected_type`, `visible_symbols` and optional `signature`. |
+| `get_signature_at()` | `SignatureHelp` with `signatures`, `active_signature`, `argument_index` and `keyword_name`. Indices start at zero. The active signature can be unknown when several overloads fit. |
+| `get_completions_at()` | A tuple of `Completion` records. Display the `label`, `kind`, `description` and optional `type`. Apply `insert_text` to the half-open `replacement_span` in that revision. |
+
+Without a matching context or a known signature, the corresponding query
+returns `None`. Unavailable completions produce an empty tuple. Keyword
+suggestions omit arguments already supplied, including those in a known
+tuple or dictionary expansion. Registered configuration fields can suggest
+concrete names and allowed scalar values. The result keeps the field rules
+in effect at analysis time.
+
+Edit ranges omit the source snapshot. The parser's syntax context still
+belongs to the original source. A host can use its `callee_span` and
+`argument_spans` to locate a string passed to `dep.task("publish_prices")`
+and decide how to navigate to that task.

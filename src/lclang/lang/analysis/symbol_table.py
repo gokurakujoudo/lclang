@@ -65,12 +65,22 @@ class SymbolTable:
         for snapshot in (standard_types, environment):
             if snapshot is not None:
                 for name, binding in snapshot.bindings.items():
+                    if (
+                        name in self.bindings
+                        and standard_types
+                        and standard_types.bindings[name] == binding
+                    ):
+                        continue
                     self.bindings[name] = self.add_symbol(
                         name,
                         binding.kind,
                         binding.span,
                         binding.masked,
-                        annotation=binding.type,
+                        annotation=(
+                            TypeDescriptor("class", name=binding.type.name)
+                            if binding.kind == "enum"
+                            else binding.type
+                        ),
                         description=binding.description,
                         external=True,
                     )
@@ -148,11 +158,17 @@ class SymbolTable:
                 if path not in self.bindings:
                     self.bindings[path] = self.add_symbol(path, "proxy", None)
 
-    def report_conflict(self, ancestor: Symbol, descendant: Symbol) -> None:
+    def report_conflict(
+        self,
+        ancestor: Symbol,
+        descendant: Symbol,
+        code: DataModelErrorCode = DataModelErrorCode.E41_SCOPED_BINDING_PREFIX_CONFLICT,
+    ) -> None:
         """Report the conflicting path at its source declaration when available.
 
         :param ancestor: Real binding where the path would require a proxy.
         :param descendant: Real binding under the same prefix.
+        :param code: Registration conflict or explicit namespace collision.
         """
         primary, other = (
             (ancestor, descendant) if descendant.document_id is None else (descendant, ancestor)
@@ -168,7 +184,7 @@ class SymbolTable:
         )
         self.diagnostics.append(
             AnalysisDiagnostic(
-                DataModelErrorCode.E41_SCOPED_BINDING_PREFIX_CONFLICT,
+                code,
                 "error",
                 f"Binding '{ancestor.qualified_name}' cannot also be a prefix "
                 f"of '{descendant.qualified_name}'.",

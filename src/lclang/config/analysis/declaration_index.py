@@ -1,10 +1,11 @@
 """Index configuration declarations before resolving expression references.
 
-Defines ``DefinitionSite``, ``DeclarationIndex``, ``get_definition_kind`` and ``index_config``.
+Defines ``DefinitionSite``, ``DeclarationIndex``, ``get_definition_kind``,
+``add_definition`` and ``index_config``.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from lclang.config.config_document import ConfigDefinition, ConfigDocument
@@ -41,11 +42,15 @@ class DeclarationIndex:
     :param scope: Resolved references, local scopes and selected global bindings.
     :param declarations: Definitions in source order, including replaced definitions.
     :param effective: Last definition of each exact spelling before host fallback.
+    :param iterations: Target symbols for complete inputs of unfinished comprehensions.
+    :param local_bindings: Unqualified aliases visible inside each physical source.
     """
 
     scope: SymbolIndex
     declarations: tuple[DefinitionSite, ...]
     effective: Mapping[str, DefinitionSite]
+    iterations: Mapping[int, Symbol] = field(default_factory=lambda: MappingProxyType({}))
+    local_bindings: tuple[Mapping[str, Symbol], ...] = ()
 
     @property
     def masked_names(self) -> frozenset[str]:
@@ -67,6 +72,25 @@ def get_definition_kind(node: LclAstNode) -> str:
     if get_override_marker(node) is RUNTIME_OVERRIDE:
         return "runtime"
     return "function" if isinstance(node, LclFunction) else "definition"
+
+
+def add_definition(
+    resolver: ScopeResolver, declaration: ConfigDefinition, name: str
+) -> DefinitionSite:
+    """Create a binding with a physical span and an optionally qualified name.
+
+    :param resolver: Identifier ranges for the declaring document.
+    :param declaration: Parsed value declaration.
+    :param name: Path after all enclosing aliases have been applied.
+    :returns: Site of one occurrence, independent of later definitions.
+    """
+    expression = declaration.expression
+    spans = resolver.get_name_spans(declaration.span.start.offset, expression.span.start.offset)
+    location = SourceSpan(declaration.span.origin, spans[0].start, spans[-1].end)
+    symbol = resolver.add_symbol(
+        name, get_definition_kind(expression), location, declaration.masked
+    )
+    return DefinitionSite(symbol, expression, declaration.ordinal, spans)
 
 
 def index_config(
@@ -101,16 +125,9 @@ def index_config(
     for declaration in document.declarations:
         if not isinstance(declaration, ConfigDefinition):
             continue
-        expression = declaration.expression
-        spans = resolver.get_name_spans(declaration.span.start.offset, expression.span.start.offset)
-        location = SourceSpan(document.origin, spans[0].start, spans[-1].end)
-        symbol = resolver.add_symbol(
-            declaration.name, get_definition_kind(expression), location, declaration.masked
-        )
-        site = DefinitionSite(symbol, expression, declaration.ordinal, spans)
+        site = add_definition(resolver, declaration, declaration.name)
         sites.append(site)
         effective[declaration.name] = site
-
     resolver.select_bindings({name: site.symbol for name, site in effective.items()})
     roots = tuple(site.expression for site in sites)
     for root in roots:
