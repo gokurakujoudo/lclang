@@ -250,7 +250,13 @@ def test_overloaded_builtins_keep_argument_boundaries() -> None:
     assert {
         form.parameters[0].type.name: form.return_type.name
         for form in bindings["abs"].type.signatures
-    } == {"bool": "int", "int": "int", "float": "float", "complex": "float"}
+    } == {
+        "bool": "int",
+        "int": "int",
+        "float": "float",
+        "complex": "float",
+        "timedelta": "timedelta",
+    }
     assert (
         bindings["SnowflakeGenerator"].type.signatures[0].return_type.name == "SnowflakeGenerator"
     )

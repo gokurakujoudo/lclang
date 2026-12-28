@@ -1,6 +1,6 @@
 """Python builtins available in canonical LCL Frames.
 
-Defines ``declare_builtins`` and ``declare_extrema``.
+Defines ``declare_builtins``, ``declare_arithmetic`` and ``declare_extrema``.
 """
 
 from lclang.lang.stdlib.constructor_signatures import declare_constructors
@@ -47,31 +47,11 @@ def declare_builtins(environment: TypeEnvironment) -> None:
         kind="keyword_only",
         required=False,
     )
-    real = TypeDescriptor("named", name="float")
-    numeric = (
-        (BOOLEAN, INTEGER),
-        (INTEGER, INTEGER),
-        (real, real),
-        (TypeDescriptor("named", name="complex"), real),
-    )
-    environment.define_function(
-        "abs",
-        signatures=tuple(
-            CallableSignature((make_positional("x", operand),), result)
-            for operand, result in numeric
-        ),
-    )
     for name in ("all", "any"):
         add(name, BOOLEAN, iterable)
     for name in ("bin", "hex", "oct"):
         add(name, TEXT, make_positional("number", INTEGER))
     add("chr", TEXT, make_positional("i", INTEGER))
-    add(
-        "divmod",
-        make_generic("tuple", ITEM, ITEM),
-        make_positional("x", ITEM),
-        make_positional("y", ITEM),
-    )
     add(
         "enumerate",
         make_generic("Iterator", make_generic("tuple", INTEGER, ITEM)),
@@ -128,26 +108,73 @@ def declare_builtins(environment: TypeEnvironment) -> None:
         ParameterSpec("iterables", items, kind="var_positional"),
         strict,
     )
-    number = ParameterSpec("number", ITEM)
+    declare_arithmetic(environment, iterable)
+    declare_extrema(environment, iterable, key)
+    declare_constructors(environment, items)
+
+
+def declare_arithmetic(environment: TypeEnvironment, iterable: ParameterSpec) -> None:
+    """Distinguish numeric promotion from operations on date differences.
+
+    :param environment: Destination for arithmetic overloads.
+    :param iterable: Generic input for summation.
+    """
+    real = TypeDescriptor("named", name="float")
+    duration = TypeDescriptor("named", name="timedelta")
+    numeric = (
+        (BOOLEAN, INTEGER),
+        (INTEGER, INTEGER),
+        (real, real),
+        (TypeDescriptor("named", name="complex"), real),
+        (duration, duration),
+    )
+    environment.define_function(
+        "abs",
+        signatures=tuple(
+            CallableSignature((make_positional("x", operand),), result)
+            for operand, result in numeric
+        ),
+    )
+    divisions: list[CallableSignature] = []
+    for left in (BOOLEAN, INTEGER, real):
+        for right in (BOOLEAN, INTEGER, real):
+            arguments = (make_positional("x", left), make_positional("y", right))
+            result = real if real in (left, right) else INTEGER
+            divisions.append(CallableSignature(arguments, make_generic("tuple", result, result)))
+    divisions.append(
+        CallableSignature(
+            (make_positional("x", duration), make_positional("y", duration)),
+            make_generic("tuple", INTEGER, duration),
+        )
+    )
+    environment.define_function("divmod", signatures=divisions)
+    digits = ParameterSpec("ndigits", make_union(INTEGER, BOOLEAN, NONE), required=False)
+    number = ParameterSpec("number", real)
     environment.define_function(
         "round",
         signatures=(
-            CallableSignature((number,), INTEGER),
-            CallableSignature((number, ParameterSpec("ndigits", NONE)), INTEGER),
-            CallableSignature((number, ParameterSpec("ndigits", INTEGER)), ITEM),
+            CallableSignature((ParameterSpec("number", BOOLEAN), digits), INTEGER),
+            CallableSignature((ParameterSpec("number", INTEGER), digits), INTEGER),
+            CallableSignature((number, ParameterSpec("ndigits", NONE, required=False)), INTEGER),
+            CallableSignature(
+                (number, ParameterSpec("ndigits", make_union(INTEGER, BOOLEAN))), real
+            ),
         ),
     )
+    flags = make_positional("iterable", make_generic("Iterable", BOOLEAN))
     environment.define_function(
         "sum",
         signatures=(
+            CallableSignature((flags,), INTEGER),
+            CallableSignature(
+                (flags, ParameterSpec("start", BOOLEAN)), make_union(BOOLEAN, INTEGER)
+            ),
             CallableSignature((iterable,), make_union(ITEM, INTEGER)),
             CallableSignature(
                 (iterable, ParameterSpec("start", DEFAULT)), make_union(ITEM, DEFAULT)
             ),
         ),
     )
-    declare_extrema(environment, iterable, key)
-    declare_constructors(environment, items)
 
 
 def declare_extrema(

@@ -155,11 +155,23 @@ Each callable lists its overloads in `type.signatures`. For example,
 that describe the instances they return. Calendar factories and singletons
 share the public `BDCalendar` interface.
 
+The numeric overloads include date differences. For two dates `a` and `b`,
+`abs(a - b)` returns a `timedelta`. Dividing one duration by another with
+`divmod` returns an integer quotient and a `timedelta` remainder.
+When `dict` consumes lists of pairs, the catalog leaves the key and value
+types unknown because the list type cannot distinguish the two positions.
+
 The first type argument of `standard.bindings["env"].type` gives the
 fallback type for `env.NAME`, which is `str | None`. The `Environment`
 declaration lists `get` and `field_names` without enumerating process
-variables. A scoped override still takes precedence at runtime. To describe
-a known override, add its member to `Environment` with `define_member`.
+variables. These signatures describe the default environment. The snapshot
+knows nothing about the host's presets or scoped configuration overrides.
+
+For example, a definition of `env.PORT: 8000` makes both `env.PORT` and
+`env.get("PORT", "80")` return the integer `8000`. A scoped value wins
+even when it is `None`. Resolve the scoped name first and use the standard
+signatures only when there is no override. To describe a known attribute
+in an extended catalog, add a member to `Environment` with `define_member`.
 
 ### Iterable, text, mapping, and JSON contracts
 

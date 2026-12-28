@@ -122,5 +122,5 @@ def declare_environment(environment: TypeEnvironment) -> None:
     environment.define_variable(
         "env",
         make_generic("Environment", make_union(TEXT, NONE)),
-        description="A process environment name yields text or None unless overridden.",
+        description="Resolve scoped overrides before using these attribute and get defaults.",
     )

@@ -66,7 +66,7 @@ def declare_constructors(environment: TypeEnvironment, items: TypeDescriptor) ->
             CallableSignature((ParameterSpec("object", UNKNOWN, required=False),), TEXT),
             CallableSignature(
                 (
-                    ParameterSpec("object", encoded),
+                    ParameterSpec("object", encoded, required=False),
                     ParameterSpec("encoding", TEXT, required=False),
                     errors,
                 ),
@@ -89,6 +89,7 @@ def declare_constructors(environment: TypeEnvironment, items: TypeDescriptor) ->
         make_generic("Iterable", make_generic("tuple", KEY, VALUE)),
     )
     source_map = make_positional("mapping", source_type)
+    rows = make_positional("pairs", make_generic("Iterable", make_generic("list", UNKNOWN)))
     keywords = ParameterSpec("kwargs", VALUE, kind="var_keyword")
     environment.define_function(
         "dict",
@@ -99,5 +100,6 @@ def declare_constructors(environment: TypeEnvironment, items: TypeDescriptor) ->
             CallableSignature(
                 (source_map, keywords), make_generic("dict", make_union(KEY, TEXT), VALUE)
             ),
+            CallableSignature((rows, keywords), make_generic("dict", UNKNOWN, UNKNOWN)),
         ),
     )
