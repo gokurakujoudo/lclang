@@ -1,0 +1,165 @@
+"""Call diagnostics and return types for declared functions, methods and operators.
+
+Defines ``infer_call``, ``infer_environment_lookup``, ``report_issue`` and
+``infer_host_operation``.
+"""
+
+from dataclasses import replace
+
+from lclang.lang.analysis.inference_state import InferenceState, describe_type
+from lclang.lang.analysis.member_resolution import resolve_member
+from lclang.lang.analysis.type_compatibility import UNKNOWN, get_alternatives
+
+from lclang.error import LanguageErrorCode
+from lclang.lang.analysis.call_results import CallIssue, CallResolution
+from lclang.lang.analysis.overload_resolution import resolve_call
+from lclang.lang.ast import (
+    LclAttribute,
+    LclBinary,
+    LclCall,
+    LclConstant,
+    LclPositionalArgument,
+    LclSafeAttribute,
+    LclUnary,
+)
+from lclang.lang.types import TypeDescriptor
+
+# Unitless issue tags are emitted by binding and overload matching. Keep their
+# codes independent of the wording in the diagnostic.
+CALL_ISSUES = {
+    "not_callable": (LanguageErrorCode.E52_NOT_CALLABLE, "The target is not callable."),
+    "argument_type_mismatch": (
+        LanguageErrorCode.E52_ARGUMENT_TYPE_MISMATCH,
+        "Incompatible argument type.",
+    ),
+    "no_matching_overload": (
+        LanguageErrorCode.E52_NO_MATCHING_OVERLOAD,
+        "No overload accepts these arguments.",
+    ),
+    "missing_argument": (LanguageErrorCode.E52_MISSING_ARGUMENT, "A required argument is missing."),
+    "argument_binding_conflict": (
+        LanguageErrorCode.E52_ARGUMENT_BINDING_CONFLICT,
+        "Conflicting argument bindings.",
+    ),
+    "unexpected_argument": (LanguageErrorCode.E52_UNEXPECTED_ARGUMENT, "Unexpected argument."),
+}
+
+
+def report_issue(state: InferenceState, issue: CallIssue) -> None:
+    """Report the closest failing expression, such as a single list item.
+
+    :param state: Current document and diagnostic sink.
+    :param issue: Binding or assignment problem selected by the overload search.
+    """
+    code, message = CALL_ISSUES[issue.kind]
+    if issue.parameter_name is not None:
+        message += f" Parameter '{issue.parameter_name}'."
+    if issue.expected is not None and issue.actual is not None:
+        message += (
+            f" Expected {describe_type(issue.expected)},"
+            f" received {describe_type(issue.actual)}."
+        )
+    state.report(
+        code,
+        issue.node.span,
+        message,
+        severity="warning" if issue.warning else "error",
+        expected=issue.expected,
+        actual=issue.actual,
+    )
+
+
+def infer_environment_lookup(
+    state: InferenceState, node: LclCall, resolution: CallResolution
+) -> TypeDescriptor:
+    """Apply scoped environment overrides without reading process variables.
+
+    :param state: Current lexical bindings and inferred types.
+    :param node: Original environment lookup.
+    :param resolution: Bound name and optional default.
+    :returns: The visible override, a normal lookup type or unknown for a dynamic override.
+    """
+    label = next((arg.value for arg in resolution.arguments if arg.parameter.name == "name"), None)
+    if isinstance(label, LclConstant) and type(label.value) is str:
+        selected = state.scope.bindings.get(f"env.{label.value}")
+        if selected is not None:
+            return state.symbols[selected.symbol_id].type
+    elif any(name.startswith("env.") for name in state.scope.bindings):
+        return UNKNOWN
+    return resolution.return_type
+
+
+def infer_call(state: InferenceState, node: LclCall) -> TypeDescriptor:
+    """Bind one call and record evidence for editor queries.
+
+    :param state: Completed types of callee and arguments.
+    :param node: Parsed call occurrence.
+    :returns: Specialized result without invoking the function.
+    """
+    callee = node.function
+    targets = get_alternatives(state.read(callee))
+    if any(t.kind in ("unknown", "typevar", "self", "class", "instance") for t in targets):
+        return UNKNOWN
+    signatures = tuple(sig for t in targets for sig in t.signatures)
+    resolution = resolve_call(
+        node,
+        signatures,
+        state.read,
+        declarations=state.declarations,
+        strict_enums=state.options.strict_enums,
+    )
+    for issue in resolution.issues:
+        report_issue(state, issue)
+    if (
+        isinstance(callee, (LclAttribute, LclSafeAttribute))
+        and callee.name == "get"
+        and state.read(callee.value).name == "Environment"
+        and resolution.matched_indices
+    ):
+        resolution = replace(
+            resolution, return_type=infer_environment_lookup(state, node, resolution)
+        )
+    state.calls[id(node)] = resolution
+    for argument in resolution.arguments:
+        state.expected_types[id(argument.value)] = argument.parameter.type
+    return resolution.return_type
+
+
+def infer_host_operation(
+    state: InferenceState,
+    node: LclBinary | LclUnary,
+    receiver: TypeDescriptor,
+    operand: TypeDescriptor | None = None,
+) -> TypeDescriptor | None:
+    """Use bound operator signatures without calling a Python data model method.
+
+    :param state: Catalog and inferred operand types.
+    :param node: Original unary or binary operation.
+    :param receiver: Left-hand or sole operand type.
+    :param operand: Right-hand type for the current union alternative.
+    :returns: None for an incompatible signature, unknown when no declaration is available.
+    """
+    target, member = resolve_member(receiver, node.operator.value, state.declarations)
+    if member is None or member.kind != "operator" or target is None or not target.signatures:
+        return UNKNOWN
+    if isinstance(node, LclBinary):
+        argument = LclPositionalArgument(node.right, span=node.right.span)
+        call = LclCall(node.left, (argument,), span=node.span)
+    else:
+        call = LclCall(node.operand, span=node.span)
+    resolution = resolve_call(
+        call,
+        target.signatures,
+        lambda value: (
+            operand
+            if operand is not None and isinstance(node, LclBinary) and value is node.right
+            else state.read(value)
+        ),
+        declarations=state.declarations,
+        strict_enums=state.options.strict_enums,
+    )
+    if not resolution.matched_indices:
+        return None
+    for issue in resolution.issues:
+        report_issue(state, issue)
+    return resolution.return_type
