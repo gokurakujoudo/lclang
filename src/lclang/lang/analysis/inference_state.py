@@ -11,6 +11,7 @@ from lclang.error import AnalysisDiagnostic, LanguageErrorCode
 from lclang.error.diagnostic_records import detach_diagnostic_span
 from lclang.lang.analysis.analysis_document import TypedExpression
 from lclang.lang.analysis.analysis_options import AnalysisOptions
+from lclang.lang.analysis.call_results import CallResolution
 from lclang.lang.analysis.symbols import Reference, Symbol, SymbolIndex
 from lclang.lang.analysis.type_compatibility import UNKNOWN
 from lclang.lang.ast import LclAstNode
@@ -57,6 +58,8 @@ class InferenceState:
         self.expressions: dict[int, TypedExpression] = {}
         self.diagnostics = list(scope.diagnostics)
         self.masked = False
+        self.calls: dict[int, CallResolution] = {}
+        self.expected_types: dict[int, TypeDescriptor] = {}
 
     def read(self, node: LclAstNode) -> TypeDescriptor:
         """Look up an occurrence by identity, keeping equal literals separate.

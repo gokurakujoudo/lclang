@@ -17,6 +17,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
   in `lclang.lang.types`.
 - Static expression analysis in `lclang.lang.analysis` with source queries,
   lexical references and structured type diagnostics.
+- Static checks for bound methods, overloads, enum arguments, generic
+  return types and host operators.
 - Versioned JSON metadata for editors through `export_type_metadata()`, with
   named references for recursive types and filtering for masked bindings.
 
