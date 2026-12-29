@@ -24,6 +24,8 @@ class SiteParser(HTMLParser):
         """Parse one generated page for the structural acceptance checks."""
         super().__init__()
         self.links: list[str] = []
+        self.menu_links: list[str] = []
+        self.in_menu = False
         self.ids: set[str] = set()
         self.blocks: list[str] = []
         self.in_pre = False
@@ -31,6 +33,8 @@ class SiteParser(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = dict(attrs)
+        if tag == "nav":
+            self.in_menu = True
         if identifier := values.get("id"):
             assert identifier not in self.ids, identifier
             self.ids.add(identifier)
@@ -38,6 +42,8 @@ class SiteParser(HTMLParser):
             link := values.get("href") or values.get("src")
         ):
             self.links.append(link)
+            if self.in_menu:
+                self.menu_links.append(link)
         if tag == "img":
             assert "alt" in values
         if tag == "pre":
@@ -45,6 +51,8 @@ class SiteParser(HTMLParser):
             self.blocks.append("")
 
     def handle_endtag(self, tag: str) -> None:
+        if tag == "nav":
+            self.in_menu = False
         if tag == "pre":
             self.in_pre = False
 
@@ -86,6 +94,11 @@ def test_complete_site_links_anchors_assets_and_examples() -> None:
         paths = build_site(root, output, "revision")
         parsed = {path.resolve(): SiteParser(path) for path in output.rglob("*.html")}
         assert len(paths) == len(list((root / "docs").rglob("*.md")))
+        chapters = sorted((output / "tutorials").glob("[0-9][0-9]-*.html"))
+        home_links = parsed[(output / "index.html").resolve()].menu_links
+        assert [url for url in home_links if re.match(r"tutorials/\d\d-", url)] == [
+            path.relative_to(output).as_posix() for path in chapters
+        ]
         # Package links have no local base. Check them against the same generated HTML.
         for path in [*paths, root / "README.md", root / "CHANGELOG.md"]:
             links = parsed[path].links if path in parsed else MarkdownPage(path).links
@@ -152,14 +165,33 @@ def test_navigation_requires_all_pages_and_follows_tutorial_index() -> None:
     with TemporaryDirectory() as directory:
         root = Path(directory).resolve()
         shutil.copytree(ROOT / "docs", root / "docs")
+        tutorials = root / "docs/tutorials"
+        introduction = tutorials / "README.md"
+        chapters = sorted(tutorials.glob("[0-9][0-9]-*.md"))
+        text = introduction.read_text(encoding="utf-8")
+        introduction.write_text(
+            f"1. [See this first]({chapters[-1].name})\n\n{text}\n\n"
+            f"1. [Another recommendation]({chapters[0].name})\n",
+            encoding="utf-8",
+        )
         groups = documentation_groups(root)
-        assert groups["Tutorials"][1].name == "01-expressions-and-values.md"
-        assert [p.name for p in groups["Tutorials"][-2:]] == [
-            "18-application-logging.md",
-            "19-config-analysis.md",
+        assert [p.name for p in groups["Tutorials"]] == [
+            introduction.name,
+            *(p.name for p in chapters),
         ]
-        (root / "docs/tutorials/17-unlisted.md").write_text("# Unlisted", encoding="utf-8")
+        (tutorials / "99-unlisted.md").write_text("# Unlisted", encoding="utf-8")
+        introduction.write_text(text + "\n1. [Outside](99-unlisted.md)\n", encoding="utf-8")
         with pytest.raises(ValueError, match="Every documentation page"):
+            documentation_groups(root)
+        introduction.write_text(
+            "<!-- lclang-tutorial-contents -->\n\n"
+            f"1. [First]({chapters[0].name})\n2. [Again]({chapters[0].name})\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="Duplicate chapter"):
+            documentation_groups(root)
+        introduction.write_text("# Empty", encoding="utf-8")
+        with pytest.raises(ValueError, match="ordered tutorial contents"):
             documentation_groups(root)
 
 

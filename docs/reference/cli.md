@@ -63,6 +63,11 @@ the override takes `--verbose` as its string value, so strict parsing stays off.
 tree including ordinary failures. See [text diagnostics](text-display.md) for
 cache leaves, inline error reasons and `logger.traceback_style`.
 
+If a command fails, [look up the `LCL` code](errors.md#find-the-failing-operation)
+and follow the source location to the failing expression. When the report
+lists several failures, [check which steps completed](exceptions.md#handler-frame-cleanup-and-result-output)
+before running the command again.
+
 ## Application commands and logging
 
 A console stream supplied through `CliConfig.log_config` is borrowed from the

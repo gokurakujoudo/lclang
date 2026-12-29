@@ -1,35 +1,34 @@
 # Learn lclang: start here
 
-lclang is for configuration that has relationships, not just stored values. A
-service URL depends on an environment. A price depends on quantity, customer
-policy, and perhaps an asynchronous rate provider. Those relationships should
-stay visible and testable without becoming scattered Python glue.
+An order total depends on the quantities in a cart. Shipping might also need
+a quote from a carrier. If a customer only asks for the subtotal, why call the
+carrier? In lclang you name each calculation and ask for the one you need.
 
-LCL stands for **Lazy Context Language**:
+LCL stands for **Lazy Context Language**. You write the rules once, then give
+them fresh inputs for each request. The examples below start with one
+expression and end with a pricing policy in a file. You can run the same
+examples that the documentation tests run.
 
-- **Lazy:** a definition runs only when a requested result needs it.
-- **Context:** the same definitions can receive different inputs for each
-  request, command, tenant, or test.
-- **Language:** relationships are parsed into lclang's own immutable syntax and
-  interpreted by its async runtime. They are not passed to Python `eval` or
-  `exec`.
+## Choose a route
 
-This introduction gives you a working mental model and four complete examples.
-They progress from a one-line calculation to a reusable, file-backed pricing
-policy. By the end, you should know whether lclang fits your problem and which
-tutorial to read next.
+If you're new to lclang, start with [the first calculation](#example-1-calculate-one-expression).
+For a particular task, follow one of these routes.
 
-> **The lclang philosophy:** lclang defines a **strong way of working** and
-> provides strong **flexibility within that way**. It does not invite every
-> application to invent its own parsing, lookup, caching, and lifecycle rules.
-> It fixes those rules, then lets you be creative with definitions, dependency
-> shapes, parameters, host capabilities, and outputs. The result is expressive
-> configuration that remains recognizable, inspectable, and testable.
-
-Every chapter is published, and the documentation tests execute each marked
-example directly from its Markdown source.
+- **Check a file in an editor.** Learn the [file format](04-configuration-files.md),
+  [follow imports across files](17-configuration-composition.md),
+  [check your installed version](../installation.md#check-for-the-analysis-apis) and
+  [find a bad field and offer a completion](19-config-analysis.md) before running the task.
+- **Explain a stale price.** Start with [Modules and Frames](02-modules-and-frames.md),
+  see [what a read caches](06-caching-and-recalculation.md), [inspect a value](07-errors-and-inspection.md)
+  and [trace the order total](08-dependency-analysis.md#why-is-the-total-still-44).
+- **Ship a workflow command.** [Parse arguments](09-command-line-applications.md),
+  [track task status](10-workflow-status.md) and [connect actions](14-tree-workflows.md).
+  The [energy settlement example](15-energy-settlement-workflow.md) runs the command
+  with overrides, a dry run and an error.
 
 ## The tutorial series
+
+<!-- lclang-tutorial-contents -->
 
 0. **Start here: mental model and first application** (this page) -- decide when
    lclang is useful, then follow the path from one expression to a configuration
@@ -75,14 +74,6 @@ example directly from its Markdown source.
     dependency and run the reviewed configuration in a fresh Frame.
     [Check for the analysis APIs](../installation.md#check-for-the-analysis-apis)
     before starting this chapter.
-
-The sequence is deliberate: lessons 1-4 establish everyday use, lessons 5-8
-make behavior predictable in real applications, and lessons 9-15 apply the same
-model to larger systems. Lesson 16 shows which supporting Python APIs can
-stand alone, lesson 17 brings configuration composition and diagnostics
-together, and lesson 18 explains downstream application logging. Lesson 19
-connects editor feedback to a running task. Read the lessons in order or jump to one topic after
-finishing this introduction.
 
 ## Is lclang a good fit?
 
@@ -325,8 +316,8 @@ the clearer choice.
 ## Example 4: move policy into a configuration file
 
 Once non-Python users should edit the policy, or source locations matter for
-diagnostics, put definitions in a UTF-8 `.lclcfg` file. Create
-`pricing.lclcfg` beside the Python program:
+diagnostics, put definitions in a UTF-8 `.lclcfg` file. Save the following
+text as `pricing.lclcfg`. Run the Python example from that directory.
 
 <!-- lclang-intro-config -->
 ```lclcfg

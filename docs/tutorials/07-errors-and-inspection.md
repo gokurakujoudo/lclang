@@ -1,8 +1,9 @@
 # Errors and inspection
 
-Computed configuration needs diagnostics that explain more than a final wrong
-value. lclang keeps source spans, variable evaluation stacks, cache state,
-definition owners, and dependency structure available through public values.
+If a command just failed, [look up the error code](../reference/errors.md#find-the-failing-operation)
+or [read a complete failure report](#read-the-failure-scene). This chapter
+shows how to follow a name back to its definition and inspect the values
+the calculation already read.
 
 ## What you will learn
 
