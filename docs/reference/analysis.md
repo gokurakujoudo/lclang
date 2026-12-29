@@ -104,7 +104,9 @@ Reanalyzing edited text leaves the original result intact.
 | `diagnostics` | [Structured issues](errors.md), including syntax errors and incompatible types. |
 
 `get_type_at(position, *, document_id=0)` selects the smallest expression
-whose half-open span contains the specified code point. It returns `None`
+whose half-open span contains the specified code point. The result indexes
+these ranges separately for each document instance. If two matching ranges
+have equal length, the first in `expression_types` wins. The query returns `None`
 outside expressions and a descriptor with `kind="unknown"` when the type
 cannot be established. Invalid positions and unknown document IDs raise
 `LclValidationError`. Use the document's own index to convert UTF-16 editor
@@ -201,6 +203,21 @@ It keeps possible operand types for `and` and `or`. Null-safe access
 preserves `None` as a possibility, while `??` replaces only the null
 alternative. Unknown operands and opaque classes can limit inference.
 The presence of a type does not guarantee that evaluation will succeed.
+
+### Record fields
+
+If you write `point: {x=1, y=2}` and `start: point`, the editor suggests
+`x` and `y` after `start.`. Both fields have type `int`. Asking for
+`start.z` reports the missing field at `z`. A jump from `start.x` goes
+to the `x` in the original record, even when you imported that record
+from another file. Two imports of the same file have separate targets.
+
+For a choice between records, completions show the fields common to
+every alternative. If their types differ, the field has a union type.
+The editor offers a jump only when all alternatives refer to the same
+declaration. An unknown record shape supplies no field list. Masked
+declarations keep their fields private. This evidence belongs to the
+analysis result and does not change the host type catalog.
 
 ## Infer arrow functions
 

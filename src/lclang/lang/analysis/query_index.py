@@ -1,7 +1,7 @@
 """Freeze editor evidence without retaining a solver, runtime values or a mutable schema.
 
 Defines ``Range``, ``Slot``, ``get_range``, ``FieldHint``, ``BoundCall``, ``QueryIndex``,
-``collect_spreads``, ``find_masked_expressions`` and ``freeze_query_index``.
+``collect_spreads``, ``find_masked_expressions``, ``QuerySettings`` and ``QueryBuilder``.
 """
 
 from collections.abc import Mapping, Sequence
@@ -9,10 +9,10 @@ from dataclasses import dataclass
 from itertools import chain
 from types import MappingProxyType
 
-from lclang.lang.analysis.analysis_document import TypedExpression
 from lclang.lang.analysis.argument_binding import CallInputs, expand_keywords, expand_positional
 from lclang.lang.analysis.assignability import get_literal_value
-from lclang.lang.analysis.call_results import CallResolution
+from lclang.lang.analysis.inference_state import InferenceState
+from lclang.lang.analysis.record_fields import RecordFields
 from lclang.lang.analysis.symbols import Symbol, SymbolIndex
 from lclang.lang.analysis.type_compatibility import UNKNOWN
 from lclang.lang.ast import LclAstNode, LclCall, LclDict, LclList, LclTuple
@@ -76,6 +76,7 @@ class QueryIndex:
     :param literals: Parsed scalar arguments that distinguish incomplete overloads.
     :param locals: Lexical declarations and their visible offset intervals.
     :param types: Inferred types at exact expression ranges.
+    :param records: Visible record fields by expression range.
     :param expected: Parameter and field expectations by expression range.
     :param calls: Resolved calls keyed by their original source intervals.
     :param declarations: Nominal types used to resolve members.
@@ -90,6 +91,7 @@ class QueryIndex:
     literals: Mapping[Range, Scalar]
     locals: tuple[tuple[Symbol, tuple[Range, ...]], ...]
     types: Mapping[Range, TypeDescriptor]
+    records: Mapping[Range, RecordFields]
     expected: Mapping[Range, TypeDescriptor]
     calls: Mapping[Range, BoundCall]
     declarations: Mapping[str, TypeDeclaration]
@@ -191,92 +193,106 @@ def collect_spreads(
     return result
 
 
-def freeze_query_index(
-    scope: SymbolIndex,
-    symbols: Sequence[Symbol],
-    declarations: Mapping[str, TypeDeclaration],
-    expressions: Mapping[int, TypedExpression],
-    expected_types: Mapping[int, TypeDescriptor],
-    calls: Mapping[int, CallResolution],
-    *,
-    document_id: int = 0,
-    fields: tuple[FieldHint, ...] = (),
-    alias: str = "",
-    bindings: Mapping[str, Symbol] | None = None,
-) -> QueryIndex:
-    """Detach one document's evidence from its mutable inference tables.
+@dataclass(frozen=True, slots=True)
+class QuerySettings:
+    """Supply only choices specific to one document expansion.
 
-    :param scope: Indexed visibility ranges and selected global names.
-    :param symbols: Final declarations indexed by symbol ID.
-    :param declarations: Host and standard class metadata.
-    :param expressions: Typed expressions keyed by syntax identity.
-    :param expected_types: Required types keyed by the same identities.
-    :param calls: Resolved call shapes indexed by call node identity.
-    :param document_id: Selected expansion, independent of the physical origin.
-    :param fields: Prepared immutable field hints.
-    :param alias: Fully qualified prefix for imported field names.
-    :param bindings: Optional effective names as written inside this document.
-    :returns: Read-only lookup tables containing no AST nodes or mutable analysis state.
+    :param symbols: Declarations adjusted for pending overrides, if needed.
+    :param bindings: Local spellings and qualified bindings visible in this document.
+    :param fields: Schema hints for configuration completions.
+    :param alias: Complete imported path prefix.
     """
-    selected = scope.bindings if bindings is None else bindings
-    names = {
-        name: symbols[symbol.symbol_id]
-        for name, symbol in selected.items()
-        if symbol.qualified_name not in scope.masked_names
-    }
-    local = tuple(
-        (symbols[key], tuple(map(get_range, ranges)))
-        for key, ranges in scope.visibility.items()
-        if symbols[key].document_id == document_id
-    )
-    types: dict[Range, TypeDescriptor] = {}
-    paths: dict[Range, str] = {}
-    visible = {symbol.symbol_id: name for name, symbol in names.items()}
-    masked = find_masked_expressions(scope)
-    private_arguments = {
-        id(arg.value) for key, call in calls.items() if key in masked for arg in call.arguments
-    }
-    expected: dict[Range, TypeDescriptor] = {}
-    resolved: dict[Range, BoundCall] = {}
-    for key, expression in expressions.items():
-        if expression.document_id != document_id or key in masked:
-            continue
-        location = get_range(expression.span)
-        symbol = scope.node_symbols.get(key)
-        if symbol and symbol.symbol_id in visible:
-            paths[location] = visible[symbol.symbol_id]
-        types[location] = expression.type
-        if key in expected_types and key not in private_arguments:
-            expected[location] = expected_types[key]
-        if key in calls:
-            value = calls[key]
-            resolved[location] = BoundCall(
-                value.signatures,
-                value.matched_indices,
-                tuple((arg.argument_index, arg.parameter.name) for arg in value.arguments),
-            )
-    literals: dict[Range, Scalar] = {}
-    return QueryIndex(
-        document_id,
-        MappingProxyType(names),
-        MappingProxyType(paths),
-        MappingProxyType(
-            collect_spreads(
-                tuple(
-                    root
-                    for root in scope.roots
-                    if id(root) in expressions and expressions[id(root)].document_id == document_id
-                ),
-                types,
-                literals,
-            )
-        ),
-        MappingProxyType(literals),
-        local,
-        MappingProxyType(types),
-        MappingProxyType(expected),
-        MappingProxyType(resolved),
-        MappingProxyType(dict(declarations)),
-        fields,
-        alias,
-    )
+
+    symbols: Sequence[Symbol] | None = None
+    bindings: Mapping[str, Symbol] | None = None
+    fields: tuple[FieldHint, ...] = ()
+    alias: str = ""
+
+
+class QueryBuilder:
+    """Group evidence once and discard the solver after freezing every document."""
+
+    def __init__(self, state: InferenceState) -> None:
+        """Partition expressions and roots by expansion before building indexes.
+
+        :param state: Completed inference shared across all document instances.
+        """
+        self.state = state
+        self.declarations = MappingProxyType(dict(state.declarations))
+        masked = find_masked_expressions(state.scope)
+        self.private_arguments = {
+            id(arg.value)
+            for key, call in state.calls.items()
+            if key in masked
+            for arg in call.arguments
+        }
+        self.by_document: dict[int, list[int]] = {}
+        for key, expression in state.expressions.items():
+            if key not in masked:
+                self.by_document.setdefault(expression.document_id, []).append(key)
+        self.roots: dict[int, list[LclAstNode]] = {}
+        for root in state.scope.roots:
+            if (item := state.expressions.get(id(root))) is not None:
+                self.roots.setdefault(item.document_id, []).append(root)
+
+    def freeze_document(self, document_id: int, settings: QuerySettings) -> QueryIndex:
+        """Detach one document's evidence from the mutable inference tables.
+
+        :param document_id: Expansion identity, independent of the physical source.
+        :param settings: Optional overrides for this expansion.
+        :returns: Read-only lookup tables without syntax nodes or solver state.
+        """
+        state = self.state
+        scope = state.scope
+        symbols = state.symbols if settings.symbols is None else settings.symbols
+        selected = scope.bindings if settings.bindings is None else settings.bindings
+        names = {
+            name: symbols[symbol.symbol_id]
+            for name, symbol in selected.items()
+            if symbol.qualified_name not in scope.masked_names
+        }
+        local = tuple(
+            (symbols[key], tuple(map(get_range, ranges)))
+            for key, ranges in scope.visibility.items()
+            if symbols[key].document_id == document_id
+        )
+        types: dict[Range, TypeDescriptor] = {}
+        shapes: dict[Range, RecordFields] = {}
+        paths: dict[Range, str] = {}
+        visible = {symbol.symbol_id: name for name, symbol in names.items()}
+        expected: dict[Range, TypeDescriptor] = {}
+        resolved: dict[Range, BoundCall] = {}
+        for key in self.by_document.get(document_id, ()):
+            expression = state.expressions[key]
+            location = get_range(expression.span)
+            symbol = scope.node_symbols.get(key)
+            if symbol and symbol.symbol_id in visible:
+                paths[location] = visible[symbol.symbol_id]
+            types[location] = expression.type
+            if key in state.records.expressions:
+                shapes[location] = state.records.expressions[key]
+            if key in state.expected_types and key not in self.private_arguments:
+                expected[location] = state.expected_types[key]
+            if key in state.calls:
+                value = state.calls[key]
+                resolved[location] = BoundCall(
+                    value.signatures,
+                    value.matched_indices,
+                    tuple((arg.argument_index, arg.parameter.name) for arg in value.arguments),
+                )
+        literals: dict[Range, Scalar] = {}
+        return QueryIndex(
+            document_id,
+            MappingProxyType(names),
+            MappingProxyType(paths),
+            MappingProxyType(collect_spreads(self.roots.get(document_id, ()), types, literals)),
+            MappingProxyType(literals),
+            local,
+            MappingProxyType(types),
+            MappingProxyType(shapes),
+            MappingProxyType(expected),
+            MappingProxyType(resolved),
+            self.declarations,
+            settings.fields,
+            settings.alias,
+        )

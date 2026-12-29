@@ -4,8 +4,10 @@ import pytest
 
 from lclang.config import parse_config
 from lclang.config.tolerant_parser import parse_config_tolerant
+from lclang.lang.analysis.analysis_options import AnalysisOptions
 from lclang.lang.analysis.completions import Cursor, find_cursor, get_completions
-from lclang.lang.analysis.query_index import FieldHint, QueryIndex, freeze_query_index
+from lclang.lang.analysis.inference_state import InferenceState
+from lclang.lang.analysis.query_index import FieldHint, QueryBuilder, QueryIndex, QuerySettings
 from lclang.lang.analysis.scope_resolution import ScopeResolver
 from lclang.lang.analysis.type_compatibility import make_named
 from lclang.lang.engine.parser.tolerant_parse_result import get_source_tokens
@@ -26,7 +28,8 @@ def find_field_cursor(marked: str, alias: str = "") -> tuple[QueryIndex, Cursor]
         FieldHint("tasks.*.argv", TEXT),
         FieldHint("defaults.mode", TEXT),
     )
-    index = freeze_query_index(resolver.freeze(()), (), {}, {}, {}, {}, alias=alias, fields=fields)
+    state = InferenceState(resolver.freeze(()), {}, AnalysisOptions())
+    index = QueryBuilder(state).freeze_document(0, QuerySettings(alias=alias, fields=fields))
     cursor = find_cursor(index, syntax, syntax.source.get_position_at(marked.index("¦")))
     assert cursor
     return index, cursor

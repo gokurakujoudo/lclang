@@ -13,6 +13,7 @@ from lclang.lang.analysis.analysis_document import TypedExpression
 from lclang.lang.analysis.analysis_options import AnalysisOptions
 from lclang.lang.analysis.call_results import CallResolution
 from lclang.lang.analysis.parameter_evidence import ParameterEvidence
+from lclang.lang.analysis.record_fields import RecordEvidence
 from lclang.lang.analysis.symbols import Reference, Symbol, SymbolIndex
 from lclang.lang.analysis.type_compatibility import UNKNOWN
 from lclang.lang.ast import LclAstNode
@@ -95,6 +96,7 @@ class InferenceState:
         self.references = dict(scope.node_references)
         self.member_ids: dict[tuple[str, str], int] = {}
         self.expressions: dict[int, TypedExpression] = {}
+        self.records = RecordEvidence()
         self.diagnostics = list(scope.diagnostics)
         self.masked = False
         self.calls: dict[int, CallResolution] = {}
