@@ -1,6 +1,6 @@
 """Canonical rendering for displays, unpacking, and comprehensions.
 
-Defines ``render_collection``, ``internal_tuple``, ``internal_sequence``, ``internal_head``,
+Defines ``render_collection``, ``internal_tuple``, ``render_sequence_items``, ``internal_head``,
 ``internal_entry``, ``internal_clauses``.
 """
 
@@ -46,9 +46,9 @@ def render_collection(node: LclAstNode, render: Render) -> RenderResult | None:
     if isinstance(node, LclTuple):
         return internal_tuple(node, render), COLLECTION_PRECEDENCE
     if isinstance(node, LclList):
-        return f"[{internal_sequence(node.elements, render)}]", COLLECTION_PRECEDENCE
+        return f"[{render_sequence_items(node.elements, render)}]", COLLECTION_PRECEDENCE
     if isinstance(node, LclSet):
-        return f"{{{internal_sequence(node.elements, render)}}}", COLLECTION_PRECEDENCE
+        return f"{{{render_sequence_items(node.elements, render)}}}", COLLECTION_PRECEDENCE
     if isinstance(node, LclDict):
         entries = ", ".join(internal_entry(value, render) for value in node.entries)
         return f"{{{entries}}}", COLLECTION_PRECEDENCE
@@ -88,7 +88,7 @@ def internal_tuple(node: LclTuple, render: Render) -> str:
     return f"({values}{suffix})"
 
 
-def internal_sequence(values: tuple[LclAstNode, ...], render: Render) -> str:
+def render_sequence_items(values: tuple[LclAstNode, ...], render: Render) -> str:
     """Render comma-separated collection elements.
 
     :param values: Elements to render in source order.

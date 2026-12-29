@@ -27,6 +27,13 @@
   on a runtime error for a scalar result, wrap the result in a dataclass
   and update the return annotation before constructing the task.
 
+### Collection limits
+
+- Displays and comprehensions now stop when the result first exceeds
+  `max_collection_items`. Later expressions no longer run. A duplicate
+  set member or a replacement dictionary value does not increase the count.
+  The diagnostic points to the element or expansion that crossed the limit.
+
 ### Configuration editing
 
 - Python host functions now supply signature help from their docstrings.

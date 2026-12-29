@@ -1,13 +1,13 @@
 """Async AST interpretation used by the Frame runtime.
 
 Defines ``interpret_expression``, ``internal_coerce_resolver``, ``internal_evaluate``,
-``internal_evaluate_node``.
+``internal_evaluate_node`` and ``resolve_node_result``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sized
-from typing import Literal, cast
+from collections.abc import Mapping
+from typing import Literal
 
 from lclang.error import LanguageErrorCode, LclError, LclEvaluationError
 from lclang.error.operation_guard import guard_async_failure
@@ -47,8 +47,8 @@ from lclang.lang.ast import (
 from lclang.lang.ast.operator_nodes import UnaryOperator
 from lclang.lang.common.binding_declaration import get_override_marker
 from lclang.lang.engine.evaluator.call_evaluation import internal_evaluate_call
-from lclang.lang.engine.evaluator.collection_evaluation import internal_evaluate_display
-from lclang.lang.engine.evaluator.comprehension_evaluation import internal_evaluate_comprehension
+from lclang.lang.engine.evaluator.collection_evaluation import evaluate_display
+from lclang.lang.engine.evaluator.comprehension_evaluation import evaluate_comprehension
 from lclang.lang.engine.evaluator.context_manager_evaluation import internal_evaluate_with
 from lclang.lang.engine.evaluator.definition_scope import active_definition_stack
 from lclang.lang.engine.evaluator.display_capture import (
@@ -61,7 +61,6 @@ from lclang.lang.engine.evaluator.error_form_evaluation import (
     internal_wrap_failure,
 )
 from lclang.lang.engine.evaluator.evaluation_budget import (
-    internal_check_collection,
     internal_enter_node,
     internal_leave_node,
 )
@@ -167,10 +166,6 @@ async def internal_evaluate_node(node: LclAstNode, resolver: Resolver) -> object
     :param resolver: Resolver supplying names referenced by the node.
     :returns: Fully resolved immediate result after recursive awaiting.
     :raises LclEvaluationError: If the node type is unsupported.
-
-    .. note::
-       Collection limits are checked only after collection values are fully
-       materialized, while all other values pass directly through unchanged.
     """
     if isinstance(node, LclConstant):
         if get_override_marker(node) is not None:
@@ -196,12 +191,12 @@ async def internal_evaluate_node(node: LclAstNode, resolver: Resolver) -> object
     elif isinstance(node, LclJoinedString):
         result = await internal_evaluate_joined(node, resolver, internal_evaluate)
     elif isinstance(node, (LclTuple, LclList, LclSet, LclDict, LclRecordDisplay)):
-        result = await internal_evaluate_display(node, resolver, internal_evaluate)
+        result = await evaluate_display(node, resolver, internal_evaluate)
     elif isinstance(
         node,
         (LclGenerator, LclListComprehension, LclSetComprehension, LclDictComprehension),
     ):
-        result = await internal_evaluate_comprehension(node, resolver, internal_evaluate)
+        result = await evaluate_comprehension(node, resolver, internal_evaluate)
     elif isinstance(node, (LclBoolean, LclCoalesce, LclConditional)) or (
         isinstance(node, LclUnary) and node.operator is UnaryOperator.NOT
     ):
@@ -217,6 +212,18 @@ async def internal_evaluate_node(node: LclAstNode, resolver: Resolver) -> object
             span=node.span,
             code=LanguageErrorCode.E39_UNSUPPORTED_AST_NODE,
         )
+    return await resolve_node_result(node, result)
+
+
+async def resolve_node_result(node: LclAstNode, result: object) -> object:
+    """Resolve nested awaitables once and record successful name reads.
+
+    :param node: Expression that produced the result.
+    :param result: Immediate value or awaitable returned by the evaluator.
+    :returns: Fully resolved value.
+    :raises LclError: If awaiting the result fails. The diagnostic identifies
+       the original expression and the phase in which it failed.
+    """
     try:
         resolved = await resolve_awaitable(result)
     except Exception as error:
@@ -236,19 +243,4 @@ async def internal_evaluate_node(node: LclAstNode, resolver: Resolver) -> object
         raise failure from error
     if isinstance(node, LclName):
         record_value_read(str(node.identifier), resolved, node.span)
-    if isinstance(node, LclRecordDisplay):
-        internal_check_collection(len(node.fields), node.span)
-    elif isinstance(
-        node,
-        (
-            LclTuple,
-            LclList,
-            LclSet,
-            LclDict,
-            LclListComprehension,
-            LclSetComprehension,
-            LclDictComprehension,
-        ),
-    ):
-        internal_check_collection(len(cast(Sized, resolved)), node.span)
     return resolved

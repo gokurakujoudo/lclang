@@ -4,9 +4,9 @@ import pytest
 
 from lclang.error import LclEvaluationError
 from lclang.lang.common.identifiers import VarName
-from lclang.lang.common.source_location import SourceSpan
 from lclang.lang.engine.evaluator.ast_interpreter import interpret_expression
 from lclang.lang.engine.parser import parse_expression
+from tests.lang.engine.evaluator.recording_resolver import RecordingResolver
 
 
 @pytest.mark.asyncio
@@ -32,16 +32,7 @@ async def test_boolean_operations_preserve_operand_values() -> None:
 @pytest.mark.asyncio
 async def test_boolean_operations_skip_unselected_operands() -> None:
     """Resolver calls stop as soon as the Boolean result is determined."""
-
-    class RecordingResolver:
-        def __init__(self) -> None:
-            self.names: list[VarName] = []
-
-        async def resolve(self, name: VarName, *, span: SourceSpan) -> object:
-            self.names.append(name)
-            return {"first": False}[str(name)]
-
-    resolver = RecordingResolver()
+    resolver = RecordingResolver({"first": False})
     assert await interpret_expression(parse_expression("first and skipped"), resolver) is False
     assert resolver.names == [VarName("first")]
 
@@ -49,22 +40,8 @@ async def test_boolean_operations_skip_unselected_operands() -> None:
 @pytest.mark.asyncio
 async def test_conditional_evaluates_condition_then_one_branch() -> None:
     """Runtime order starts at the condition despite source-order AST children."""
-
-    class RecordingResolver:
-        def __init__(self, condition: bool) -> None:
-            self.condition = condition
-            self.names: list[VarName] = []
-
-        async def resolve(self, name: VarName, *, span: SourceSpan) -> object:
-            self.names.append(name)
-            return {
-                "condition": self.condition,
-                "when_true": "yes",
-                "when_false": "no",
-            }[str(name)]
-
-    truthy = RecordingResolver(True)
-    falsey = RecordingResolver(False)
+    truthy = RecordingResolver({"condition": True, "when_true": "yes", "when_false": "no"})
+    falsey = RecordingResolver({"condition": False, "when_true": "yes", "when_false": "no"})
     source = "when_true if condition else when_false"
     assert await interpret_expression(parse_expression(source), truthy) == "yes"
     assert truthy.names == [VarName("condition"), VarName("when_true")]
@@ -102,3 +79,17 @@ async def test_truth_protocol_failure_becomes_structured_cause() -> None:
     with pytest.raises(LclEvaluationError) as caught:
         await interpret_expression(parse_expression("not value"), {"value": BrokenTruth()})
     assert caught.value.__cause__ is failure
+
+
+@pytest.mark.asyncio
+async def test_recorders_are_independent_and_fail_on_unexpected_reads() -> None:
+    """Each resolver reports its own successful and failed lookups."""
+    first = RecordingResolver({"chosen": 1})
+    other = RecordingResolver({})
+    node = parse_expression("chosen")
+    assert await interpret_expression(node, first) == 1
+    assert other.names == []
+    with pytest.raises(KeyError, match="missing"):
+        await other.resolve(VarName("missing"), span=node.span)
+    assert first.names == [VarName("chosen")]
+    assert other.names == [VarName("missing")]
