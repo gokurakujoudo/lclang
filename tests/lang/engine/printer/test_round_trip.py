@@ -6,9 +6,36 @@ from math import inf
 import pytest
 
 from lclang.lang import parse_expression, to_source
+from lclang.lang.ast.operator_nodes import BinaryOperator
 from lclang.lang.engine.evaluator.ast_interpreter import interpret_expression
 from lclang.lang.runtime import analyze_dependencies
 from tests.support.property_strategies import ast_shape
+
+
+@pytest.mark.parametrize("outer", tuple(BinaryOperator))
+@pytest.mark.parametrize("inner", tuple(BinaryOperator))
+def test_binary_grouping_in_each_operand(outer: BinaryOperator, inner: BinaryOperator) -> None:
+    """Every pair must preserve either explicit grouping, including equal ranks."""
+    for text in (f"(a {inner} b) {outer} c", f"a {outer} (b {inner} c)"):
+        original = parse_expression(text)
+        printed = to_source(original)
+        assert ast_shape(parse_expression(printed)) == ast_shape(original), text
+
+
+@pytest.mark.parametrize(
+    ("text", "canonical"),
+    [
+        ("(-a) ** b", "(-a) ** b"),
+        ("-(a ** b)", "-a ** b"),
+        ("a ** (-b)", "a ** -b"),
+        ("a ** (b ** c)", "a ** b ** c"),
+        ("(a ** b) ** c", "(a ** b) ** c"),
+    ],
+)
+def test_signs_and_powers(text: str, canonical: str) -> None:
+    """A sign to the left of a power binds differently from one on its right."""
+    assert to_source(parse_expression(text)) == canonical
+    assert ast_shape(parse_expression(canonical)) == ast_shape(parse_expression(text))
 
 
 @pytest.mark.asyncio

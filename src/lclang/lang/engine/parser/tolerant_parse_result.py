@@ -47,7 +47,6 @@ class TolerantParseResult:
     newlines: tuple[SourceSpan, ...]
     incomplete_nodes: tuple[SyntaxNode, ...]
     diagnostics: tuple[AnalysisDiagnostic, ...]
-    _strict: LclAstNode | None = field(default=None, init=False, repr=False, compare=False)
     _fragments: tuple[LclAstNode, ...] = field(default=(), init=False, repr=False, compare=False)
     _lexical: SourceTokens | None = field(default=None, init=False, repr=False, compare=False)
     _assignments: tuple[tuple[SourceSpan, str], ...] = field(
@@ -82,7 +81,6 @@ def build_parse_result(
     incomplete_nodes: tuple[SyntaxNode, ...],
     diagnostics: tuple[AnalysisDiagnostic, ...],
     *,
-    strict_expression: LclAstNode | None = None,
     fragments: tuple[LclAstNode, ...] = (),
     assignments: tuple[tuple[SourceSpan, str], ...] = (),
 ) -> TolerantParseResult:
@@ -93,7 +91,6 @@ def build_parse_result(
     :param document: Editor-only syntax tree.
     :param incomplete_nodes: Unfinished structures and rejected input.
     :param diagnostics: Detached syntax diagnostics.
-    :param strict_expression: Original strict root, only for a valid expression.
     :param fragments: Complete local roots suitable for partial static analysis.
     :param assignments: Configuration declaration ranges and qualified names.
     :returns: Document result for editor and internal analysis queries.
@@ -110,7 +107,6 @@ def build_parse_result(
         incomplete_nodes,
         diagnostics,
     )
-    object.__setattr__(result, "_strict", strict_expression)
     object.__setattr__(result, "_fragments", fragments)
     object.__setattr__(result, "_lexical", source_tokens)
     object.__setattr__(result, "_assignments", assignments)
@@ -123,8 +119,10 @@ def get_strict_expression(result: TolerantParseResult) -> LclAstNode | None:
     :param result: Editor parse result.
     :returns: Complete original AST or None for incomplete input and documents.
     """
-    # Only these three module-local adapters expose parser evidence to analysis.
-    return result._strict  # pyright: ignore[reportPrivateUsage]
+    if result.kind != "expression" or result.diagnostics or result.incomplete_nodes:
+        return None
+    fragments = get_expression_fragments(result)
+    return fragments[0] if len(fragments) == 1 else None
 
 
 def get_expression_fragments(result: TolerantParseResult) -> tuple[LclAstNode, ...]:

@@ -1,6 +1,6 @@
 """Postfix parsing for attributes, subscriptions, slices, and calls.
 
-Defines ``InternalPrimaryParser``, ``parse_primaries``.
+Defines ``InternalPrimaryParser``.
 """
 
 from __future__ import annotations
@@ -280,23 +280,3 @@ class InternalPrimaryParser:
                 code=LanguageErrorCode.E24_POSITIONAL_ARGUMENT_FOLLOWS_KEYWORD_ARGUMENT,
             )
         return LclPositionalArgument(candidate, span=candidate.span)
-
-
-@guard_failure(LclSyntaxError, LanguageErrorCode.E24_PRIMARY_PARSING_NATIVE_FAILURE)
-def parse_primaries(
-    stream: TokenStream,
-    value: LclAstNode,
-    parse_nested: Callable[[], LclAstNode],
-) -> LclAstNode:
-    """Extend *value* through every immediately following postfix operation.
-
-    :param stream: Token stream positioned after the initial value.
-    :param value: Already-parsed receiver expression.
-    :param parse_nested: Callback parsing nested index and argument expressions.
-    :returns: Final left-associated primary chain.
-    :raises LclSyntaxError: If a postfix form is incomplete or invalid.
-
-    .. note::
-       The callback stops naturally at postfix delimiters and commas.
-    """
-    return InternalPrimaryParser(stream, parse_nested).parse(value)

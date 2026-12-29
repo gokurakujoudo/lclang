@@ -25,7 +25,8 @@ class BinaryOperator(StrEnum):
     """Identify arithmetic and bitwise binary operators.
 
     .. note::
-       Precedence is owned by the parser rather than this enum.
+       The parser and printer share the rules in
+       :mod:`lclang.lang.engine.operator_precedence`.
     """
 
     # Unitless operator spellings come from the language grammar; exact tokens preserve parsing

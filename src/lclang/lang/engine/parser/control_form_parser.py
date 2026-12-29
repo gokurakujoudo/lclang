@@ -1,6 +1,6 @@
 """Parsing for try and with complete-expression control forms.
 
-Defines ``InternalControlFormParser``, ``parse_control_form``.
+Defines ``InternalControlFormParser``.
 """
 
 from __future__ import annotations
@@ -167,27 +167,3 @@ class InternalControlFormParser:
         self.stream.expect(TokenKind.COLON, "with form requires body colon")
         body = self.parse_complete()
         return LclWith(tuple(items), body, span=merge_source_spans(opening.span, body.span))
-
-
-@guard_failure(LclSyntaxError, LanguageErrorCode.E25_CONTROL_FORM_PARSING_NATIVE_FAILURE)
-def parse_control_form(
-    stream: TokenStream,
-    parse_complete: Callable[[], LclAstNode],
-    parse_nonconditional: Callable[[], LclAstNode],
-) -> LclAstNode | None:
-    """Parse a try or with form when one begins at lookahead.
-
-    :param stream: Token stream positioned at a possible control keyword.
-    :param parse_complete: Callback parsing bodies and handler expressions.
-    :param parse_nonconditional: Callback parsing matchers and context items.
-    :returns: Parsed control node, or ``None`` without consuming other syntax.
-    :raises LclSyntaxError: If recognized control syntax or ordering is invalid.
-
-    .. note::
-       Handler and item order is retained exactly as written.
-    """
-    return InternalControlFormParser(
-        stream,
-        parse_complete,
-        parse_nonconditional,
-    ).parse()

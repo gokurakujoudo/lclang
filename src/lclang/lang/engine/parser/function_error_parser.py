@@ -1,6 +1,6 @@
 """Parsing for function, raise, and assert complete-expression forms.
 
-Defines ``InternalFormParser``, ``parse_form``.
+Defines ``InternalFormParser``.
 """
 
 from __future__ import annotations
@@ -261,23 +261,3 @@ class InternalFormParser:
             message = self.parse_complete()
         closing = self.stream.expect(TokenKind.RPAREN, "assert form requires closing parenthesis")
         return LclAssert(condition, message, span=merge_source_spans(opening.span, closing.span))
-
-
-@guard_failure(LclSyntaxError, LanguageErrorCode.E29_FUNCTION_ERROR_PARSING_NATIVE_FAILURE)
-def parse_form(
-    stream: TokenStream,
-    parse_complete: Callable[[], LclAstNode],
-    parse_nonconditional: Callable[[], LclAstNode],
-) -> LclAstNode | None:
-    """Parse a complete-expression form when one begins at lookahead.
-
-    :param stream: Token stream positioned at a possible complete form.
-    :param parse_complete: Callback parsing function bodies and form values.
-    :param parse_nonconditional: Callback parsing parameter defaults.
-    :returns: Parsed form node, or ``None`` when lookahead is not a form.
-    :raises LclSyntaxError: If recognized form syntax or parameters are invalid.
-
-    .. note::
-       A ``None`` result never consumes a token.
-    """
-    return InternalFormParser(stream, parse_complete, parse_nonconditional).parse()

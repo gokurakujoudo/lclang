@@ -17,6 +17,7 @@ src/lclang/
     analysis/      lexical scopes, expression types, diagnostics and editor queries
     engine/
       lexer/       tokens, string scanning and f-string scanning
+      operator_precedence.py  arithmetic ranks and associativity for parsing and printing
       parser/      Pratt core, displays, comprehensions and special forms
       printer/     precedence-aware canonical source rendering
       evaluator/   node-family evaluation handlers
