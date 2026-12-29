@@ -155,7 +155,9 @@ class TypeEnvironment:
         if function is None or overloads:
             target = TypeDescriptor("callable", signatures=overloads)
         else:
-            target = read_function(reader, function)
+            target, summary = read_function(reader, function)
+            if type(description) is str and not description:
+                description = summary
         additions = check_class_origins(self._origins, reader.classes)
         self.define_binding(TypeBinding(name, target, kind="function", description=description))
         self._origins.update(additions)

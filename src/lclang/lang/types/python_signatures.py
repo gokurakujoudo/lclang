@@ -12,6 +12,7 @@ from typing import Any, Literal, cast, get_overloads
 
 from lclang.error.native_wrap import is_ordinary_failure
 from lclang.lang.types.callable_signature import CallableSignature, ParameterSpec
+from lclang.lang.types.function_help import read_function_help
 from lclang.lang.types.python_annotations import AnnotationReader, has_forward_hint, read_hints
 from lclang.lang.types.type_descriptor import TypeDescriptor
 
@@ -25,14 +26,14 @@ def read_function(
     *,
     owner: type | None = None,
     mode: ReceiverMode = "plain",
-) -> TypeDescriptor:
+) -> tuple[TypeDescriptor, str]:
     """Read a callable or its overloads without accessing instance attributes.
 
     :param reader: Collector for this registration.
     :param function: Trusted function, method, callable object or constructor.
     :param owner: Class that defines a method.
     :param mode: Whether to omit a bound receiver or type an explicit one.
-    :returns: All declared overloads, or an unknown type if inspection fails.
+    :returns: The callable type and its summary, or an unknown type and empty text.
     """
     if type(function) is MethodType:
         instance = cast(object, cast(Any, function).__self__)
@@ -43,14 +44,18 @@ def read_function(
         if type(target) is not FunctionType and (
             constructor or type(target) is not BuiltinFunctionType
         ):
-            return reader.mark_unknown()
-        targets = get_overloads(target) or [target]
-        signatures = tuple(read_signature(reader, f, owner, mode, constructor) for f in targets)
+            return reader.mark_unknown(), ""
+        overloads = get_overloads(target)
+        shared = read_function_help(target.__doc__)
+        signatures = tuple(
+            read_signature(reader, f, owner, mode, constructor, shared, bool(overloads))
+            for f in overloads or [target]
+        )
     except Exception as error:
         if not is_ordinary_failure(error):
             raise
-        return reader.mark_unknown()
-    return TypeDescriptor("callable", signatures=signatures)
+        return reader.mark_unknown(), ""
+    return TypeDescriptor("callable", signatures=signatures), shared.get("", "")
 
 
 def resolve_callable(
@@ -91,6 +96,8 @@ def read_signature(
     owner: type | None,
     mode: ReceiverMode,
     constructor: bool,
+    shared: dict[str, str],
+    overloaded: bool,
 ) -> CallableSignature:
     """Convert a signature to the types and parameters visible in LCL.
 
@@ -99,6 +106,8 @@ def read_signature(
     :param owner: Defining class for local forward references.
     :param mode: How to interpret the first positional slot.
     :param constructor: Whether the caller receives an instance of the owner.
+    :param shared: Implementation help inherited by overloads.
+    :param overloaded: Whether the declaration can override implementation help.
     :returns: A detached signature containing no Python defaults.
     :raises ValueError: If Python cannot supply a signature.
     """
@@ -109,13 +118,23 @@ def read_signature(
     hints["return"] = shape.return_annotation
     if any(has_forward_hint(value) for value in hints.values()):
         hints.update(read_hints(reader, function, owner, hints))
-    parameters = read_parameters(reader, shape, hints, mode)
+    help_text = shared | read_function_help(function.__doc__) if overloaded else shared
+    parameters = read_parameters(reader, shape, hints, mode, help_text)
     result = owner if constructor else hints["return"]
-    return CallableSignature(parameters, reader.read_type(result, result=True))
+    return CallableSignature(
+        parameters,
+        reader.read_type(result, result=True),
+        description=help_text.get("", ""),
+        return_description=help_text.get("return", ""),
+    )
 
 
 def read_parameters(
-    reader: AnnotationReader, shape: Signature, hints: dict[str, Any], mode: ReceiverMode
+    reader: AnnotationReader,
+    shape: Signature,
+    hints: dict[str, Any],
+    mode: ReceiverMode,
+    help_text: dict[str, str],
 ) -> tuple[ParameterSpec, ...]:
     """Preserve Python binding modes and discard default values.
 
@@ -123,6 +142,7 @@ def read_parameters(
     :param shape: Python signature, used only during registration.
     :param hints: Annotations resolved by the host's defining scope.
     :param mode: Whether the first position is bound, explicit or an ordinary argument.
+    :param help_text: Descriptions from the implementation and overload.
     :returns: Public arguments in declaration order.
     """
     entries = list(shape.parameters.values())
@@ -137,6 +157,7 @@ def read_parameters(
             reader.read_type(hints[p.name]),
             kind=p.kind.name.lower(),
             required=p.default is Parameter.empty,
+            description=help_text.get(p.name, ""),
         )
         for p in entries
     )

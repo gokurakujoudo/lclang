@@ -378,6 +378,55 @@ describes one way to call a function. Pass the alternatives in order to
 arguments the caller supplies. Use the result type that LCL receives
 after waiting for an asynchronous call.
 
+## Read help from a Python docstring
+
+When you register a Python function, the editor can show its docstring
+alongside the call signature. For example, the label `x` in `x=234`
+selects the parameter's help even if the configuration defines its own `x`.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.config import analyze_config, parse_config_tolerant
+from lclang.lang.types import TypeEnvironment
+
+
+def func(value: int, *, x: int) -> int:
+    """Add an offset to a reading.
+
+    :param value: Original reading.
+    :param x: Offset in degrees.
+    :returns: Adjusted reading.
+    """
+    return value + x
+
+
+types = TypeEnvironment()
+types.define_function("func", func)
+text = "x: 789\na: func(123, x=234)"
+draft = parse_config_tolerant(text)
+result = analyze_config(draft, environment=types.freeze())
+cursor = draft.source.get_position_at(text.index("x="))
+help_info = result.get_signature_at(cursor)
+assert help_info and help_info.keyword_name == "x"
+assert help_info.active_signature == 0
+signature = help_info.signatures[0]
+assert signature.description == "Add an offset to a reading."
+assert signature.parameters[1].description == "Offset in degrees."
+assert signature.return_description == "Adjusted reading."
+```
+
+The signature keeps the prose before the first top-level rST field.
+Use `:param name:` or `:param type name:` for each parameter and
+`:return:` or `:returns:` for the result. Indent continuation lines.
+Types still come from annotations. The reader ignores unrelated fields
+and unmatched names. It leaves missing descriptions empty. Each overload
+can override individual descriptions from the implementation.
+
+These descriptions appear in exported metadata. Review docstrings before
+sharing a catalog. Pass explicit `signatures=` to bypass inspection.
+Function name completions use the implementation's opening prose. A
+nonempty `description=` overrides that text for the binding alone.
+
 ## Register declarations and bindings
 
 | Operation | What it records |
