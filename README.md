@@ -310,8 +310,9 @@ ordinary file layout.
 ### Static analysis and editor support
 
 For type checking before evaluation, start with
-[`analyze_expression()`](docs/reference/analysis.md). It accepts a host type
-snapshot and reports inferred types at the original source locations.
+[`analyze_expression()`](docs/reference/analysis.md). It accepts a
+[frozen host type catalog](docs/reference/host-types.md) and reports
+inferred types at the original source locations.
 On both expression and configuration results, editors can
 [request completions and signatures](docs/reference/analysis.md#complete-an-unfinished-call)
 even when the call is incomplete.
