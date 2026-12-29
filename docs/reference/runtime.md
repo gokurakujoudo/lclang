@@ -133,10 +133,14 @@ Frame mixins, and CLI binding sources share this spelling. Their immutable
 an effective Frame hierarchy, a same-name override stays masked; unrelated or
 derived names do not inherit the flag. Direct `Frame(..., masked_names=...)` and
 `frame.derive(..., masked_names=...)` calls may also overlay an exact inherited
-name, which lets an application boundary redact a borrowed parent value without
-copying it. Module and Preset trailing-`!` declarations still name bindings in
-their own source. A
-`FrameFactory` retains a Module, optional Preset, and optional default
+name. For example, if a child masks `token`, its logs, evaluation tree, and
+failure diagnostics hide the parent's `token` even when the child starts the
+evaluation, joins a running task, reads a cached result, or requests a refresh.
+The child still receives the actual value. The parent keeps its own masking
+policy and shares the same work and cache with the child. Module and Preset
+trailing-`!` declarations still name bindings in their own source.
+
+A `FrameFactory` retains a Module, optional Preset, and optional default
 `EvaluationLimits`. Each `create` call has fresh cache, task, dependency, and
 lifecycle state. Call-level values and limits override factory policy. Parent
 Frames are borrowed, not owned. `create()` and direct `Frame(module)` both
@@ -207,9 +211,14 @@ Snapshots are fixed at failure time. Normal execution does not call `repr` for
 diagnostics; failure capture redacts first, applies the existing 200-character
 single-value budget, and tolerates failed representations. The records retain
 no Frame, resolver, AST, or host object. Rendering performs no lookup, evaluation,
-or file access. Cached failures retain their first scene and exception identity;
-recalculation creates a new scene. Concurrent evaluations have independent read
-journals. A masked function also protects its invocation arguments and body.
+or file access. Cached failures retain their first scene and exception identity.
+A child that masks an otherwise visible failure receives a masked copy so a
+direct parent lookup can still report the original error. Recalculation creates
+a new scene. Concurrent evaluations have independent read
+journals. When an LCL expression calls a function through a masked binding,
+the call's diagnostics hide the arguments and function body. The caller's mask
+does not change the function itself. A later independent Python call uses the
+mask from the function's definition.
 
 `SourceSpan.snapshot` is optional keyword-only `SourceSnapshot(text, start)`
 metadata. It does not affect span comparison, and parsing preserves a supplied

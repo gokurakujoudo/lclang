@@ -34,6 +34,7 @@ from lclang.lang.runtime.frame.binding_lookup import (
     select_binding,
     validate_frame_hierarchy,
 )
+from lclang.lang.runtime.frame.binding_masking import scope_binding_mask, scope_owner_observers
 from lclang.lang.runtime.frame.cache_lifecycle import InternalFrameLifecycle
 from lclang.lang.runtime.frame.dependency_snapshot import (
     InternalFrameDependencies,
@@ -188,13 +189,14 @@ class Frame:
                 f"host binding cannot be recalculated: {name}",
                 code=RuntimeErrorCode.E31_HOST_BINDING_CANNOT_BE_RECALCULATED,
             )
-        return await internal_refresh_definition(
-            name,
-            owner._inflight,
-            owner._refreshes,
-            owner.evaluate_definition,
-            lambda: owner._lifecycle.ensure_open(None),
-        )
+        with scope_binding_mask(is_name_masked(self, name)), scope_owner_observers(owner, name):
+            return await internal_refresh_definition(
+                name,
+                owner._inflight,
+                owner._refreshes,
+                owner.evaluate_definition,
+                lambda: owner._lifecycle.ensure_open(None),
+            )
 
     @guard_failure(LclEvaluationError, RuntimeErrorCode.E31_FRAME_CONSTRUCTION_NATIVE_FAILURE)
     def derive(
