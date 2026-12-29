@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Documentation and examples
+
+- Each registered error now has a direct link. The catalog includes
+  corrected triggers and recovery instructions, including all four flags
+  that can produce `LCL414141`.
+- The development guide gives a working static preview command and the
+  current test path. The documentation suite reads ordinary examples and
+  file-backed cases with one Markdown reader.
+
 ### Frame and command diagnostics
 
 - When a child Frame masks an inherited name, verbose lookups now honor
@@ -161,6 +170,9 @@
 ### Host type declarations
 
 - The installation guide now checks which analysis APIs are available.
+  The README, analysis reference and editor tutorial also show how to
+  distinguish source features from an installed release with the same
+  version string.
   The reference compares the inputs for dependency and type analysis.
 
 - Inspect expression types and references with `analyze_expression()` in

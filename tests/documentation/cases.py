@@ -7,12 +7,9 @@ from difflib import unified_diff
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
+from tests.documentation.markdown_blocks import CASE_PATTERN, read_marked_blocks
 from tests.support.process_execution import run_source_python
 
-CASE_PATTERN = re.compile(
-    r"<!-- lclang-doc-case: ([a-z0-9-]+)(?: exit=([0-9]+))? -->\s*\n(.*?)<!-- /lclang-doc-case -->",
-    re.DOTALL,
-)
 ROLE_PATTERN = re.compile(
     r"<!-- lclang-doc-(file|output): ([^\n]+?) -->\s*\n```[^\n]*\n(.*?)^```[ \t]*$",
     re.MULTILINE | re.DOTALL,
@@ -33,11 +30,6 @@ class DocumentCase:
     expected_files: dict[str, str] = field(default_factory=dict[str, str])
 
 
-def strip_file_cases(text: str) -> str:
-    """Exclude file cases from the legacy in-process example collector."""
-    return CASE_PATTERN.sub("", text)
-
-
 def validate_fixture_path(name: str) -> None:
     """Reject paths that escape a case's independent temporary workspace."""
     path = PurePosixPath(name)
@@ -49,8 +41,6 @@ def validate_fixture_path(name: str) -> None:
 
 def extract_file_cases(text: str, filename: str) -> list[DocumentCase]:
     """Read exact fixture, execution, and output fences from marked cases."""
-    from tests.documentation.examples import marked_blocks
-
     matches = list(CASE_PATTERN.finditer(text))
     assert len(matches) == text.count("<!-- lclang-doc-case:"), f"{filename}: malformed file case"
     assert len(matches) == text.count(
@@ -60,9 +50,12 @@ def extract_file_cases(text: str, filename: str) -> list[DocumentCase]:
     names: set[str] = set()
     for match in matches:
         name, exit_status, body = match.groups()
-        assert name not in names, f"{filename}: duplicate case {name}"
+        line = text.count("\n", 0, match.start()) + 1
+        assert name not in names, f"{filename}:{line}: duplicate case {name}"
         names.add(name)
-        source = marked_blocks(body)
+        source = read_marked_blocks(
+            body, filename=f"{filename}:{name}", line_offset=text.count("\n", 0, match.start(3))
+        )
         assert len(source) == 1, f"{filename}:{name}: expected one runnable Python example"
         files: dict[str, str] = {}
         expected: dict[str, str] = {}

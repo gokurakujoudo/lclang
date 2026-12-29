@@ -81,8 +81,10 @@ and other trusted configuration that has real relationships between values.
 python -m pip install lclang
 ```
 
-This README follows the source tree. To try an unreleased feature, follow
-the [checkout and import checks](docs/installation.md#check-for-the-analysis-apis).
+This README follows the source tree. The 1.1.4 release predates
+`analyze_expression()` and `analyze_config()`. For static analysis,
+[check your imports and install the matching revision](docs/installation.md#check-for-the-analysis-apis).
+For the released package, use the [1.1.4 documentation](https://github.com/gokurakujoudo/lclang/tree/1.1.4/docs).
 
 For upgrades from 1.0.16, follow the [1.1.0 migration steps](CHANGELOG.md#upgrade-from-1016)
 for imports, error handling and logging changes.
