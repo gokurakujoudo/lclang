@@ -48,17 +48,14 @@ def build_evaluation_tree(
         location = render_definition_location(frame.span)
         children: list[TextTree] = list(tail) if branch is None else []
         for value in sorted(frame.used_values, key=lambda value: sort_display_name(value.name)):
+            if branch is not None and value.name == selected_frames[index + 1].name:
+                continue
             payload = (
                 MASKED_VALUE if value.masked or hidden else (f"({value.type_name}) {value.value}")
             )
             source = value.source
             children.append((f"{value.name}: {payload} ({source})", ()))
         if branch is not None:
-            children = [
-                child
-                for child in children
-                if child[0].split(":", 1)[0] != selected_frames[index + 1].name
-            ]
             children.append(branch)
         elif not hidden and include_excerpt:
             span = error.span or frame.span

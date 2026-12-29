@@ -53,6 +53,10 @@
 
 ### Related locations and editor diagnostics
 
+- Failure reports now use the recorded evaluation name for their heading
+  and for matching repeated values. A colon in a name no longer causes
+  the renderer to mistake part of the name for a display label.
+
 - The editor guide demonstrates UTF-16 range conversion, stale edit
   detection and updated diagnostics after applying a completion.
 
