@@ -14,6 +14,8 @@
 - `lclang.config.analyze_config()` checks the final value of each field
   against a host-defined `ConfigSchema`. It resolves forward references and
   reports mismatches at the original source locations without running the draft.
+- The [multi-file example](docs/reference/configuration.md#follow-a-definition-across-files)
+  shows how to navigate repeated imports and interpret each directive's status.
 - Pass `ConfigSources` to analyze file introductions from in-memory revisions.
   Each occurrence has its own document ID, even under repeated aliases.
 - `ConfigSources.map_target()` lets the host select a dynamic target for
