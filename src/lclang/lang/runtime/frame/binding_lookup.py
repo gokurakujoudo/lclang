@@ -3,7 +3,8 @@
 
 """Scoped Frame binding discovery and hierarchy validation.
 
-Defines ``local_binding_kind``, ``walk_hierarchy``, ``is_name_masked``,
+Defines ``ACTIVE_HOST_INPUTS``, ``local_binding_kind``, ``walk_hierarchy``,
+``is_borrowed_result``, ``is_name_masked``,
 ``find_scoped_binding``, ``BindingSelection``, ``select_binding``, ``find_scoped_factory``,
 ``hierarchy_real_names``, ``hierarchy_binding_names``, ``validate_frame_hierarchy``,
 ``validate_mixin_tree``, ``find_frame``.
@@ -12,6 +13,7 @@ Defines ``local_binding_kind``, ``walk_hierarchy``, ``is_name_masked``,
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -29,6 +31,13 @@ if TYPE_CHECKING:
 from lclang.lang.common.binding_declaration import is_frame_proxy, real_binding_names
 from lclang.lang.common.binding_names import validate_real_conflicts
 from lclang.utils.scoped_proxy import ScopedProxyFactory, scoped_proxy_factory
+
+# One definition holds its actual host inputs until publication. A mixin may
+# replace a binding during an await. Identity keys have no units, and retaining
+# the objects prevents Python from reusing a key during that evaluation.
+ACTIVE_HOST_INPUTS: ContextVar[dict[int, object] | None] = ContextVar(
+    "lclang_host_inputs", default=None
+)
 
 
 @guard_failure(LclEvaluationError, RuntimeErrorCode.E32_BINDING_LOOKUP_NATIVE_FAILURE)
@@ -76,6 +85,25 @@ def walk_hierarchy(frame: object) -> Iterator[Frame]:
         seen.add(identity)
         yield current
         current = current.parent
+
+
+def is_borrowed_result(frame: Frame, result: object) -> bool:
+    """Check the origin of a new snapshot before its binding can change.
+
+    :param frame: Frame about to publish a definition result.
+    :param result: Actual result, compared by identity without calling user code.
+    :returns: Whether a host, ancestor or active defaults Frame holds this object.
+    """
+    from lclang.lang.runtime.frame.default_frame_scope import default_frame_for
+
+    identity = id(result)
+    for owner in walk_hierarchy(frame):
+        if identity in owner._host_ids or identity in owner._lifecycle.acquisitions:
+            return True
+    defaults = default_frame_for(frame)
+    return defaults is not None and (
+        identity in defaults._host_ids or identity in defaults._lifecycle.acquisitions
+    )
 
 
 @guard_failure(LclEvaluationError, RuntimeErrorCode.E32_BINDING_LOOKUP_NATIVE_FAILURE)

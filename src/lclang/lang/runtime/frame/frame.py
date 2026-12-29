@@ -130,6 +130,7 @@ class Frame:
         self.module = module
         self.frame_id = effective_id
         self._values = snapshot
+        self._host_ids = set(map(id, snapshot.values()))
         self.values: Mapping[str, object] = MappingProxyType(self._values)
         self.masked_names = frozenset(module.masked_names | value_masks | explicit_masks)
         self.parent = parent

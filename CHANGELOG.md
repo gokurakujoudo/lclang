@@ -99,6 +99,15 @@
   `LCL114493` or `LCL114471` with a source range. The scanner previously read
   past the input and reported `LCL111890`.
 
+### Frame resource ownership
+
+- A child Frame can cache a parent resource without closing it. Refreshing
+  a binding preserves the order in which the Frame acquired its resources.
+  Each owned object closes once, in reverse acquisition order.
+- When a definition returns a host input unchanged, the host now remains
+  responsible for closing it. Supply a factory that creates a fresh object
+  if you want the Frame to manage its lifetime.
+
 ### Host type declarations
 
 - The installation guide now checks which analysis APIs are available.
