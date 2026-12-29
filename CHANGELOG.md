@@ -72,6 +72,8 @@
 - Use `BDCalendar.shift_bd(d, n)` to move a date by a signed number of business
   days in Python or LCL. A zero shift keeps a business day or advances to the
   next one.
+- The calendar tutorials compare weekend shifts in Python and LCL and explain
+  how a one-step shift differs from a chain of mappings.
 
 ## 1.1.4 - 2026-12-17
 
