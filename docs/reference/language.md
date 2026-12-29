@@ -414,9 +414,10 @@ parameter     ::= name ["=" nonconditional]
 Defaults evaluate once when the function value is created. The body uses the
 defining lexical resolver and captures the same lexical `lhs()` owner. Calls are async and argument binding supports
 positional, defaulted, variadic positional, keyword-only-after-`*name`, and
-variadic keyword parameters. Recursive re-entry of the same LCL function in one
-task is prohibited; concurrent calls in different tasks are independent. The
-bare-name spelling is limited to one required positional parameter. Canonical
+variadic keyword parameters. A task cannot call the same LCL function again
+before its current call returns. A child task created during that call can
+invoke the function independently, even while the parent is still running.
+The bare-name spelling is limited to one required positional parameter. Canonical
 printing always emits parenthesized signatures, and applying a function form
 requires grouping, as in `((value) -> value)(1)`.
 
@@ -427,8 +428,10 @@ requires grouping, as in `((value) -> value)(1)`.
 
 ### Deliberate failures and assertions
 
-`raise(value)` raises a source-aware `LclEvaluationError`; a BaseException value
-becomes its cause. `assert(condition)` returns the truthy condition value.
+`raise(value)` raises a source-aware `LclEvaluationError` for an ordinary value
+and keeps an ordinary native exception as its cause. Existing LCL errors and
+control signals propagate unchanged. `assert(condition)` returns the truthy
+condition value.
 `assert(condition, message)` evaluates the message only on a falsey condition,
 then raises `LclEvaluationError`.
 
@@ -450,12 +453,22 @@ try-form ::= "try" ":" expression
              ["finally" ":" expression]
 ```
 
-At least one `except` or `finally` is required. Handlers run in source order. A
-bare handler catches ordinary `Exception` and must be last. Typed handlers use
-`isinstance` against the public error and its cause chain. An `as` binding exists
-only in its handler. `finally` always evaluates and its failure replaces a
-pending result/failure. Direct `BaseException` values such as cancellation,
-`KeyboardInterrupt`, and `SystemExit` are not caught by handlers.
+At least one `except` or `finally` is required. Handlers run in source order
+for ordinary failures. A bare handler must come last. Typed handlers use
+`isinstance` against the public error and its cause chain. An `as` binding
+exists only in its handler.
+
+Cancellation, process exit, interruption and iterator termination bypass every
+handler, including typed handlers. A group containing any of these signals
+propagates intact. Python converts a lone `StopIteration` escaping a coroutine
+to `RuntimeError` before LCL can dispatch it. That ordinary error retains the
+original signal as its cause.
+
+`finally` always runs. If cleanup fails after success, its failure replaces the
+result. If an ordinary failure in the body or handler is followed by another
+in cleanup, an `LclErrorGroup` with code `LCL136963` retains them in that order.
+If a control signal is pending, it continues to propagate with the cleanup
+failure in its cause chain.
 
 <!-- lcl-valid -->
 ```lcl

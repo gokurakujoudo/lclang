@@ -535,17 +535,20 @@ the shell. For example, run:
 python calendar_app.py classify --config calendar.lclcfg --as-of 20240218
 ```
 
-To verify the holiday, exceptional working day, and an absent date, run this
-separate program beside the same files:
+Run this program beside the same files to check a holiday, an exceptional
+working day, and a date missing from the file. It tells the child process to
+write UTF-8 and reads both output streams with the same encoding.
 
 <!-- lclang-doc-exec -->
 ```python
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 
 config = str(Path.cwd() / "calendar.lclcfg")
+environment = {**os.environ, "PYTHONIOENCODING": "utf-8"}
 cases = (
     ("20240101", "2024-01-01: Holiday -> Holiday\n"),
     ("20240218", "2024-02-18: BusinessDay -> BusinessDay\n"),
@@ -557,8 +560,9 @@ for as_of, expected in cases:
             sys.executable, "calendar_app.py", "classify",
             "--config", config, "--as-of", as_of,
         ],
+        env=environment,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=False,
     )
     assert result.returncode == 0, result.stderr

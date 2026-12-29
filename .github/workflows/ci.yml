@@ -58,7 +58,16 @@ jobs:
       - run: python -m pip install "pip==${LCLANG_CI_PIP_VERSION}"
       - run: python -m pip install --group dev
       - run: python -m pip check
+      - name: Recover an unreachable previous tip after a force push
+        if: github.event_name == 'push' && github.event.forced && !github.event.deleted && !github.event.created
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: git cat-file -e "$BEFORE^{commit}" || git fetch --no-tags origin "$BEFORE"
       - run: python -m scripts.quality
+        env:
+          LCLANG_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          LCLANG_DIFF_HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
+          LCLANG_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       - name: Upload test results
         uses: actions/upload-artifact@v7
         if: always()
@@ -77,6 +86,29 @@ jobs:
             .coverage
           include-hidden-files: true
           retention-days: 7
+
+  windows:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install "pip==${env:LCLANG_CI_PIP_VERSION}"
+      - run: python -m pip install --group dev
+      - run: python -m pip check
+      - name: Exercise Windows paths, process streams, examples and log rotation
+        run: >-
+          python -m pytest --no-cov -ra
+          tests/support/test_process_execution.py
+          tests/documentation
+          tests/cli/test_module_entrance.py
+          tests/cli/test_platform.py
+          tests/workflow/test_cli_summary.py
+          tests/logger
 
   build:
     needs: verify

@@ -1,9 +1,7 @@
 """Behavioural tests for the executable lclang CLI module entrance."""
 
 import asyncio
-import os
 import runpy
-import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,6 +11,7 @@ import pytest
 from lclang.__version__ import __version__
 from lclang.cli.builtin_command import LCLANG_CLI_ENTRANCE
 from lclang.cli.builtin_documentation import render_builtin_docs
+from tests.support.process_execution import run_source_python
 
 # Full argv prefix used by in-process module entrance cases.
 MODULE_ARGV = ("python", "__main__.py")
@@ -362,12 +361,8 @@ def test_module_help_version_and_real_subprocess_are_deterministic(
 
     with TemporaryDirectory() as directory:
         root = Path(directory)
-        environment = os.environ.copy()
-        environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[2] / "src")
-        environment["PYTHONIOENCODING"] = "utf-8"
-        completed = subprocess.run(
+        completed = run_source_python(
             [
-                sys.executable,
                 "-m",
                 "lclang.cli",
                 "eval_lcl",
@@ -382,26 +377,13 @@ def test_module_help_version_and_real_subprocess_are_deterministic(
                 "LCL[left + right]",
             ],
             cwd=root,
-            env=environment,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
         )
         assert completed.returncode == 0
         assert completed.stdout == "值--literal\n"
         assert completed.stderr == ""
         assert list(root.iterdir()) == []
 
-        builtin_process = subprocess.run(
-            [sys.executable, "-m", "lclang.cli", "builtins"],
-            cwd=root,
-            env=environment,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-        )
+        builtin_process = run_source_python(["-m", "lclang.cli", "builtins"], cwd=root)
         assert builtin_process.returncode == 0
         assert builtin_process.stdout == f"{render_builtin_docs()}\n"
         assert builtin_process.stderr == ""
