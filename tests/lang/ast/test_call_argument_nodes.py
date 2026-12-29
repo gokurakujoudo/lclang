@@ -39,3 +39,23 @@ def test_keyword_argument_rejects_empty_name() -> None:
     """Explicit keyword arguments always have a usable identifier."""
     with pytest.raises(LclValidationError):
         LclKeywordArgument(VarName(""), LclConstant(value=None))
+
+
+def test_argument_wrappers_keep_positional_and_keyword_field_order() -> None:
+    """Moving value into a common base can reverse the named form's arguments."""
+    value = LclConstant(value=7)
+    name = VarName("answer")
+    pairs = (
+        (LclPositionalArgument(value), LclPositionalArgument(value=value)),
+        (LclStarArgument(value), LclStarArgument(value=value)),
+        (LclKeywordArgument(name, value), LclKeywordArgument(value=value, name=name)),
+        (LclKeywordUnpackArgument(value), LclKeywordUnpackArgument(value=value)),
+    )
+    for positional, keyword in pairs:
+        fields = ("name", "value") if isinstance(positional, LclKeywordArgument) else ("value",)
+        assert type(positional).__match_args__ == fields
+        assert type(positional).__slots__ == fields
+        assert repr(positional) == repr(keyword)
+        assert positional == keyword and positional.children() == (value,)
+        assert not hasattr(positional, "__dict__")
+    assert len({argument for argument, _ in pairs}) == 4

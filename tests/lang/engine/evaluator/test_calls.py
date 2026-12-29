@@ -7,9 +7,9 @@ import pytest
 from lclang.error import LclEvaluationError
 from lclang.lang.ast import LclCall, LclConstant
 from lclang.lang.common.identifiers import VarName
-from lclang.lang.common.source_location import SourceSpan
 from lclang.lang.engine.evaluator.ast_interpreter import interpret_expression
 from lclang.lang.engine.parser import parse_expression
+from tests.lang.engine.evaluator.recording_resolver import RecordingResolver
 
 
 @pytest.mark.asyncio
@@ -74,19 +74,14 @@ async def test_awaitable_call_result_is_resolved() -> None:
 @pytest.mark.asyncio
 async def test_callable_and_arguments_evaluate_left_to_right() -> None:
     """Resolver access proves callable-first and source-order argument handling."""
-    names: list[VarName] = []
 
     def function(*values: object, **options: object) -> tuple[object, ...]:
         return (*values, *options.values())
 
-    class RecordingResolver:
-        async def resolve(self, name: VarName, *, span: SourceSpan) -> object:
-            names.append(name)
-            return {"function": function, "first": 1, "second": 2}[str(name)]
-
+    resolver = RecordingResolver({"function": function, "first": 1, "second": 2})
     source = "function(first, named=second)"
-    assert await interpret_expression(parse_expression(source), RecordingResolver()) == (1, 2)
-    assert names == [VarName("function"), VarName("first"), VarName("second")]
+    assert await interpret_expression(parse_expression(source), resolver) == (1, 2)
+    assert resolver.names == [VarName("function"), VarName("first"), VarName("second")]
 
 
 @pytest.mark.asyncio

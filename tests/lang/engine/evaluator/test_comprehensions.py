@@ -6,7 +6,7 @@ from typing import cast
 
 import pytest
 
-from lclang.error import LclEvaluationError
+from lclang.error import LanguageErrorCode, LclEvaluationError
 from lclang.lang.ast import LclConstant, LclDictComprehension
 from lclang.lang.engine.evaluator.ast_interpreter import interpret_expression
 from lclang.lang.engine.parser import parse_expression
@@ -133,6 +133,7 @@ async def test_dictionary_comprehension_rejects_non_mapping_unpack() -> None:
             {"values": [{"ok": 1}, ["not", "mapping"]]},
         )
     assert caught.value.__cause__ is None
+    assert caught.value.code == LanguageErrorCode.E35_DICTIONARY_UNPACKING_REQUIRES_A_MAPPING
 
 
 @pytest.mark.asyncio
@@ -145,8 +146,11 @@ async def test_dictionary_comprehension_rejects_invalid_ast_entry() -> None:
         valid.clauses,
         span=valid.span,
     )
-    with pytest.raises(LclEvaluationError, match="unsupported dictionary comprehension entry"):
+    with pytest.raises(
+        LclEvaluationError, match="unsupported dictionary comprehension entry"
+    ) as caught:
         await interpret_expression(malformed, {"values": [1]})
+    assert caught.value.code == LanguageErrorCode.E35_UNSUPPORTED_DICTIONARY_COMPREHENSION_ENTRY
 
 
 @pytest.mark.asyncio
@@ -181,3 +185,28 @@ async def test_starred_comprehension_awaits_mapped_lcl_results() -> None:
         if isawaitable(value):
             await cast(Awaitable[object], value)
     assert result == ["a", "b", "c"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "source", ["{key(1): value(1), key(2): value(2)}", "{key(n): value(n) for n in items}"]
+)
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_key_before_value_once_per_entry(source: str, asynchronous: bool) -> None:
+    """Duplicate numeric keys still evaluate both values, in order."""
+    calls: list[tuple[str, int]] = []
+
+    def key(n: int) -> int:
+        calls.append(("key", n))
+        return 0
+
+    async def value(n: int) -> int:
+        calls.append(("value", n))
+        return n
+
+    items = AsyncValues([1, 2]) if asynchronous else (1, 2)
+    result = await interpret_expression(
+        parse_expression(source), {"key": key, "value": value, "items": items}
+    )
+    assert result == {0: 2}
+    assert calls == [("key", 1), ("value", 1), ("key", 2), ("value", 2)]

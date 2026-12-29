@@ -1,7 +1,7 @@
 """Context-local hooks for optional runtime evaluation budgets.
 
 Defines ``InternalEvaluationGuard``, ``internal_has_guard``, ``internal_install_guard``,
-``internal_enter_node``, ``internal_leave_node``, ``internal_check_collection``.
+``internal_enter_node``, ``internal_leave_node``, ``check_collection_size``.
 """
 
 from __future__ import annotations
@@ -129,10 +129,10 @@ def internal_leave_node(token: Token[int] | None) -> None:
         _EVALUATION_DEPTH.reset(token)
 
 
-def internal_check_collection(size: int, span: SourceSpan) -> None:
-    """Notify the active guard before materializing collection elements.
+def check_collection_size(size: int, span: SourceSpan) -> None:
+    """Check the current size after each write to a materialized collection.
 
-    :param size: Number of elements requested by the collection operation.
+    :param size: Current number of entries in the result.
     :param span: Source range responsible for the collection operation.
     :returns: ``None``.
 

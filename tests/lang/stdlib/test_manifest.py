@@ -1,10 +1,14 @@
 """Unit tests mirroring :mod:`lclang.lang.stdlib.builtin_manifest`."""
 
+import asyncio
+import inspect
+import traceback
+from collections.abc import Iterator
 from dataclasses import FrozenInstanceError
 
 import pytest
 
-from lclang.error import LclValidationError
+from lclang.error import GeneralErrorCode, LclValidationError, StandardLibraryErrorCode
 from lclang.lang.stdlib import StdlibEntry, StdlibManifest
 
 
@@ -45,3 +49,34 @@ def test_manifest_detaches_ordered_entries_and_rejects_duplicates() -> None:
         StdlibManifest("tools", (object(),))  # type: ignore[arg-type]
     with pytest.raises(LclValidationError):
         StdlibManifest("not-valid", ())
+
+
+def test_manifest_constructor_preserves_signature_and_callback_failures() -> None:
+    """The constructor guard must keep native causes and pass through LCL errors."""
+    assert tuple(inspect.signature(StdlibManifest).parameters) == ("namespace", "entries")
+    with pytest.raises(LclValidationError) as missing:
+        StdlibManifest("tools")  # type: ignore[call-arg]
+    assert missing.value.code == GeneralErrorCode.E31_CALL_SIGNATURE
+    assert isinstance(missing.value.__cause__, TypeError)
+
+    class Entries:
+        def __init__(self, error: BaseException) -> None:
+            self.error = error
+
+        def __iter__(self) -> Iterator[StdlibEntry]:
+            raise self.error
+
+    failure = ValueError("enumerating entries")
+    with pytest.raises(LclValidationError) as native:
+        StdlibManifest("tools", Entries(failure))
+    assert native.value.code == StandardLibraryErrorCode.E11_BUILTIN_MANIFEST_NATIVE_FAILURE
+    assert native.value.__cause__ is failure
+    assert traceback.extract_tb(failure.__traceback__)[-1].name == "__iter__"
+    original = LclValidationError("entries unavailable", code="app.entries")
+    with pytest.raises(LclValidationError) as existing:
+        StdlibManifest("tools", Entries(original))
+    assert existing.value is original and existing.value.code == "app.entries"
+    cancellation = asyncio.CancelledError()
+    with pytest.raises(asyncio.CancelledError) as cancelled:
+        StdlibManifest("tools", Entries(cancellation))
+    assert cancelled.value is cancellation

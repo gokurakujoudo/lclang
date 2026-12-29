@@ -6,9 +6,9 @@ import pytest
 
 from lclang.error import LclEvaluationError
 from lclang.lang.common.identifiers import VarName
-from lclang.lang.common.source_location import SourceSpan
 from lclang.lang.engine.evaluator.ast_interpreter import interpret_expression
 from lclang.lang.engine.parser import parse_expression
+from tests.lang.engine.evaluator.recording_resolver import RecordingResolver
 
 
 @dataclass
@@ -58,15 +58,6 @@ async def test_subscript_slice_and_tuple_index_values() -> None:
 @pytest.mark.asyncio
 async def test_receiver_precedes_index_evaluation() -> None:
     """A subscription resolves its receiver before resolving its index."""
-
-    class RecordingResolver:
-        def __init__(self) -> None:
-            self.names: list[VarName] = []
-
-        async def resolve(self, name: VarName, *, span: SourceSpan) -> object:
-            self.names.append(name)
-            return {"receiver": [42], "index": 0}[str(name)]
-
-    resolver = RecordingResolver()
+    resolver = RecordingResolver({"receiver": [42], "index": 0})
     assert await interpret_expression(parse_expression("receiver[index]"), resolver) == 42
     assert resolver.names == [VarName("receiver"), VarName("index")]

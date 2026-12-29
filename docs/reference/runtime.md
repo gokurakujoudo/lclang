@@ -369,6 +369,20 @@ for the progressive static-to-runtime workflow and expected results.
 collection. One root evaluation chain shares its task-local budget; cached reads
 consume none and recalculate starts fresh.
 
+The collection limit applies as a display or comprehension builds its result.
+With `max_collection_items=2`, `[*values]` reads at most three items. The
+third item raises a collection limit error at the unpacking expression.
+No fourth item is requested. Lists and tuples count positions. Sets count
+distinct values and dictionaries count distinct keys, so replacing an
+existing key is allowed. Record fields count toward the same limit.
+
+A generator expression stays lazy until a consumer requests its items.
+When a collection stops early, the evaluator closes the generators it
+created for iteration. An iterator supplied directly by the caller stays
+with the caller, positioned after the last item requested. Host functions
+can allocate memory before returning. This limit cannot bound those
+allocations or the number of inputs filtered out by a comprehension.
+
 Frames implement the asynchronous context-manager protocol. Prefer
 `async with lclang.lang.define_frame(...) as frame:` so leaving the block always
 awaits owned cleanup. The context manager returns the same Frame and never

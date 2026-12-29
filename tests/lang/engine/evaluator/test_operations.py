@@ -6,9 +6,9 @@ import pytest
 
 from lclang.error import LclEvaluationError
 from lclang.lang.common.identifiers import VarName
-from lclang.lang.common.source_location import SourceSpan
 from lclang.lang.engine.evaluator.ast_interpreter import interpret_expression
 from lclang.lang.engine.parser import parse_expression
+from tests.lang.engine.evaluator.recording_resolver import RecordingResolver
 
 
 @dataclass(frozen=True)
@@ -89,16 +89,7 @@ async def test_comparison_operator_families(source: str, expected: bool) -> None
 @pytest.mark.asyncio
 async def test_comparison_chain_is_ordered_once_and_short_circuits() -> None:
     """A false link skips later operands and no middle value is resolved twice."""
-
-    class RecordingResolver:
-        def __init__(self) -> None:
-            self.names: list[VarName] = []
-
-        async def resolve(self, name: VarName, *, span: SourceSpan) -> object:
-            self.names.append(name)
-            return {"first": 3, "middle": 2}[str(name)]
-
-    resolver = RecordingResolver()
+    resolver = RecordingResolver({"first": 3, "middle": 2})
     result = await interpret_expression(parse_expression("first < middle < skipped"), resolver)
     assert result is False
     assert resolver.names == [VarName("first"), VarName("middle")]
