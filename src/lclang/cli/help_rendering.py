@@ -73,7 +73,7 @@ def render_group_help(
 ) -> str:
     """Render root or nested group help.
 
-    :param script: Script display basename.
+    :param script: Script basename or module invocation.
     :param group: Group whose children are listed.
     :param path: Consumed path excluding the root group.
     :param root: Whether version aliases apply.
@@ -100,7 +100,7 @@ def render_group_help(
 def render_command_help(script: str, command: Command, path: tuple[str, ...]) -> str:
     """Render one leaf command's options and configuration parameters.
 
-    :param script: Script display basename.
+    :param script: Script basename or module invocation.
     :param command: Selected leaf command.
     :param path: Full consumed nested command path.
     :returns: Structured help with A-Z parameter rows, ending in one newline.

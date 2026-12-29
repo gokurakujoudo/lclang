@@ -1,5 +1,17 @@
 # Command-line API
 
+Run `python -m lclang.cli --help` to list the built-in commands. The module's
+help and usage errors show the command you can type, including the
+`python -m lclang.cli` prefix. Try this command to print `42`.
+
+```console
+python -m lclang.cli eval_lcl -o RESULT "LCL[6 * 7]"
+```
+
+Embedded commands still use the script's filename. For compatibility with
+existing scripts, the module's `--version` output still begins with
+`__main__.py`.
+
 ## Check an expression or configuration file
 
 Use `check_lcl` in scripts that need an exit status without evaluating LCL.
@@ -46,7 +58,7 @@ wrap it in parentheses so the checker can distinguish it from an option.
 Put `--verbose` before a valueless `-o FORCE`. In `-o FORCE --verbose`,
 the override takes `--verbose` as its string value, so strict parsing stays off.
 
-`eval_lcl` retains value stdout; `-o TREE` selects the actual runtime tree.
+`eval_lcl` writes the value to stdout. `-o TREE` selects the actual runtime tree.
 `parse_lcl` renders static inspection, and `-o EVAL` captures the actual runtime
 tree including ordinary failures. See [text diagnostics](text-display.md) for
 cache leaves, inline error reasons and `logger.traceback_style`.

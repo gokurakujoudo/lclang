@@ -13,6 +13,10 @@
 
 ### Frame and command diagnostics
 
+- Help and usage errors from `python -m lclang.cli` now show that exact
+  invocation. The root help includes an example you can run. Embedded
+  scripts keep their own names and the version line stays compatible.
+
 - When a child Frame masks an inherited name, verbose lookups now honor
   that mask before formatting the parent's value. Independent reads through
   the parent still use its own policy.
