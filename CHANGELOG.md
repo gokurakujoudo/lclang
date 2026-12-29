@@ -59,6 +59,9 @@
 
 ### Features
 
+- The field picker example shows how to publish type and schema metadata
+  together and keep runtime defaults out of the editor.
+
 - `SourceIndex` and `Utf16Position` in `lclang.lang` convert between source
   offsets, LCL line and column numbers, and UTF-16 editor coordinates.
 - An internal index now links names to declarations in a parsed expression or

@@ -294,6 +294,8 @@ and the analyzer never supplies a missing default. The host checks required
 fields and business rules such as priority ranges. `schema.export_metadata()`
 returns a detached JSON object with `schema_version` and `fields`. Each
 pattern maps to its type and hints, in Unicode order.
+See [Publish a field picker](host-types.md#publish-a-field-picker) to
+look up the enum members of a field in the exported type catalog.
 
 `ConfigAnalysisResult` provides the same symbols, references, diagnostics and
 position queries as [expression analysis](analysis.md). Its `imports` tuple
