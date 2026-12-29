@@ -5,6 +5,8 @@ Defines ``render_atom``, ``internal_constant``, ``internal_joined``, ``internal_
 
 from __future__ import annotations
 
+from math import isinf
+
 from lclang.error import LanguageErrorCode, LclEvaluationError
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_failure
@@ -18,7 +20,7 @@ from lclang.lang.ast import (
 )
 from lclang.lang.common.frame_proxy_marker import FRAME_PROXY
 from lclang.lang.common.override_marker import OverrideMarker
-from lclang.lang.engine.printer.rendering_types import Render, RenderResult
+from lclang.lang.engine.printer.rendering_types import CONDITIONAL_PRECEDENCE, Render, RenderResult
 
 # Unitless precedence 100 matches atomic expressions in the parser; the highest rank avoids
 # unnecessary parentheses.
@@ -66,6 +68,9 @@ def internal_constant(value: object) -> str:
         return "True"
     if value is False:
         return "False"
+    if isinstance(value, float) and isinf(value):
+        # Decimal overflow keeps infinity a numeric literal. The spelling "inf" reads a name.
+        return "-1e999" if value < 0 else "1e999"
     if isinstance(value, (int, float, str, bytes)):
         return repr(value)
     raise LclValidationError(
@@ -92,7 +97,10 @@ def internal_joined(node: LclJoinedString, render: Render) -> str:
         if isinstance(value, LclStringText):
             parts.append(internal_ftext(value.text))
         elif isinstance(value, LclFormattedValue):
-            field = render(value.expression, 0)
+            field = render(value.expression, CONDITIONAL_PRECEDENCE)
+            if field.startswith("{"):
+                # Two adjacent opening braces would escape the replacement field.
+                field = f" {field}"
             if value.debug:
                 field += "="
             if value.conversion is not None:

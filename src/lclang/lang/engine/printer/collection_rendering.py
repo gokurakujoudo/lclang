@@ -25,7 +25,7 @@ from lclang.lang.ast import (
     LclTuple,
 )
 from lclang.lang.ast.comprehension_nodes import LclComprehensionClause
-from lclang.lang.engine.printer.rendering_types import Render, RenderResult
+from lclang.lang.engine.printer.rendering_types import COALESCE_PRECEDENCE, Render, RenderResult
 
 # Unitless precedence 100 matches delimited displays in the parser; delimiters make additional
 # parentheses unnecessary.
@@ -145,6 +145,9 @@ def internal_clauses(clauses: tuple[LclComprehensionClause, ...], render: Render
     """
     parts: list[str] = []
     for clause in clauses:
-        parts.append(f" for {clause.target.identifier} in {render(clause.iterable, 0)}")
-        parts.extend(f" if {render(condition, 0)}" for condition in clause.conditions)
+        iterable = render(clause.iterable, COALESCE_PRECEDENCE)
+        parts.append(f" for {clause.target.identifier} in {iterable}")
+        parts.extend(
+            f" if {render(condition, COALESCE_PRECEDENCE)}" for condition in clause.conditions
+        )
     return "".join(parts)

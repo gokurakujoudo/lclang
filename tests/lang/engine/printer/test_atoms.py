@@ -1,5 +1,7 @@
 """Unit tests mirroring :mod:`lclang.lang.engine.printer.atom_rendering`."""
 
+from math import inf
+
 import pytest
 
 from lclang.error import LclValidationError
@@ -23,6 +25,7 @@ from lclang.lang.engine.printer import to_source
         ("False", "False"),
         ("1_000", "1000"),
         ("1.50", "1.5"),
+        ("1e500", "1e999"),
         (r"'a\n'", r"'a\n'"),
         (r"b'a\x42'", "b'aB'"),
         ("name", "name"),
@@ -51,6 +54,11 @@ def test_unsupported_constant_value_is_rejected() -> None:
     """Constants outside the language value set never fall back to repr."""
     with pytest.raises(LclValidationError, match="unsupported constant value"):
         to_source(LclConstant(value=object()))
+
+
+def test_negative_infinity_constant_keeps_its_sign() -> None:
+    """A directly constructed negative constant uses unary minus in source."""
+    assert to_source(LclConstant(value=-inf)) == "-1e999"
 
 
 def test_unsupported_joined_string_child_is_rejected() -> None:

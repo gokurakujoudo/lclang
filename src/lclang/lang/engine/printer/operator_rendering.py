@@ -17,7 +17,12 @@ from lclang.lang.ast import (
     LclUnary,
 )
 from lclang.lang.ast.operator_nodes import BinaryOperator, BooleanOperator, UnaryOperator
-from lclang.lang.engine.printer.rendering_types import Render, RenderResult
+from lclang.lang.engine.printer.rendering_types import (
+    COALESCE_PRECEDENCE,
+    CONDITIONAL_PRECEDENCE,
+    Render,
+    RenderResult,
+)
 
 # Unitless operator ranks match Pratt binding powers; matching ranks preserve meaning when
 # adding parentheses.
@@ -61,15 +66,19 @@ def render_expression(node: LclAstNode, render: Render) -> RenderResult | None:
     if isinstance(node, LclBoolean):
         precedence = 35 if node.operator is BooleanOperator.AND else 30
         separator = f" {node.operator.value} "
-        return separator.join(render(value, precedence) for value in node.values), precedence
+        text = separator.join(render(value, precedence + 1) for value in node.values)
+        return text, precedence
     if isinstance(node, LclCoalesce):
-        return f"{render(node.left, 21)} ?? {render(node.right, 20)}", 20
+        precedence = COALESCE_PRECEDENCE
+        text = f"{render(node.left, precedence + 1)} ?? {render(node.right, precedence)}"
+        return text, precedence
     if isinstance(node, LclConditional):
         text = (
-            f"{render(node.when_true, 11)} if {render(node.condition, 11)} "
-            f"else {render(node.when_false, 10)}"
+            f"{render(node.when_true, COALESCE_PRECEDENCE)} "
+            f"if {render(node.condition, COALESCE_PRECEDENCE)} "
+            f"else {render(node.when_false, CONDITIONAL_PRECEDENCE)}"
         )
-        return text, 10
+        return text, CONDITIONAL_PRECEDENCE
     return None
 
 

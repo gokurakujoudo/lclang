@@ -9,6 +9,25 @@ This guide describes the implemented expression language. The implemented
 [`.lclcfg` format](configuration.md) adds colon definitions and source-ordered
 `using` expansion around these expressions.
 
+## Print an expression for reuse
+
+Pass the result of `parse_expression()` to `to_source()` to get canonical LCL.
+Parsing that text again preserves the meaning of the expression and the names
+it reads. Printing it a second time gives the same text. Keep the original
+source for diagnostics because spacing and source positions can change.
+
+For example, `d[1,]` looks up the tuple `(1,)` and `d[1]` looks up the integer
+`1`. The printer keeps the comma for a single index in a tuple and prints the
+empty tuple as `d[()]`. It groups numeric receivers such as `(1).real` so the
+lexer can recognize the attribute dot. A float literal that overflows prints
+as `1e999`, which parses as positive infinity even when a host defines `inf`.
+
+The printer keeps parentheses around conditional expressions in parameter
+defaults, comprehension clauses, exception matchers and context managers.
+In `f"{ {1 + 2} }"`, the space separates the field opener from the set
+display. Without that separation, `{{` would print a literal brace. A debug
+field uses the canonical spelling of its expression in the result.
+
 ## Source positions in editors
 
 Use `SourceIndex` to translate between offsets in the original Python string,

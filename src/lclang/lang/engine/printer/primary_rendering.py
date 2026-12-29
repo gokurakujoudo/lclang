@@ -12,12 +12,14 @@ from lclang.lang.ast import (
     LclAstNode,
     LclAttribute,
     LclCall,
+    LclConstant,
     LclKeywordArgument,
     LclKeywordUnpackArgument,
     LclPositionalArgument,
     LclSafeAttribute,
     LclSlice,
     LclStarArgument,
+    LclStarred,
     LclSubscript,
     LclTuple,
 )
@@ -41,7 +43,14 @@ def render_primary(node: LclAstNode, render: Render) -> RenderResult | None:
     """
     if isinstance(node, (LclAttribute, LclSafeAttribute)):
         operator = "?." if isinstance(node, LclSafeAttribute) else "."
-        return f"{render(node.value, PRIMARY_PRECEDENCE)}{operator}{node.name}", PRIMARY_PRECEDENCE
+        receiver = render(node.value, PRIMARY_PRECEDENCE)
+        if (
+            isinstance(node, LclAttribute)
+            and isinstance(node.value, LclConstant)
+            and type(node.value.value) in (int, float)
+        ):
+            receiver = f"({receiver})"
+        return f"{receiver}{operator}{node.name}", PRIMARY_PRECEDENCE
     if isinstance(node, LclSubscript):
         index = internal_index(node.index, render)
         return f"{render(node.value, PRIMARY_PRECEDENCE)}[{index}]", PRIMARY_PRECEDENCE
@@ -88,11 +97,14 @@ def internal_index(node: LclAstNode, render: Render) -> str:
     :returns: Canonical subscript-index source text.
 
     .. note::
-       Tuple indices are joined without an extra pair of parentheses because
-       the surrounding subscript brackets already provide the grouping.
+       The subscript grammar accepts a trailing comma for a singleton.
+       Empty tuples and tuples with unpacking need their own delimiters.
     """
     if isinstance(node, LclTuple):
-        return ", ".join(render(element, 0) for element in node.elements)
+        if not node.elements or any(isinstance(item, LclStarred) for item in node.elements):
+            return render(node, 0)
+        suffix = "," if len(node.elements) == 1 else ""
+        return ", ".join(render(element, 0) for element in node.elements) + suffix
     if isinstance(node, LclSlice):
         return internal_slice(node, render)
     return render(node, 0)

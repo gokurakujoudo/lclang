@@ -231,6 +231,19 @@ auto-await boundary before comprehensions, starred expansion, or reviewed
 `[*map((x) -> x.lower(), ["A", "B"])]` evaluates to `["a", "b"]` without
 retaining coroutine objects.
 
+Python's `filter` tests a predicate result immediately. Likewise, `sorted`,
+`min` and `max` compare the results of their `key` functions synchronously.
+Pass a synchronous Python callback to these built-ins. For an LCL predicate,
+write `[x for x in [-1, 2] if x > 0]` to get `[2]`. To sort by an asynchronous
+key, compute the keys in a comprehension before sorting.
+
+The evaluator rejects LCL functions and known coroutine functions in those
+callback positions with `LCL132197`, even on empty input. Aliases of the
+built-ins follow the same rule. If a synchronous Python function returns an
+awaitable, the error occurs when the built-in calls it. For a lazy filter
+this can happen during iteration. The evaluator closes a newly returned,
+unstarted coroutine. The host retains ownership of existing tasks and futures.
+
 `frame.has(name)` checks whether that same recursive lookup selects either a
 definition or host value. `frame.get_definition(name)` returns the selected
 custom AST without evaluation, or `None` when the name is missing or a nearer
