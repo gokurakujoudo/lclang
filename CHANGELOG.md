@@ -22,6 +22,10 @@
 
 ### Expression editing
 
+- An empty argument in a draft call no longer redirects member references
+  to unrelated variables with the same name. Keyword labels stay out of
+  name lookup during recovery.
+
 - Use `get_context_at()`, `get_signature_at()` and `get_completions_at()`
   on expression and configuration analysis results. Editors can suggest
   members, keywords and configuration fields while a call is still open.

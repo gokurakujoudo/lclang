@@ -78,6 +78,12 @@ Invalid API arguments and inconsistent positions raise `LclValidationError`.
 Syntax mistakes appear in `diagnostics`. Recovery has a fixed budget per
 expression, so a deeply damaged suffix can appear as one error node.
 
+If a call has an empty argument, as in `send(State.READY, , retry=1)`,
+the editor can still use the complete member access `State.READY`.
+The gap has zero width. A valid trailing comma does not create a gap.
+If recovery loses track of a receiver, it leaves the member unresolved.
+It never looks up `READY` as a local variable just because the names match.
+
 ## Lexical structure
 
 Source is Unicode text. Positions use one-based lines/columns and zero-based

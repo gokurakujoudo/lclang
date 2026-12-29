@@ -396,6 +396,11 @@ but no span. Check the span before jumping. `find_references_of()` returns
 only uses of that exact declaration. Both queries follow bindings across
 import instances, local parameters and overrides.
 
+An extra comma can leave an argument missing while the callee and other
+arguments remain available for navigation. In a damaged call, a keyword
+label such as `state` in `state=current` does not reference a variable
+called `state`. The value `current` can still have a definition.
+
 The full dotted name on the left side of a definition shares one range,
 including its separators. Each segment of a reference has its own range.
 Positions use the original source revision. After an edit, analyze the

@@ -73,16 +73,21 @@ def make_placeholder(
     return Token(TokenKind.IDENTIFIER, "missing", span)
 
 
-def prepare_repairs(stream: tuple[Token, ...], repairs: dict[int, SyntaxNode]) -> list[Token]:
+def prepare_repairs(
+    stream: tuple[Token, ...], repairs: dict[int, SyntaxNode]
+) -> tuple[list[Token], bool]:
     """Offer one bounded sequence of missing operands, members and closing tokens.
 
     :param stream: Original significant tokens ending at an EOF sentinel.
     :param repairs: Destination for virtual positions and editor markers.
-    :returns: Temporary token sequence, or an empty list when recovery exceeds its budget.
+    :returns: Temporary tokens and whether a call has empty argument slots.
+        An empty token list signals that the recovery budget was exceeded.
     """
     tokens: list[Token] = []
     closers: list[TokenKind] = []
     named: set[int] = set()
+    calls: set[int] = set()
+    has_gaps = False
     for token in stream:
         kind = token.kind
         previous = tokens[-1].kind if tokens else None
@@ -96,6 +101,16 @@ def prepare_repairs(stream: tuple[Token, ...], repairs: dict[int, SyntaxNode]) -
             if previous in (TokenKind.DOT, TokenKind.QUESTION_DOT):
                 tokens.append(
                     make_placeholder(token.span, "incomplete_member_access", "identifier", repairs)
+                )
+            elif (
+                kind is TokenKind.COMMA
+                and previous in (TokenKind.LPAREN, TokenKind.COMMA)
+                and len(closers) in calls
+                and len(closers) not in named
+            ):
+                has_gaps = True
+                tokens.append(
+                    make_placeholder(token.span, "missing_expression", "expression", repairs)
                 )
             elif previous in _NEEDS_OPERAND or (
                 kind is TokenKind.EOF
@@ -113,6 +128,13 @@ def prepare_repairs(stream: tuple[Token, ...], repairs: dict[int, SyntaxNode]) -
                 )
         if kind in CLOSERS:
             closers.append(CLOSERS[kind])
+            if kind is TokenKind.LPAREN and previous in (
+                TokenKind.IDENTIFIER,
+                TokenKind.RPAREN,
+                TokenKind.RBRACKET,
+                TokenKind.RBRACE,
+            ):
+                calls.add(len(closers))
         elif (
             (
                 kind is TokenKind.EQUAL
@@ -125,18 +147,19 @@ def prepare_repairs(stream: tuple[Token, ...], repairs: dict[int, SyntaxNode]) -
             named.add(len(closers))
         elif kind in CLOSERS.values() and closers:
             named.discard(len(closers))
+            calls.discard(len(closers))
             expected = closers.pop()
             if expected != kind:
                 token = make_placeholder(token.span, "missing_delimiter", expected.value, repairs)
         if len(repairs) + len(closers) > RECOVERY_LIMIT:
-            return []
+            return [], False
         if kind is TokenKind.EOF:
             for closer in reversed(closers):
                 tokens.append(
                     make_placeholder(token.span, "missing_delimiter", closer.value, repairs)
                 )
         tokens.append(token)
-    return tokens
+    return tokens, has_gaps
 
 
 def recover_atoms(stream: tuple[Token, ...]) -> tuple[SyntaxNode, tuple[LclAstNode, ...]]:
@@ -147,7 +170,14 @@ def recover_atoms(stream: tuple[Token, ...]) -> tuple[SyntaxNode, tuple[LclAstNo
     """
     syntax: list[SyntaxNode] = []
     fragments: list[LclAstNode] = []
-    for token in stream[:RECOVERY_LIMIT]:
+    for index, token in enumerate(stream[:RECOVERY_LIMIT]):
+        # The EOF sentinel also precedes index zero via negative indexing.
+        # A member or keyword label alone is never a free variable.
+        if token.kind is TokenKind.IDENTIFIER and (
+            stream[index - 1].kind in (TokenKind.DOT, TokenKind.QUESTION_DOT)
+            or stream[index + 1].kind is TokenKind.EQUAL
+        ):
+            continue
         if token.kind not in (
             TokenKind.IDENTIFIER,
             TokenKind.INTEGER,
@@ -173,14 +203,17 @@ def recover_expression(stream: tuple[Token, ...]) -> tuple[SyntaxNode, tuple[Lcl
     :returns: Editor syntax and complete subtrees untouched by repairs.
     """
     repairs: dict[int, SyntaxNode] = {}
-    tokens = prepare_repairs(stream, repairs)
+    tokens, has_gaps = prepare_repairs(stream, repairs)
     if not tokens:
         return recover_atoms(stream)
     try:
         root = parse_tokens(tokens)
     except LclError:
         return recover_atoms(stream)
-    return project_expression(root, repairs)
+    syntax, fragments = project_expression(root, repairs)
+    if has_gaps:
+        syntax = SyntaxNode("error_expression", syntax.span, (syntax,))
+    return syntax, fragments
 
 
 def recover_lexical_regions(
