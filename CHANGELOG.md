@@ -21,6 +21,13 @@
   handlers interpret a valueless `-o FORCE` as a request to parse a marked
   `RESULT` strictly.
 
+### Checking source from the command line
+
+- Run `python -m lclang.cli check_lcl --expression "40 + 2"` or pass
+  `--config settings.lclcfg` for a single file. The command reports syntax
+  and static type errors without evaluating the source or following imports.
+  It returns 1 for findings and 2 for usage and file errors.
+
 ### Host inputs and workflow signatures
 
 - A failed or cancelled source read releases its slot even if the last

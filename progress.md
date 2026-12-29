@@ -218,6 +218,9 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
   audits, runtime verbose tracing, and complete output drain.
 - Built-in `builtins`, `parse_lcl`, and `eval_lcl` commands for inventory,
   inspection, evaluation, and optional strict marked-RESULT parsing.
+- The module command `check_lcl` checks one expression or configuration file
+  without evaluation. It distinguishes definite errors from usage and input
+  failures and leaves stdout free for scripts.
 - Workflow commands with inferred external parameters, help and masks,
   dot-branch lifecycle and verbose typed mapping logs, one-record final status
   trees with `WORKFLOW: ` root titles, an INFO summary of the root status and

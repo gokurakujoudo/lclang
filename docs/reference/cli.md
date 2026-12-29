@@ -1,9 +1,57 @@
 # Command-line API
 
+## Check an expression or configuration file
+
+Use `check_lcl` in scripts that need an exit status without evaluating LCL.
+Pass one expression as source text, or name one UTF-8 `.lclcfg` file.
+
+```console
+python -m lclang.cli check_lcl --expression "40 + 2"
+python -m lclang.cli check_lcl --config jobs.lclcfg
+```
+
+The module reads only the file you name. It accepts a UTF-8 byte order mark.
+It checks syntax and type errors that the [static analyzer](analysis.md)
+can establish from the source and standard declarations. It never calls a
+host function, resolves logger settings, evaluates a source target or reads
+an imported file. A name missing from this catalog might come from the host,
+so the checker reports it as a warning. Unresolved imports also leave part
+of the configuration unchecked. Use `analyze_config` with a type snapshot
+and source catalog when you need that information.
+
+| Exit status | Meaning |
+| --- | --- |
+| `0` | No definite errors. Warnings and information may still appear. |
+| `1` | The analyzer found a syntax error or another definite problem. |
+| `2` | The arguments are invalid or the selected input cannot be read or decoded. |
+
+Checks leave stdout empty. Diagnostics go to stderr with the input kind,
+one-based line and column when available, severity, code and a short
+description. They omit source excerpts, values and file paths. Use
+`check_lcl --help` to print help on stdout. The module handles this command
+before starting a runtime invocation. It accepts no runtime flags or
+overrides. Pass the expression itself, without the `LCL[...]` override marker.
+If an expression starts with `--` or matches a runtime option such as `-o`,
+wrap it in parentheses so the checker can distinguish it from an option.
+
+## Choose a runtime command
+
+| Input | Behavior |
+| --- | --- |
+| `eval_lcl -o RESULT "40 + 2"` | Print the literal text `40 + 2`. |
+| `eval_lcl -o RESULT "LCL[40 + 2]"` | Evaluate the expression and print `42`. Malformed marked text normally falls back to a string. |
+| `eval_lcl -o RESULT "LCL[1 +]" -o FORCE` | Reject the malformed marker with status `2`. A valid expression still runs. |
+| `parse_lcl -o RESULT "LCL[1 / 0]" -o EVAL` | Evaluate and print the failure tree. Rendering that tree can succeed with status `0`. |
+
+Put `--verbose` before a valueless `-o FORCE`. In `-o FORCE --verbose`,
+the override takes `--verbose` as its string value, so strict parsing stays off.
+
 `eval_lcl` retains value stdout; `-o TREE` selects the actual runtime tree.
 `parse_lcl` renders static inspection, and `-o EVAL` captures the actual runtime
 tree including ordinary failures. See [text diagnostics](text-display.md) for
 cache leaves, inline error reasons and `logger.traceback_style`.
+
+## Application commands and logging
 
 A console stream supplied through `CliConfig.log_config` is borrowed from the
 application. Invocation cleanup does not close that stream, so accepted log
