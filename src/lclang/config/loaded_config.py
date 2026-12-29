@@ -32,10 +32,10 @@ class Config:
     :param version: Root document language version.
     :param root_origin: Root physical source origin.
     :param expanded: Chronological definition occurrences after expansion.
-    :param definitions: Computed read-only final-winner mapping.
-    :param history: Computed read-only chronological history mapping.
-    :param masked_names: Computed immutable sticky exact-name mask policy.
     :param namespace_names: Explicit namespace reservations, including empty imports.
+    :ivar definitions: Last definition for each name.
+    :ivar history: All definitions for each name in expansion order.
+    :ivar masked_names: Names that any occurrence marked for redaction.
 
     .. note::
        Reassigning an existing dictionary key preserves first-appearance order.

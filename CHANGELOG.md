@@ -175,6 +175,13 @@
   termination. Ordinary callback failures still carry the calendar ID and
   the original cause.
 
+### Import and documentation checks
+
+- Asking for the CLI version no longer imports the command execution
+  machinery. Normal commands load it when they run.
+- Development checks now distinguish constructor parameters from computed
+  attributes and report empty, duplicate or obsolete documentation fields.
+
 ### Related locations and editor diagnostics
 
 - Failure reports now use the recorded evaluation name for their heading

@@ -35,13 +35,7 @@ async def local_value_context(
     args: ValueArgs,
     status_mgr: wf.ExecutionStatusManager,
 ) -> AsyncGenerator[ValueOutputs]:
-    """Yield one task-local value.
-
-    :param context: Current task context.
-    :param args: Materialized context arguments.
-    :param status_mgr: Context status manager.
-    :returns: Async iterator yielding a local value.
-    """
+    """Keep the derived value local so only its source appears in CLI help."""
     del context, status_mgr
     yield ValueOutputs(args.value + 1)
 
@@ -61,13 +55,7 @@ async def test_to_cli_infers_external_values_and_logs_tree_last(
         args: ValueArgs,
         status_mgr: wf.ExecutionStatusManager,
     ) -> ValueOutputs:
-        """Publish one intermediate value.
-
-        :param context: Current task context.
-        :param args: Materialized arguments.
-        :param status_mgr: Current status manager.
-        :returns: Published intermediate output.
-        """
+        """Log before the status tree and publish the value the child needs."""
         del status_mgr
         context.logger.info("normal action log")
         return ValueOutputs(args.value)
@@ -77,13 +65,7 @@ async def test_to_cli_infers_external_values_and_logs_tree_last(
         args: ValueArgs,
         status_mgr: wf.ExecutionStatusManager,
     ) -> ValueOutputs:
-        """Consume an internally published value.
-
-        :param context: Current task context.
-        :param args: Materialized arguments.
-        :param status_mgr: Current status manager.
-        :returns: Unpublished output.
-        """
+        """Read the parent output without introducing another CLI parameter."""
         del context, status_mgr
         return ValueOutputs(args.value + 1)
 
@@ -301,13 +283,7 @@ async def test_to_cli_validates_presets_and_rejects_internal_overrides() -> None
         args: ValueArgs,
         status_mgr: wf.ExecutionStatusManager,
     ) -> ValueOutputs:
-        """Echo the external value.
-
-        :param context: Current task context.
-        :param args: Materialized arguments.
-        :param status_mgr: Current status manager.
-        :returns: Echoed result.
-        """
+        """Publish result so the CLI must reject attempts to override it."""
         del context, status_mgr
         return ValueOutputs(args.value)
 
@@ -349,13 +325,7 @@ def test_to_cli_exposes_scoped_external_variables() -> None:
         args: ValueArgs,
         status_mgr: wf.ExecutionStatusManager,
     ) -> ValueOutputs:
-        """Echo one scoped external value.
-
-        :param context: Current task context.
-        :param args: Materialized arguments.
-        :param status_mgr: Current status manager.
-        :returns: Echoed result.
-        """
+        """Read meter.start as a single qualified input."""
         del context, status_mgr
         return ValueOutputs(args.value)
 

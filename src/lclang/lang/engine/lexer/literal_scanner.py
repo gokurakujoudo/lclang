@@ -53,8 +53,7 @@ class LiteralMatch:
     :param kind: Token classification for the decoded literal.
     :param lexeme: Exact source slice including prefix and quotes when present.
     :param value: Decoded runtime-neutral literal value.
-    :param code: Classified cause from the detecting scanner.
-        :param end: Exclusive code-point offset in the scanned source.
+    :param end: Exclusive code-point offset in the scanned source.
 
     .. note::
        The match has no origin; the scanner attaches the final source span.

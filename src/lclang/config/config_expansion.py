@@ -32,7 +32,7 @@ class ConfigExpansion:
     :param source_for: Retrieve a parsed child from the loader's shared cache.
     :param limits: Depth and placement policy for this tree.
     :param overrides: Snapshot used to evaluate each introduction target.
-    :param placements: Internal count of documents entered, including the root.
+    :ivar placements: Internal count of documents entered, including the root.
        Starts at zero and cannot be supplied by the caller.
     """
 

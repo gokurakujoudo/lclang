@@ -1,6 +1,5 @@
 """Behavioural tests for the readable CLI audit preamble."""
 
-import asyncio
 import io
 import logging
 from dataclasses import replace
@@ -42,7 +41,8 @@ async def audit_command(context: CliContext) -> CliResult:
     return CliResult.success("")
 
 
-def test_audit_preamble_is_readable_redacted_and_non_evaluating() -> None:
+@pytest.mark.asyncio
+async def test_audit_preamble_is_readable_redacted_and_non_evaluating() -> None:
     """Raw argv, winning definitions, host values, and masks render without lookup."""
     with TemporaryDirectory() as directory:
         root = Path(directory)
@@ -79,7 +79,7 @@ def test_audit_preamble_is_readable_redacted_and_non_evaluating() -> None:
             raw_argv=raw_argv,
             script_path="tool.py",
         )
-        binding = asyncio.run(build_binding(audit_command, params, CliConfig()))
+        binding = await build_binding(audit_command, params, CliConfig())
         stream = io.StringIO()
         logger = logging.Logger("audit-test", logging.INFO)
         handler = logging.StreamHandler(stream)
@@ -100,7 +100,7 @@ def test_audit_preamble_is_readable_redacted_and_non_evaluating() -> None:
             assert selected_binding(binding.frame, "absent") is None
         finally:
             handler.close()
-            asyncio.run(binding.stack.close())
+            await binding.stack.close()
 
     messages = stream.getvalue().splitlines()
     assert messages[:2] == [
@@ -131,7 +131,8 @@ def test_default_log_format_does_not_render_logging_args() -> None:
     assert "%(args)" not in config.format
 
 
-def test_manual_params_reconstruct_a_redacted_argv_fallback() -> None:
+@pytest.mark.asyncio
+async def test_manual_params_reconstruct_a_redacted_argv_fallback() -> None:
     """Legacy manually constructed params retain deterministic audit argv."""
     params = CliParams(
         "python",
@@ -143,8 +144,7 @@ def test_manual_params_reconstruct_a_redacted_argv_fallback() -> None:
         True,
         script_path="tool.py",
     )
-    frame = define_frame(preset={"token!": "secret"})
-    try:
+    async with define_frame(preset={"token!": "secret"}) as frame:
         assert normalized_argv(params, frame) == [
             "python",
             "tool.py",
@@ -161,15 +161,13 @@ def test_manual_params_reconstruct_a_redacted_argv_fallback() -> None:
             "--dryrun",
             "--verbose",
         ]
-    finally:
-        asyncio.run(frame.close())
 
 
-def test_plain_params_omit_optional_canonical_tokens() -> None:
+@pytest.mark.asyncio
+async def test_plain_params_omit_optional_canonical_tokens() -> None:
     """A manually built quiet invocation has no synthetic config or flag tokens."""
     params = CliParams("python", ("run",), date(2026, 9, 8), False, None, {})
-    frame = define_frame()
-    try:
+    async with define_frame() as frame:
         assert normalized_argv(params, frame) == [
             "python",
             "script.py",
@@ -177,8 +175,6 @@ def test_plain_params_omit_optional_canonical_tokens() -> None:
             "--as-of",
             "20260908",
         ]
-    finally:
-        asyncio.run(frame.close())
 
 
 @pytest.mark.asyncio
