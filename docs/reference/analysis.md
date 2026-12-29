@@ -219,8 +219,31 @@ warning [`LCL154591`](errors.md) and continues checking independent expressions.
 
 Declare a signature for each callable the expression may use. The analyzer
 matches positional and keyword arguments, specializes generic parameters
-and checks bound methods without invoking them. It can use an async
+and checks methods without invoking them. It can use an async
 function's declared result even when no event loop is running.
+
+For an [instance method read from Python](host-types.md#read-trusted-python-annotations),
+the expression before the dot determines which arguments you supply.
+For example, `prices.require(state)` passes `prices` automatically.
+Through the class, write `Reference.require(prices, state)`. If you save
+`Reference.require` under another name, calls through that name still
+need the instance. Signature help and completions follow the same rule.
+Each overload keeps its first parameter's name, calling convention and
+optional status. If the parameter has no annotation, the analyzer expects
+an instance of the class.
+
+The receiver also supplies the type arguments of a generic class.
+If `box` has type `Box[int]` and `Box[T].twice` takes a second value of
+type `T`, both `box.twice("text")` and `Box.twice(box, "text")` report
+that the second value must be an integer. Keyword order does not affect
+that check. After `Box.twice(box, `, signature help already expects an
+integer. A method returning `Self` keeps the instance's type arguments.
+
+For a method declared as `require(self, state, **kw)`, the instance
+already fills `self` in `prices.require("ok", self=prices)`. Supplying
+it again causes an argument conflict. If the method declares
+`require(self, /, state, **kw)`, the slash makes `self` positional-only
+and Python passes the extra keyword through `kw`.
 
 <!-- lclang-doc-exec -->
 ```python

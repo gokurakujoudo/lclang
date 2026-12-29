@@ -23,6 +23,7 @@ from lclang.lang.ast import (
     LclTuple,
 )
 from lclang.lang.types import CallableSignature, TypeDescriptor
+from lclang.lang.types.callable_signature import get_method_binding
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,7 +240,8 @@ def bind_arguments(
     bound: list[BoundArgument] = []
     issues = inputs.issues.copy()
     used: set[int] = set()
-    seen: set[str] = set()
+    reserved = get_method_binding(signature).bound_keyword
+    seen: set[str] = {reserved} if reserved is not None else set()
     position = 0
     uncertain = False
     gaps = inputs.positional.count(None)

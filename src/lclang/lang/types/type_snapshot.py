@@ -18,7 +18,7 @@ from lclang.error import (
 from lclang.error.operation_guard import guard_constructor
 from lclang.lang.common.binding_names import validate_real_conflicts
 from lclang.lang.types.declaration_validation import require_declaration
-from lclang.lang.types.type_declaration import TypeBinding, TypeDeclaration
+from lclang.lang.types.type_declaration import TypeBinding, TypeDeclaration, iter_member_types
 
 
 def validate_references(
@@ -31,7 +31,8 @@ def validate_references(
     :raises LclValidationError: If a named target is missing or incompatible.
     """
     pending = [binding.type for binding in bindings.values()]
-    pending.extend(m.type for d in declarations.values() for m in d.members)
+    for declaration in declarations.values():
+        pending.extend(iter_member_types(declaration))
     seen: set[int] = set()
     while pending:
         item = pending.pop()

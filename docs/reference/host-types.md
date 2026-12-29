@@ -53,6 +53,7 @@ from datetime import date
 from enum import StrEnum
 from typing import Self
 
+from lclang.lang.analysis import analyze_expression
 from lclang.lang.types import TypeEnvironment
 
 class State(StrEnum):
@@ -69,6 +70,7 @@ class Reference:
 env = TypeEnvironment()
 env.define_enum("State", State)
 env.define_class(Reference)
+env.define_variable("Reference", type[Reference])
 env.define_variable("prices", Reference)
 env.define_variable("as_of_date", date)
 snapshot = env.freeze()
@@ -79,10 +81,32 @@ assert require.parameters[0].type.args[0].name == "State"
 assert require.return_type.kind == "self"
 assert members["prev_bd"].type.signatures[0].return_type.name == "date"
 assert snapshot.bindings["prices"].type.kind == "instance"
+
+for source, names in [
+    ("Reference.require(prices, State.SUCCESS)", ["self", "state"]),
+    ("prices.require(State.SUCCESS)", ["state"]),
+]:
+    result = analyze_expression(source, environment=snapshot)
+    assert not result.diagnostics
+    cursor = result.documents[0].syntax.source.get_position_at(source.index("SUCCESS"))
+    help_info = result.get_signature_at(cursor)
+    assert help_info and help_info.active_signature == 0
+    assert [p.name for p in help_info.signatures[0].parameters] == names
+    assert result.expression_types[0].type == snapshot.bindings["prices"].type
 ```
 
-The signature for `require` starts at `state` because the receiver is already
-bound. The result of `prev_bd` is the date that LCL gets after awaiting
+The snapshot and its JSON export show the signature for
+`prices.require(State.SUCCESS)`. It starts at `state` because Python supplies
+`prices` as the first argument. Registering `Reference` with `type[Reference]`
+also exposes the class itself. The signature for
+`Reference.require(prices, State.SUCCESS)` starts at `self` because
+the caller supplies the instance.
+The [call checker](analysis.md#calls-and-operators) and editor queries
+use the signature for the way you access the method. The JSON export
+omits the explicit receiver. A reference in that parameter alone cannot
+make a masked type visible in the export.
+
+The result of `prev_bd` is the date that LCL gets after awaiting
 the call. `define_enum` reads the member names. Publish a stored value only
 by passing an explicit `MemberSpec` with `public_value`. If you register
 `define_enum("TaskState", State)`, the binding is named `TaskState` and
@@ -170,6 +194,9 @@ unwraps nested awaitables in each alternative of a result union.
 For a callable without an inspectable signature, supply one directly.
 Explicit signatures bypass callable inspection. A manually supplied
 member replaces just that member and leaves the rest of the class intact.
+For a manual method, list the arguments callers supply. The analyzer
+uses that signature for both class and instance access, even if the
+member replaces a method read from Python.
 
 <!-- lclang-doc-exec -->
 ```python

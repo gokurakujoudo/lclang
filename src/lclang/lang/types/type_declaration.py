@@ -1,16 +1,18 @@
 """Named host types and their visible bindings.
 
-Defines ``MemberSpec``, ``TypeDeclaration`` and ``TypeBinding``.
+Defines ``MemberSpec``, ``bind_instance_signature``, ``make_instance_method``,
+``get_unbound_method``, ``TypeDeclaration``, ``iter_member_types`` and ``TypeBinding``.
 """
 
-from collections.abc import Sequence
-from dataclasses import KW_ONLY, dataclass
+from collections.abc import Iterator, Sequence
+from dataclasses import KW_ONLY, dataclass, field, replace
 
 from lclang.error import DataModelErrorCode, LclValidationError
 from lclang.error.operation_guard import guard_constructor
 from lclang.lang.ast.operator_nodes import BinaryOperator, ComparisonOperator, UnaryOperator
 from lclang.lang.common.binding_names import validate_qualified_name
 from lclang.lang.common.source_location import SourceSpan
+from lclang.lang.types.callable_signature import CallableSignature, MethodBinding, copy_signature
 from lclang.lang.types.declaration_validation import (
     Scalar,
     detach_location,
@@ -56,6 +58,7 @@ class MemberSpec:
     description: str = ""
     public_value: Scalar = None
     span: SourceSpan | None = None
+    _unbound: TypeDescriptor | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         """Validate access spelling and restrict enum values to public scalars."""
@@ -81,6 +84,46 @@ class MemberSpec:
         )
         validate_scalar(self.public_value)
         object.__setattr__(self, "span", detach_location(self.span))
+
+
+def bind_instance_signature(signature: CallableSignature) -> CallableSignature:
+    """Drop the implicit position and reserve its name if keywords can reach it.
+
+    :param signature: Full Python overload.
+    :returns: Bound overload with positional-only names still available to extra keywords.
+    """
+    params = signature.parameters
+    if not params or not params[0].kind.startswith("positional"):
+        return signature
+    keyword = None
+    if params[0].kind == "positional_or_keyword" and params[-1].kind == "var_keyword":
+        keyword = params[0].name
+    return copy_signature(
+        signature, params[1:], signature.return_type, MethodBinding(bound_keyword=keyword)
+    )
+
+
+def make_instance_method(name: str, unbound: TypeDescriptor) -> MemberSpec:
+    """Derive the bound signature from each complete Python overload.
+
+    :param name: Public method name.
+    :param unbound: Full callable descriptor, or unknown if inspection failed.
+    :returns: A bound member retaining its original signature for class access.
+    """
+    signatures = tuple(bind_instance_signature(s) for s in unbound.signatures)
+    member = MemberSpec(name, replace(unbound, signatures=signatures), kind="method")
+    object.__setattr__(member, "_unbound", unbound)
+    return member
+
+
+def get_unbound_method(member: MemberSpec) -> TypeDescriptor | None:
+    """Read the complete callable for an instance method registered from Python.
+
+    :param member: Detached declaration.
+    :returns: The unbound method, or None for a member with a single declaration.
+    """
+    # Keep registration details private to this module alongside the constructor.
+    return member._unbound  # pyright: ignore[reportPrivateUsage]
 
 
 @guard_constructor(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
@@ -131,6 +174,20 @@ class TypeDeclaration:
                 )
         object.__setattr__(self, "members", members)
         object.__setattr__(self, "type_parameters", parameters)
+
+
+def iter_member_types(
+    declaration: TypeDeclaration, *, include_receivers: bool = True
+) -> Iterator[TypeDescriptor]:
+    """Include receiver references in snapshot validation and metadata masking.
+
+    :param declaration: Type whose members may refer to other declarations.
+    :param include_receivers: Whether to follow references absent from the public export.
+    :returns: Member types for the requested view of the declaration.
+    """
+    for member in declaration.members:
+        unbound = get_unbound_method(member) if include_receivers else None
+        yield unbound or member.type
 
 
 @guard_constructor(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)

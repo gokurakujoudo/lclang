@@ -5,13 +5,108 @@ from datetime import date
 from enum import EnumType, StrEnum
 from typing import Any, Self, cast, overload
 
-from lclang.lang.types import TypeDescriptor, TypeEnvironment
+import pytest
+
+from lclang.error import LclValidationError
+from lclang.lang.analysis import analyze_expression
+from lclang.lang.types import (
+    MemberSpec,
+    TypeBinding,
+    TypeDescriptor,
+    TypeEnvironment,
+    TypeSnapshot,
+    export_type_metadata,
+)
 
 
 class State(StrEnum):
     """Task state referenced inside a quoted annotation."""
 
     DONE = "done"
+
+
+def test_method_preserves_receiver_name_annotation_and_default_status() -> None:
+    """The editor can show an optional receiver without exporting its private default."""
+
+    def inspect_state(current: State = State.DONE) -> bool:
+        raise AssertionError
+
+    owner = type("Reader", (), {"inspect_state": inspect_state})
+    env = TypeEnvironment()
+    env.define_class(owner)
+    env.define_variable("Reader", TypeDescriptor("class", name="Reader"))
+    env.define_enum("State", State)
+    snapshot = env.freeze()
+    assert not snapshot.diagnostics
+    (member,) = snapshot.declarations["Reader"].members
+    assert not member.type.signatures[0].parameters
+    expression = analyze_expression("Reader.inspect_state", environment=snapshot)
+    (receiver,) = expression.expression_types[0].type.signatures[0].parameters
+    assert receiver.name == "current" and not receiver.required
+    assert receiver.type == TypeDescriptor("enum", name="State")
+    assert not analyze_expression("Reader.inspect_state()", environment=snapshot).diagnostics
+    call = "Reader.inspect_state(current=State.DONE)"
+    assert not analyze_expression(call, environment=snapshot).diagnostics
+    exported = export_type_metadata(snapshot)
+    assert exported["schema_version"] == 1
+    assert "current" not in repr(exported)
+    assert "done" not in repr(exported)
+
+
+def test_receiver_only_type_reference_is_validated_and_masked() -> None:
+    """A type used only in the receiver position still belongs to the same catalog."""
+
+    def inspect_state(current: State) -> bool:
+        raise AssertionError
+
+    env = TypeEnvironment()
+    env.define_class(type("Reader", (), {"inspect_state": inspect_state}))
+    env.define_binding(TypeBinding("secret", TypeDescriptor("class", name="Reader"), masked=True))
+    snapshot = env.freeze()
+    assert set(snapshot.declarations) == {"Reader", "State"}
+    with pytest.raises(LclValidationError) as error:
+        TypeSnapshot({"Reader": snapshot.declarations["Reader"]}, snapshot.bindings)
+    assert error.value.code == "LCL881251"
+    assert export_type_metadata(snapshot) == {
+        "schema_version": 1,
+        "declarations": {},
+        "bindings": {},
+    }
+
+
+def test_public_method_does_not_export_a_masked_receiver_type() -> None:
+    """A hidden receiver alone cannot republish a masked type or its members."""
+
+    def inspect_state(current: State) -> bool:
+        raise AssertionError
+
+    env = TypeEnvironment()
+    state = TypeDescriptor("enum", name="State")
+    member = MemberSpec("DONE", state, kind="enum_member", public_value="private detail")
+    env.define_enum("State", State, members=[member])
+    env.define_class(type("Reader", (), {"inspect_state": inspect_state}))
+    env.define_variable("reader", TypeDescriptor("instance", name="Reader"))
+    masked = TypeEnvironment(base=env.freeze())
+    masked.define_binding(TypeBinding("State", state, kind="enum", masked=True))
+    exported = export_type_metadata(masked.freeze())
+    assert "Reader" in repr(exported) and "inspect_state" in repr(exported)
+    assert "State" not in repr(exported) and "private detail" not in repr(exported)
+
+
+def test_variadic_method_accepts_zero_or_more_arguments_through_class() -> None:
+    """A variadic receiver shares its slot with all positional arguments."""
+
+    def count(*args: object) -> int:
+        return len(args)
+
+    env = TypeEnvironment()
+    env.define_class(type("Counter", (), {"count": count}))
+    env.define_variable("Counter", TypeDescriptor("class", name="Counter"))
+    snapshot = env.freeze()
+    (method,) = snapshot.declarations["Counter"].members
+    assert method.type.signatures[0].parameters[0].kind == "var_positional"
+    result = analyze_expression("Counter.count(1, 2)", environment=snapshot)
+    assert not result.diagnostics and result.expression_types[0].type.name == "int"
 
 
 def test_forward_names_inside_generic_arguments_and_overloads() -> None:

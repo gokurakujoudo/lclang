@@ -7,6 +7,7 @@ Defines ``CallHints``, ``get_slots``, ``get_parameter``, ``accepts_prefix``,
 from dataclasses import dataclass, replace
 
 from lclang.lang.analysis.analysis_context import SignatureHelp
+from lclang.lang.analysis.generic_inference import specialize_receiver
 from lclang.lang.analysis.query_index import BoundCall, QueryIndex, Slot, get_range
 from lclang.lang.analysis.type_compatibility import get_alternatives, make_union
 from lclang.lang.analysis.type_matching import accepts_type, matches_literal
@@ -143,6 +144,17 @@ def get_call_hints(index: QueryIndex, context: SyntaxContext, text: str) -> Call
     if not signatures:
         return CallHints()
     slots, active_slot = get_slots(index, context, text)
+    if bound is None:
+        signatures = tuple(
+            specialize_receiver(
+                sig,
+                (
+                    (get_parameter(sig, number, key), index.types.get(location))
+                    for number, (location, key) in enumerate(slots)
+                ),
+            )
+            for sig in signatures
+        )
     adjusted = replace(context, argument_index=active_slot)
     candidates = (
         bound.matches

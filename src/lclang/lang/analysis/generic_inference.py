@@ -1,15 +1,17 @@
 """Collect type arguments independently for each candidate signature.
 
-Defines ``specialize_signature``, ``collect_arguments`` and ``get_type_variables``.
+Defines ``specialize_signature``, ``specialize_receiver``, ``collect_arguments``
+and ``get_type_variables``.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 
 from lclang.lang.analysis.call_results import BoundArgument
 from lclang.lang.analysis.member_resolution import substitute_signature
 from lclang.lang.analysis.type_compatibility import UNKNOWN, make_union
 from lclang.lang.analysis.type_matching import accepts_type, match_callback, project_arguments
-from lclang.lang.types import CallableSignature, TypeDescriptor
+from lclang.lang.types import CallableSignature, ParameterSpec, TypeDescriptor
+from lclang.lang.types.callable_signature import get_method_binding
 
 
 def get_type_variables(value: TypeDescriptor) -> Iterator[str]:
@@ -67,6 +69,32 @@ def collect_arguments(
                 )
 
 
+def specialize_receiver(
+    signature: CallableSignature,
+    arguments: Iterable[tuple[ParameterSpec | None, TypeDescriptor | None]],
+) -> CallableSignature:
+    """Fix the class type arguments before other inputs can widen them.
+
+    :param signature: One candidate before call inference.
+    :param arguments: Matched parameters and supplied types, in source order.
+        Either may be unavailable in an incomplete call.
+    :returns: The signature specialized from a known explicit receiver, if present.
+    """
+    owner = get_method_binding(signature).generic_owner
+    if owner is not None:
+        for parameter, actual in arguments:
+            if (
+                parameter is not None
+                and parameter.kind.startswith("positional")
+                and parameter is signature.parameters[0]
+                and actual is not None
+            ):
+                mapping: dict[str, TypeDescriptor] = {}
+                collect_arguments(actual, owner, mapping)
+                return substitute_signature(signature, mapping)
+    return signature
+
+
 def specialize_signature(
     signature: CallableSignature, arguments: tuple[BoundArgument, ...]
 ) -> CallableSignature:
@@ -76,9 +104,11 @@ def specialize_signature(
     :param arguments: Known argument bindings for this candidate.
     :returns: Detached signature with unknowns for unconstrained variables.
     """
+    signature = specialize_receiver(signature, ((arg.parameter, arg.actual) for arg in arguments))
     mapping: dict[str, TypeDescriptor] = {}
     for argument in arguments:
-        collect_arguments(argument.actual, argument.parameter.type, mapping)
+        expected = signature.parameters[argument.parameter_index].type
+        collect_arguments(argument.actual, expected, mapping)
     for variable in get_type_variables(signature.return_type):
         mapping.setdefault(variable, UNKNOWN)
     return substitute_signature(signature, mapping)
