@@ -1,9 +1,6 @@
 """Public vocabulary names and cold package import contracts."""
 
-import os
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +8,7 @@ import pytest
 import lclang
 import lclang.error as errors
 from lclang.error.codes.code_registry import CODE_ENUMS
+from tests.support.process_execution import run_source_python
 
 
 def test_code_vocabularies_have_descriptive_public_names_and_order() -> None:
@@ -55,16 +53,7 @@ def test_major_packages_import_without_prior_initialization(first: str) -> None:
         "assert parse_expression('1') is not None\n"
         "assert str(LanguageErrorCode.E31_DIVISION_BY_ZERO) == 'LCL131421'\n"
     )
-    environment = dict(os.environ)
-    environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[2] / "src")
-    result = subprocess.run(
-        [sys.executable, "-c", source],
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
+    result = run_source_python(["-c", source])
     assert result.returncode == 0, result.stdout + result.stderr
 
 

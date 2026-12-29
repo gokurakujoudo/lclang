@@ -1,6 +1,5 @@
 """Independent processes and thread counts preserve complete unique file records."""
 
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -8,12 +7,14 @@ from tempfile import TemporaryDirectory
 
 import pytest
 
+from tests.support.process_execution import REPOSITORY, build_source_environment
+
 
 @pytest.mark.parametrize("threads", [1, 10, 100])
 def test_independent_processes(threads: int) -> None:
     """Separate spawned interpreters own different permanent paths and queues."""
     with TemporaryDirectory() as directory:
-        env = {**os.environ, "PYTHONPATH": str(Path("src").resolve())}
+        env = build_source_environment()
         children = [
             subprocess.Popen(
                 [
@@ -24,6 +25,7 @@ def test_independent_processes(threads: int) -> None:
                     name,
                     str(threads),
                 ],
+                cwd=REPOSITORY,
                 env=env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

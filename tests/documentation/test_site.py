@@ -55,7 +55,7 @@ class SiteParser(HTMLParser):
 def test_complete_site_links_anchors_assets_and_examples() -> None:
     """Every page, search result and resource resolves under a nested Pages base path."""
     with TemporaryDirectory() as directory:
-        root = Path(directory)
+        root = Path(directory).resolve()
         for folder in ("docs", "site"):
             shutil.copytree(ROOT / folder, root / folder)
         shutil.copyfile(ROOT / "pyproject.toml", root / "pyproject.toml")
@@ -138,7 +138,7 @@ def test_complete_site_links_anchors_assets_and_examples() -> None:
 def test_navigation_requires_all_pages_and_follows_tutorial_index() -> None:
     """New unlisted chapters fail instead of silently disappearing from the site."""
     with TemporaryDirectory() as directory:
-        root = Path(directory)
+        root = Path(directory).resolve()
         shutil.copytree(ROOT / "docs", root / "docs")
         groups = documentation_groups(root)
         assert groups["Tutorials"][1].name == "01-expressions-and-values.md"

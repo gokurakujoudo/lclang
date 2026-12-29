@@ -19,18 +19,26 @@ Run the complete project gate:
 venv\Scripts\python -m scripts.quality
 ```
 
-The gate fails fast in this order: Git whitespace, Black formatting, Ruff, production source
-policies, static architecture and capability constraints, strict mypy and Pyright,
-documentation checks without coverage, then all behavioral tests with 100%
-production branch coverage. Source smoke, property and stress tests run by
-default. A focused test can be run directly:
+The gate stops at the first failed command. It checks unstaged changes with
+`git diff --check`, then staged changes with `git diff --cached --check`.
+Stage new files to include them. Black, Ruff, production source policies,
+architecture and capability checks, strict mypy and Pyright follow. The gate
+then runs documentation checks without coverage and all behavioral tests with
+100% production branch coverage. Source smoke, property and stress tests run
+by default.
+
+To inspect the source policies alone, run `python -m scripts.check_project`.
+The command reads each production file once and shares its syntax tree with
+the error checker. It reports source policy violations first, then registry
+errors and finally code references and raises, in file order. Each run reads
+the current checkout afresh.
 
 The CLI source smoke combines configuration inclusion, expression overrides,
 derived evaluation, logging through `logger.file.app.directory`, and resource closure. It
 uses static configuration fixtures and a separate `TemporaryDirectory`.
 
 ```console
-venv\Scripts\python -m pytest tests/lang/parser/test_forms.py -q --no-cov
+venv\Scripts\python -m pytest tests/cli/test_source_smoke.py -q --no-cov
 ```
 
 Architecture checks, optional performance measurements and explicit builds:
@@ -44,9 +52,35 @@ venv\Scripts\python -m scripts.build_package --output dist
 ## GitHub CI and publishing
 
 The repository is hosted at [gokurakujoudo/lclang](https://github.com/gokurakujoudo/lclang).
-The `CI` GitHub Actions workflow verifies pushes and pull requests using the
-same `scripts.quality` gate as local development. All runs build distributions
-after verification; test reports, coverage and distributions are retained for seven days.
+The `CI` GitHub Actions workflow runs the full `scripts.quality` gate on Ubuntu.
+The verification job fetches the full history so Git can also check whitespace
+in committed changes before Black runs.
+
+- For a pull request, Git compares the proposed head with its common ancestor
+  with the target branch. Changes on the target branch alone stay out of the diff.
+- For a push, Git compares the tip before the push with the new tip. This
+  includes changes from earlier commits in the same push.
+- A new branch has no previous tip. Git starts at the common ancestor with
+  the default branch, or at the empty tree for an initial or unrelated history.
+  A deleted ref or manual run has no pair of revisions to compare.
+
+Pull requests also run a Windows job on Python 3.14. It exercises documentation
+examples, CLI entry points, paths with spaces, workflow summaries and logging,
+including file rotation. This job runs once per pull request update. Pushes
+keep the Ubuntu checks without repeating the Windows suite.
+
+Resolve the temporary workspace before comparing paths. On Windows the same
+directory can have both a short name and a long one. A Python subprocess and
+the site builder can report the long name even when the test received the
+short one. Only replace paths to files declared in the example.
+
+In tests, use `monkeypatch.setenv` to change individual environment variables.
+Restoring the entire process environment on Windows can drop empty entries.
+For example, a later Git subprocess may see the configuration count but lose
+one of its values and refuse to initialize a temporary repository.
+
+The build job creates distributions after Ubuntu verification. CI retains
+test reports, coverage and distributions for seven days.
 
 The gate runs strict mypy and strict Pyright over source, scripts and tests,
 including the public typing contracts in `tests/typing`. Both are development tools;
