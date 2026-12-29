@@ -1,5 +1,9 @@
 # Static analysis
 
+Static analysis requires a checkout newer than the 1.1.4 release. Both
+can report version `1.1.4`. [Check the imports and install the matching revision](../installation.md#check-for-the-analysis-apis)
+or [read the 1.1.4 documentation](https://github.com/gokurakujoudo/lclang/tree/1.1.4/docs).
+
 Use `analyze_expression()` to check an expression before you have values
 for its inputs. It reads declarations from a [host type snapshot](host-types.md)
 and the standard catalog. It never creates a Frame, runs an LCL function,

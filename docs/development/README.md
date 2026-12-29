@@ -33,13 +33,16 @@ the error checker. It reports source policy violations first, then registry
 errors and finally code references and raises, in file order. Each run reads
 the current checkout afresh.
 
-The CLI source smoke combines configuration inclusion, expression overrides,
-derived evaluation, logging through `logger.file.app.directory`, and resource closure. It
-uses static configuration fixtures and a separate `TemporaryDirectory`.
+To run just the parser tests for expression forms, use
 
 ```console
-venv\Scripts\python -m pytest tests/cli/test_source_smoke.py -q --no-cov
+venv\Scripts\python -m pytest tests/lang/engine/parser/test_forms.py -q --no-cov
 ```
+
+The CLI smoke test combines configuration inclusion, expression
+overrides, derived evaluation, logging through `logger.file.app.directory`
+and resource closure. It uses static fixtures and a separate
+`TemporaryDirectory`.
 
 Architecture checks, optional performance measurements and explicit builds:
 
@@ -225,17 +228,26 @@ The Copy button aligns with the first code line without reserving an extra row.
 It appears on code-block hover or keyboard focus, remains visible on devices
 without hover, and is hidden when printing.
 
-Build and preview from the repository root:
+### Preview the site locally
+
+Activate the project environment and run these commands from the repository
+root. The preview uses the same `/lclang/` path as GitHub Pages.
 
 ```console
 python -m pip install --group docs
-python -m scripts.build_site
-python -m mkdocs serve --dev-addr 127.0.0.1:8000
+python -m scripts.build_site --output build/preview/lclang
+python -m http.server 8000 --bind 127.0.0.1 --directory build/preview
 ```
 
-Open `http://127.0.0.1:8000/`. Both the wrapper and direct `python -m mkdocs build`
-use strict validation. Site output must be a subdirectory of `build/`; generated
-HTML is not checked in. `mkdocs serve` rebuilds changed Markdown for local preview.
+Open `http://127.0.0.1:8000/lclang/`. The preview has no automatic reload.
+After changing Markdown, repeat the build command in a second terminal
+and refresh the page. Press Ctrl+C to stop the server.
+
+For a regular build, run `python -m scripts.build_site`. It writes to
+`build/site/`. Both the wrapper and `python -m mkdocs build` use strict
+validation and require a destination inside `build/`. Keep generated HTML
+out of Git. The pinned version of `mkdocs serve` uses a temporary directory
+outside that tree, which the build hook rejects.
 
 CI builds and retains the `documentation-site` artifact on every verified run.
 The CI `pages` job publishes that same artifact only after verification and
@@ -278,13 +290,19 @@ technical contracts, code, commands, paths, diagnostic output, metadata, and
 links. Show configuration content directly in `lclcfg` blocks and start each
 file introduction with `f"{__dir__}/..."`.
 
-File-backed examples use `lclang-doc-case`, `lclang-doc-file`, and
-`lclang-doc-output` Markdown comments alongside the existing `lclang-doc-exec`
-marker. Tests extract those exact fences, run each case in an independent
-temporary directory, and compare stdout, stderr, exit status, and declared
-output files. Failures identify the chapter and case with an expected-versus-
-actual diff. Physical fixture paths in output are normalized to the filenames
-shown in the chapter; other output remains exact.
+Put the `lclang-doc-exec` marker directly before a complete Python fence.
+Import the symbols you use, for example `from lclang.lang import define_frame`.
+The tests check imports for both kinds of examples and identify the document,
+example or case, and offending module. They run each standalone example in
+a fresh namespace.
+
+Wrap a file-backed example in a named `lclang-doc-case`. Include exactly
+one marked Python fence, with `lclang-doc-file` and `lclang-doc-output`
+comments for its fixtures and expected results. The standalone collector
+leaves that case to a separate process in its own temporary directory.
+Tests compare stdout, stderr, exit status and declared output files.
+They replace temporary fixture paths with the filenames shown in the
+chapter and compare the rest of the output exactly.
 
 Production files have a hard limit of 200 code-bearing physical lines, excluding
 imports, declaration/attribute docstrings, pure comments and blanks. Standalone

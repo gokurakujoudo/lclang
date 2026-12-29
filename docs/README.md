@@ -62,6 +62,10 @@ walks through this model with runnable Python.
 
 ## Find your next topic
 
+Static analysis requires a checkout newer than the 1.1.4 release. Both
+can report version `1.1.4`. [Check the imports and install the matching revision](installation.md#check-for-the-analysis-apis)
+or [read the 1.1.4 documentation](https://github.com/gokurakujoudo/lclang/tree/1.1.4/docs).
+
 - [Reference index](reference/README.md)
 - [LCL V1 language specification](reference/language.md), including immutable records
 - [Runtime API](reference/runtime.md), including Frame proxy discovery and records

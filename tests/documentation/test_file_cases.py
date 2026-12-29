@@ -1,6 +1,5 @@
 """Execute the configuration files and expected outputs readers see in Markdown."""
 
-import ast
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -13,6 +12,7 @@ from tests.documentation.cases import (
     normalize_workspace,
 )
 from tests.documentation.examples import ROOT, document_paths
+from tests.documentation.markdown_blocks import check_symbol_imports
 
 
 @pytest.mark.parametrize(
@@ -25,12 +25,7 @@ from tests.documentation.examples import ROOT, document_paths
 )
 def test_document_file_case(case: DocumentCase) -> None:
     """The exact source and displayed results constitute the executable contract."""
-    tree = ast.parse(case.source, filename=case.filename)
-    assert not any(
-        isinstance(node, ast.Import)
-        and any(alias.name == "lclang" or alias.name.startswith("lclang.") for alias in node.names)
-        for node in ast.walk(tree)
-    ), "use explicit lclang symbol imports"
+    check_symbol_imports(case.source, f"{case.filename}:{case.name}")
     execute_file_case(case)
 
 

@@ -73,6 +73,8 @@ example directly from its Markdown source.
     trace selected operations, and report final failures with compact or full Python stacks.
 19. **[Check a task before running it](19-config-analysis.md)** -- find a bad priority, complete a
     dependency and run the reviewed configuration in a fresh Frame.
+    [Check for the analysis APIs](../installation.md#check-for-the-analysis-apis)
+    before starting this chapter.
 
 The sequence is deliberate: lessons 1-4 establish everyday use, lessons 5-8
 make behavior predictable in real applications, and lessons 9-15 apply the same

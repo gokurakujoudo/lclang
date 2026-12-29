@@ -1,5 +1,9 @@
 # Check a task before running it
 
+Static analysis requires a checkout newer than the 1.1.4 release. Both
+can report version `1.1.4`. [Check the imports and install the matching revision](../installation.md#check-for-the-analysis-apis)
+or [read the 1.1.4 documentation](https://github.com/gokurakujoudo/lclang/tree/1.1.4/docs).
+
 A scheduler needs an integer priority. Someone has pasted `"3000"` into a task.
 The quotes make this valid LCL, so parsing alone cannot catch the mistake.
 We'll teach the editor the field rule, finish a dependency and run the saved

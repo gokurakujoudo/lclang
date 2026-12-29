@@ -7,7 +7,17 @@ import pytest
 
 from lclang.error import LclError, LclValidationError, get_error_code_path, get_error_codes
 from lclang.error.codes.code_registry import CODE_ENUMS
+from lclang.lang import define_frame, define_module, parse_expression
 from scripts.check_errors import check_error_contract, check_error_source
+
+DIRECTORY = (Path(__file__).resolve().parents[2] / "docs/reference/errors.md").read_text(
+    encoding="utf-8"
+)
+ROWS = re.findall(
+    r'^\| <a id="(lcl[0-9]{6})"></a>\[`(LCL[0-9]{6})`\]\(#(lcl[0-9]{6})\) \| (.+) \|$',
+    DIRECTORY,
+    re.MULTILINE,
+)
 
 
 def test_registered_codes_have_unique_complete_classifications() -> None:
@@ -27,17 +37,42 @@ def test_registered_codes_have_unique_complete_classifications() -> None:
 
 
 def test_code_directory_covers_every_registered_identifier() -> None:
-    """Verify code directory covers every registered identifier."""
-    text = (Path(__file__).resolve().parents[2] / "docs/reference/errors.md").read_text(
-        encoding="utf-8"
-    )
-    rows = re.findall(r"^\| `(LCL[0-9]{6})` \| (.+)$", text, re.MULTILINE)
-    assert sorted(code for code, _ in rows) == list(get_error_codes())
-    for code, payload in rows:
+    """Each registered code has one matching link, anchor, path and troubleshooting row."""
+    codes = list(get_error_codes())
+    assert [code for _, code, _, _ in ROWS] == codes
+    assert re.findall(r'id="(lcl[0-9]{6})"', DIRECTORY) == [code.lower() for code in codes]
+    for anchor, code, link, payload in ROWS:
+        assert anchor == link == code.lower()
         fields = payload.split(" | ")
         assert len(fields) == 5, code
         assert all(field.strip(" |").strip() for field in fields), code
-        assert " → ".join(get_error_code_path(code)) in fields[0]
+        assert " → ".join(get_error_code_path(code)) == fields[0]
+        assert not re.search(r"\bself\.", fields[2]), code
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "code,operation,source,families",
+    [
+        pytest.param(code, match[1], match[2], fields[4], id=code)
+        for _, code, _, row in ROWS
+        if code.startswith("LCL1")
+        for fields in [row.split(" | ")]
+        if (match := re.fullmatch(r"(Parse|Evaluate) `([^`]+)`\.", fields[2]))
+    ],
+)
+async def test_language_directory_trigger(
+    code: str, operation: str, source: str, families: str
+) -> None:
+    """Execute the exact directory snippet through the advertised public API."""
+    with pytest.raises(LclError) as caught:
+        if operation == "Parse":
+            parse_expression(source)
+        else:
+            async with define_frame(define_module("example", {"result": source})) as frame:
+                await frame.get("result")
+    assert caught.value.code == code
+    assert type(caught.value).__name__ in re.findall(r"\bLcl\w+", families)
 
 
 def test_application_codes_and_invalid_registry_inputs_are_distinct() -> None:
