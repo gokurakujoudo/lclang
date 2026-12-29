@@ -209,6 +209,23 @@ it remains the canonical source and its marked examples run in the quality gate.
 The Wiki export preserves those examples and rewrites local prose links into
 Wiki navigation. Non-Markdown attachments link to the exact source revision.
 
+Use relative Markdown links between pages under `docs/`. The site builder
+leaves these links for MkDocs. The Wiki exporter maps them to flat page names.
+Both check local files, keep query strings and fragments, and leave code
+examples alone. In the root README, link to published HTML pages or full
+GitHub URLs. PyPI displays that same README without a repository directory.
+
+After moving a page or changing a heading, run the documentation checks.
+
+```console
+python -m pytest -q --no-cov tests/documentation tests/scripts/test_export_wiki.py tests/scripts/test_document_links.py
+```
+
+The checks follow links and images
+in the source, generated Wiki pages and package README. They check site
+fragments against the generated HTML and preview GitHub heading anchors locally.
+They make no requests to external sites.
+
 CI exports all pages as the `wiki` artifact. To publish the current checked-out
 documentation after quality checks, initialize the Wiki's Home page on GitHub
 once, then use a separate Wiki checkout:
@@ -255,6 +272,10 @@ horizontal scrolling for long lines without widening the page.
 The Copy button aligns with the first code line without reserving an extra row.
 It appears on code-block hover or keyboard focus, remains visible on devices
 without hover, and is hidden when printing.
+Press Tab to focus Copy, then Enter or Space to copy the exact code. A status
+message reports the result without moving focus. If the browser blocks clipboard
+access, the page selects the code for you to copy manually. You can also select
+the text yourself if the browser does not support automatic selection.
 
 ### Preview the site locally
 

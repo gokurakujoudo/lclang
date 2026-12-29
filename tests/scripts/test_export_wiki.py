@@ -1,19 +1,20 @@
 """Wiki publication preserves tested examples and complete document navigation."""
 
-import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
 
-from scripts.export_wiki import ROOT, WIKI, export_wiki, page_name, rewrite_links
+from scripts.document_links import ROOT
+from scripts.export_wiki import WIKI, export_wiki, page_name, rewrite_links
 from tests.documentation.examples import marked_blocks
+from tests.documentation.navigation import check_markdown_links
 
 
 def test_complete_wiki_export_preserves_examples_and_resolves_page_links() -> None:
     """Every source page is exported and every cross-page Wiki link has a destination."""
     with TemporaryDirectory() as directory:
-        output = Path(directory)
+        output = Path(directory).resolve()
         generated = export_wiki(ROOT, output, "revision")
         sources = list((ROOT / "docs").rglob("*.md"))
         assert len(generated) == len(sources) + 2
@@ -22,8 +23,7 @@ def test_complete_wiki_export_preserves_examples_and_resolves_page_links() -> No
             content = page.read_text(encoding="utf-8")
             original = source.read_text(encoding="utf-8")
             assert marked_blocks(content) == marked_blocks(original)
-            for target in re.findall(re.escape(WIKI) + r"/([^\s)#]+)", content):
-                assert (output / f"{target}.md").is_file(), target
+        check_markdown_links(generated, ROOT, wiki=output)
         marker = output / "handwritten.txt"
         marker.write_text("keep", encoding="utf-8")
         export_wiki(ROOT, output, "revision")
@@ -51,3 +51,21 @@ def test_wiki_links_keep_code_fragments_and_external_urls() -> None:
             rewrite_links("[missing](missing.md)", source, root, "abc")
         with pytest.raises(ValueError, match="overlap"):
             export_wiki(root, docs, "abc")
+
+
+def test_wiki_verification_reads_the_exported_heading() -> None:
+    """Renaming a heading in the generated Wiki alone breaks the exported link."""
+    with TemporaryDirectory() as directory:
+        root = Path(directory).resolve()
+        docs = root / "docs"
+        docs.mkdir()
+        (docs / "README.md").write_text("[`api`](guide.md#usage-1)", encoding="utf-8")
+        (docs / "guide.md").write_text("# Usage\n\n## Usage", encoding="utf-8")
+        output = root / "wiki"
+        export_wiki(root, output, "revision")
+        guide = output / "guide.md"
+        pages = [output / "Home.md", guide]
+        check_markdown_links(pages, root, wiki=output)
+        guide.write_text("# Usage\n\n## Changed", encoding="utf-8")
+        with pytest.raises(AssertionError, match="Home.md.*wiki/guide#usage-1"):
+            check_markdown_links(pages, root, wiki=output)

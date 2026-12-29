@@ -1,16 +1,14 @@
 """Connect MkDocs to canonical navigation, repository links and shared assets."""
 
-import re
 import subprocess
 from pathlib import Path
 from typing import cast
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from mkdocs.config.defaults import MkDocsConfig
 from mkdocs.structure.files import File, Files, InclusionLevel
 from mkdocs.structure.pages import Page
 
-from scripts.export_wiki import MARKDOWN_LINK, REPOSITORY
+from scripts.document_links import repository_url, rewrite_local_links
 from scripts.package_version import read_package_version
 from scripts.site_navigation import documentation_groups
 
@@ -57,20 +55,9 @@ def on_page_markdown(markdown: str, page: Page, config: MkDocsConfig, files: Fil
     root = Path(config.docs_dir).parent
     source = Path(config.docs_dir) / page.file.src_uri
 
-    def replace(match: re.Match[str]) -> str:
-        if match[1]:
-            return match[0]
-        parsed = urlsplit(match[3])
-        if parsed.scheme or parsed.netloc or not parsed.path:
-            return match[0]
-        target = (source.parent / unquote(parsed.path)).resolve()
-        if not target.is_relative_to(root) or not target.is_file():
-            raise ValueError(f"{source}: invalid local link {match[3]}")
-        if target.is_relative_to(root / "docs"):
-            return match[0]
-        revision = quote(str(cast(object, config.extra["revision"])), safe="")
-        url = urlsplit(f"{REPOSITORY}/blob/{revision}/{target.relative_to(root).as_posix()}")
-        destination = urlunsplit((url.scheme, url.netloc, url.path, parsed.query, parsed.fragment))
-        return f"{match[2]}{destination}{match[4]}"
+    def destination(path: Path) -> str | None:
+        if path.is_relative_to(root / "docs"):
+            return None
+        return repository_url(path, root, str(cast(object, config.extra["revision"])))
 
-    return MARKDOWN_LINK.sub(replace, markdown)
+    return rewrite_local_links(markdown, source, root, destination)
