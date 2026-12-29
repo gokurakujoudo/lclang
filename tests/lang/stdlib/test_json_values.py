@@ -1,6 +1,7 @@
 """Unit tests mirroring :mod:`lclang.lang.stdlib.json_codec`."""
 
 from collections.abc import Iterator
+from json import JSONDecodeError
 
 import pytest
 
@@ -73,3 +74,28 @@ def test_decoding_rejects_nonstandard_float_constants(source: str) -> None:
     with pytest.raises(LclValidationError) as caught:
         json_decode(source)
     assert caught.value.code == "LCL921221"
+
+
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity", "1e999", "-1e999"])
+@pytest.mark.parametrize(
+    "template",
+    ['{"a":NUMBER,"a":0}', '{"a":[{"value":NUMBER}],"a":null}', '[{"a":NUMBER,"a":2}]'],
+)
+def test_decoding_rejects_nonfinite_numbers_before_duplicate_keys_merge(
+    token: str, template: str
+) -> None:
+    """Even a replaced value must satisfy the finite-number constraint."""
+    with pytest.raises(LclValidationError) as caught:
+        json_decode(template.replace("NUMBER", token))
+    assert caught.value.code == "LCL921221"
+
+
+def test_decoding_keeps_finite_duplicates_and_native_syntax_positions() -> None:
+    """A valid duplicate retains its last value and malformed text keeps the decoder location."""
+    assert json_decode('{"a":3.5,"a":-1e2,"b":[0.25]}') == {"a": -100.0, "b": [0.25]}
+    with pytest.raises(LclValidationError) as caught:
+        json_decode('{"a":1.5,\n"a":}')
+    assert caught.value.code == "LCL921491"
+    cause = caught.value.__cause__
+    assert isinstance(cause, JSONDecodeError)
+    assert (cause.lineno, cause.colno) == (2, 5)

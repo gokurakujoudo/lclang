@@ -206,7 +206,14 @@ async def test_non_record_action_return_retains_boundary_error() -> None:
         return args.value
 
     source = wf.define_variable[Record[int]]("source")
+    with pytest.raises(LclValidationError, match="dataclass") as caught:
+        wf.define_task("root", "Root", task_action=scalar, args_mapping=source.quote)
+    assert caught.value.code == "LCL524151"
+
+    # A callback can still change its declared return type after definition.
+    scalar.__annotations__["return"] = Record[int]
     task = wf.define_task("root", "Root", task_action=scalar, args_mapping=source.quote)
+    scalar.__annotations__["return"] = int
     async with define_frame(preset={"source": Record(1)}) as frame:
         result = await wf.define_workflow("Records", task).execute(execution_context(frame))
         assert result.execution_status.status is wf.ExecutionStatus.ERROR

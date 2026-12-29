@@ -238,9 +238,15 @@ and dictionaries with `None`, Boolean, string, integer, or finite float keys.
 Keys other than strings are converted to JSON strings during encoding. Distinct
 Python keys can consequently encode to the same JSON key, so use string keys
 when round-trip identity matters. Cycles, unsupported objects, and non-finite
-numbers are rejected. Decoding duplicate object names keeps the last value; it
-does not enforce unique names. Validate uniqueness separately if required by
-the application's input contract. See the [utility tutorial](../tutorials/16-python-utilities.md#reuse-the-reviewed-standard-helpers)
+numbers are rejected.
+
+`json_decode` checks every numeric token before combining object fields.
+It rejects `NaN`, `Infinity`, `-Infinity` and numbers that overflow a float,
+such as `1e999`. A later field with the same name cannot hide an invalid
+number. For example, `{"a":1e999,"a":0}` raises `LclValidationError` with
+code `LCL921221`. When all values are valid, the last one wins, so
+`{"a":1.5,"a":0}` decodes to `{"a": 0}`. Validate uniqueness separately if
+your application requires it. See the [utility tutorial](../tutorials/16-python-utilities.md#reuse-the-reviewed-standard-helpers)
 for boundary examples.
 
 ## Snowflake IDs

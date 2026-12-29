@@ -137,38 +137,39 @@ def define_module(
     :param name: Non-empty module name.
     :param exprs: Definition names mapped to complete LCL source expressions.
     :returns: Detached Module containing parsed custom AST definitions.
-    :raises LclValidationError: If expressions are not a string-keyed dictionary
-       of strings or markers.
+    :raises LclValidationError: If the mapping cannot be read, has non-string keys
+       or contains values other than expression strings and declaration markers.
     :raises LclValidationError: If the module or a definition name is empty.
     :raises LclSyntaxError: If an expression is empty or malformed.
 
     .. note::
-       Expressions are parsed in dictionary insertion order and caller mutation
-       cannot change the returned Module.
+       The module takes a snapshot in mapping iteration order before validating
+       and parsing the entries. Later changes to the mapping have no effect.
     """
     if not isinstance(name, str):
         raise LclValidationError(
             "module name must be a string", code=DataModelErrorCode.E44_MODULE_NAME_MUST_BE_A_STRING
         )
-    if not isinstance(exprs, dict):
+    if not isinstance(exprs, Mapping):
         raise LclValidationError(
-            "module expressions must be a dictionary",
+            "module expressions must be a mapping",
             code=DataModelErrorCode.E44_MODULE_EXPRESSIONS_MUST_BE_A_DICTIONARY,
         )
-    if any(not isinstance(key, str) for key in exprs):
+    snapshot = dict(exprs)
+    if any(not isinstance(key, str) for key in snapshot):
         raise LclValidationError(
             "module definition names must be strings",
             code=DataModelErrorCode.E44_MODULE_NAME_MUST_BE_A_STRING,
         )
     if any(
         not isinstance(source, (str, OverrideMarker)) and source is not FRAME_PROXY
-        for source in exprs.values()
+        for source in snapshot.values()
     ):
         raise LclValidationError(
             "module expressions must be strings or declaration markers",
             code=DataModelErrorCode.E44_MODULE_NAME_MUST_BE_A_STRING,
         )
-    normalized, masked_names = normalize_masked_mapping(exprs)
+    normalized, masked_names = normalize_masked_mapping(snapshot)
     definitions: dict[str, LclAstNode] = {}
     for key, source in normalized.items():
         with internal_masked_scope(key in masked_names):

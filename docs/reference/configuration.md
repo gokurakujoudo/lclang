@@ -827,9 +827,12 @@ or network I/O. Keep paths and links under application control while loading:
 checking containment and reading the file are separate filesystem operations.
 This boundary and the limits do not sandbox trusted LCL or host callables.
 
-`ConfigLoader` is safe for concurrent tasks in one event loop, uses per-path
-single-flight, shields owners from waiter cancellation, retries failed loads,
-and rejects cross-loop reuse.
+Concurrent calls to `ConfigLoader.load` share one read and parse per path
+within a single event loop. The loader rejects calls from another loop.
+Cancelling a caller leaves the shared work running, even if that caller was
+the last one waiting. The loader keeps successful snapshots. A failed or
+cancelled read or parse frees its slot in `max_sources` as soon as it ends,
+so the next call can retry that path or load a different one.
 
 Missing optional sources are not cached. A later occurrence or load retries
 retrieval and can discover a file that has appeared; successful source

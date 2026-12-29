@@ -272,7 +272,7 @@ output remains an assigned value.
 
 ## Tasks and contexts
 
-An action has the exact async form:
+An action is an async function or bound method with this signature.
 
 ```python
 from lclang.workflow import ExecutionStatusManager, TaskContext
@@ -286,10 +286,25 @@ async def action(
     ...
 ```
 
+The runner passes `context`, `args` and `status_mgr` by position, in that order.
+Use those exact parameter names and omit defaults. Positional-only parameters
+are fine. Both `define_task` and `define_context_task` reject keyword-only or
+variadic parameters before any callback runs. For a bound method, Python
+supplies `self` and the same rules apply to the remaining three parameters.
+
 `Args` and `Outputs` are dataclasses with plain annotated fields. lclang checks
 the callable boundary and dataclass shape but deliberately does not impose
 runtime field validation. Application code remains responsible for semantic
 types received from external systems.
+
+**Migration.** Earlier versions could accept an action with a scalar return
+annotation and report an error only when the workflow ran. `define_task` now
+checks the return annotation even when you omit `outputs_mapping`. Wrap a
+scalar in a dataclass and use that class for the annotation and the returned
+value. If you supply an output mapping, its record type must match. The
+runner still checks the actual result. For callbacks with keyword-only
+parameters, remove the `*` so the runner can pass all three arguments by
+position.
 
 Each TaskNode may have ordered context tasks and ordered child tasks. Context
 factories accept the same three arguments and return an async context manager.
