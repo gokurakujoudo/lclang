@@ -47,7 +47,7 @@ class EscapeDecodeError(LclSyntaxError):
 
 @guard_constructor(LclValidationError, LanguageErrorCode.E12_LITERAL_SCANNING_NATIVE_FAILURE)
 class InternalLiteralScanError(LclSyntaxError):
-    """Carry a literal error message and content-relative boundary.
+    """Report a malformed literal at an absolute source boundary.
 
     :ivar opening_offset: Optional index of an unmatched delimiter in the scanner input.
 

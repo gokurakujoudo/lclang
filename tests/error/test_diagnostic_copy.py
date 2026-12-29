@@ -3,6 +3,7 @@
 from copy import copy
 from datetime import date
 from typing import Any, Self, cast
+from unittest.mock import patch
 
 import pytest
 
@@ -15,12 +16,15 @@ from lclang.error import (
     EscapeDecodeError,
     FStringScanError,
     InternalLiteralScanError,
+    LanguageErrorCode,
     LclError,
     LclErrorGroup,
+    LclSyntaxError,
     LclValidationError,
     RouteFailure,
 )
 from lclang.lang.common.source_location import UNKNOWN_SPAN
+from lclang.lang.engine.lexer.literal_scanner import scan_literal
 from lclang.utils.calendar import ALL_DAYS, CalendarID
 
 
@@ -82,6 +86,71 @@ def test_validation_has_an_explicit_empty_conflict_field() -> None:
     """Ordinary validation diagnostics expose an empty typed conflict tuple."""
     failure = LclValidationError("invalid field", code="APP/VALIDATION")
     assert failure.binding_names == ()
+
+
+def test_truncated_field_copies_both_absolute_boundaries_and_group_members() -> None:
+    """The literal scanner preserves the inner scanner's unmatched opening delimiter."""
+    text = 'prefix f"before {call(1'
+    with pytest.raises(InternalLiteralScanError) as caught:
+        scan_literal(text, text.index('f"'))
+    literal = caught.value
+    field = literal.__cause__
+    assert type(field) is FStringScanError
+    assert not isinstance(literal, FStringScanError)
+    assert not isinstance(field, InternalLiteralScanError)
+    for failure in (literal, field):
+        failure.add_note("original")
+        detached = copy(failure)
+        assert type(detached) is type(failure) and detached is not failure
+        assert detached.opening_offset == text.index("(") and detached.end == len(text)
+        assert detached.code == LanguageErrorCode.E14_UNTERMINATED_F_STRING_FIELD
+        assert detached.__cause__ is failure.__cause__
+        assert detached.__traceback__ is failure.__traceback__ is not None
+        detached.add_note("copy")
+        assert failure.__notes__ == ["original"]
+
+    group = LclErrorGroup("scanners", [literal, field], code="APP/GROUP")
+    group.add_note("original group")
+    with pytest.raises(LclErrorGroup):
+        raise group
+    selected = group.derive([field])
+    assert isinstance(selected, LclErrorGroup) and selected.code == group.code
+    assert selected.exceptions == (field,) and selected.args[1] == [field]
+    assert selected.__traceback__ is group.__traceback__ is not None
+    selected.add_note("derived group")
+    assert group.__notes__ == ["original group"]
+
+
+def test_escape_copy_keeps_content_relative_offset() -> None:
+    """Only the enclosing literal translates the decoder's position to a source offset."""
+    text = r'prefix "abc\q"'
+    with pytest.raises(InternalLiteralScanError) as caught:
+        scan_literal(text, text.index('"'))
+    escape = caught.value.__cause__
+    assert isinstance(escape, EscapeDecodeError)
+    assert copy(escape).end == len(r"abc\q")
+    assert not hasattr(escape, "opening_offset")
+    assert copy(caught.value).end == text.rindex('"')
+
+
+@pytest.mark.parametrize(
+    ("scanner", "code"),
+    [
+        (InternalLiteralScanError, LanguageErrorCode.E12_LITERAL_SCANNING_NATIVE_FAILURE),
+        (FStringScanError, LanguageErrorCode.E14_FSTRING_SCANNING_NATIVE_FAILURE),
+    ],
+)
+def test_scanner_constructor_preserves_its_own_failure_code(
+    scanner: type[InternalLiteralScanError] | type[FStringScanError], code: LanguageErrorCode
+) -> None:
+    """Each guarded constructor retains the original native cause under its own code."""
+    native = ValueError("bad constructor input")
+    with (
+        patch.object(LclSyntaxError, "__init__", side_effect=native),
+        pytest.raises(LclValidationError) as caught,
+    ):
+        scanner("invalid", 3)
+    assert caught.value.code == code and caught.value.__cause__ is native
 
 
 def test_copy_hook_updates_native_arguments_and_read_only_message() -> None:
