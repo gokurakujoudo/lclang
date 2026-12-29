@@ -1,13 +1,14 @@
 # Shared implementation modules intentionally access owner state.
 # pyright: reportPrivateUsage=false
 
-"""Frame-owned dependency graph, trace staging, and snapshot publication.
+"""Static and observed dependencies from one evaluation.
 
-Defines ``InternalFrameDependencies``, ``dependency_snapshot``.
+Defines ``DefinitionEvidence``, ``InternalFrameDependencies`` and ``dependency_snapshot``.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from lclang.error import LclEvaluationError, RuntimeErrorCode
@@ -24,69 +25,82 @@ from lclang.lang.engine.evaluator.name_resolver import Resolver
 from lclang.lang.runtime.dependency.dependency_reconciliation import reconcile_dependency_edges
 from lclang.lang.runtime.dependency.dependency_snapshot import DependencySnapshot
 from lclang.lang.runtime.dependency.dependency_trace import DependencyTrace, TracingResolver
-from lclang.lang.runtime.dependency.module_dependency_graph import (
-    DependencyGraph,
-    build_dependency_graph,
-)
+from lclang.lang.runtime.dependency.dependency_types import DependencyEdge
+from lclang.lang.runtime.dependency.module_dependency_graph import build_definition_edges
+from lclang.lang.runtime.dependency.qualified_dependency import collect_scoped_roots
 from lclang.lang.runtime.frame.binding_lookup import select_binding
 from lclang.lang.runtime.module import Module
 
 
+@dataclass(frozen=True, slots=True)
+class DefinitionEvidence:
+    """Pair the scope at evaluation start with observations from that computation.
+
+    :param static: Predicted edges, unaffected by later host updates.
+    :param trace: Live observations, including reads by a returned closure.
+    """
+
+    static: tuple[DependencyEdge, ...]
+    trace: DependencyTrace
+
+
 @guard_constructor(LclValidationError, RuntimeErrorCode.E34_DEPENDENCY_SNAPSHOT_NATIVE_FAILURE)
 class InternalFrameDependencies:
-    """Own static graph data and published traces for one Frame.
+    """Index the visible scoped names and own published evidence for one Frame.
 
     .. note::
        Traces are staged separately and published only after evaluation commits.
     """
 
     def __init__(self, module: Module, scoped_names: tuple[str, ...] = ()) -> None:
-        """Analyze the immutable module and start without runtime traces.
+        """Index visible names without inspecting unused definitions.
 
         :param module: Definition snapshot owned by the Frame.
         :param scoped_names: Effective qualified names visible from the Frame.
         """
-        self.graph: DependencyGraph = build_dependency_graph(
-            module,
-            scoped_names=scoped_names,
-        )
-        self.traces: dict[str, DependencyTrace] = {}
+        self.module = module
+        self.roots = collect_scoped_roots(scoped_names)
+        self.published: dict[str, DefinitionEvidence] = {}
 
     @guard_failure(LclEvaluationError, RuntimeErrorCode.E34_DEPENDENCY_SNAPSHOT_NATIVE_FAILURE)
     def stage(
         self,
         name: str,
         parent: Resolver,
-    ) -> tuple[DependencyTrace, TracingResolver]:
-        """Create an unpublished trace and resolver decorator.
+    ) -> tuple[DefinitionEvidence, TracingResolver]:
+        """Capture the static scope before evaluation can yield to another task.
 
         :param name: Definition about to be evaluated.
         :param parent: Resolver that performs actual lookup.
-        :returns: Trace and matching resolver wrapper.
+        :returns: Unpublished evidence and a resolver writing to its trace.
         """
         trace = DependencyTrace(VarName(name))
-        return trace, TracingResolver(trace, parent)
+        static = build_definition_edges(self.module, name, self.roots)
+        return DefinitionEvidence(static, trace), TracingResolver(trace, parent)
 
     @guard_failure(LclEvaluationError, RuntimeErrorCode.E34_DEPENDENCY_SNAPSHOT_NATIVE_FAILURE)
-    def publish(self, name: str, trace: DependencyTrace) -> None:
+    def publish(self, name: str, evidence: DefinitionEvidence) -> None:
         """Replace committed runtime evidence for one definition.
 
         :param name: Definition whose evaluation committed.
-        :param trace: Complete trace collected by that evaluation.
+        :param evidence: Static edges and observations for this outcome.
         """
-        self.traces[name] = trace
+        self.published[name] = evidence
 
     @guard_failure(LclEvaluationError, RuntimeErrorCode.E34_DEPENDENCY_SNAPSHOT_NATIVE_FAILURE)
     def snapshot(self, name: str) -> DependencySnapshot:
         """Combine static and committed runtime evidence.
 
-        :param name: Owned module definition to inspect.
+        :param name: Existing module definition selected by the owner.
         :returns: Immutable reconciled dependency snapshot.
-        :raises LclNameError: If *name* is not a module definition.
         """
-        static_edges = self.graph.dependencies(name)
-        trace = self.traces.get(name)
-        dynamic_edges = () if trace is None else trace.edges
+        evidence = self.published.get(name)
+        if evidence is None:
+            static_edges = build_definition_edges(self.module, name, self.roots)
+            dynamic_edges: tuple[DependencyEdge, ...] = ()
+        else:
+            static_edges = evidence.static
+            dynamic_edges = evidence.trace.edges
         reconciliation = reconcile_dependency_edges(static_edges, dynamic_edges)
         return DependencySnapshot(
             VarName(name),
@@ -98,7 +112,7 @@ class InternalFrameDependencies:
     @guard_failure(LclEvaluationError, RuntimeErrorCode.E34_DEPENDENCY_SNAPSHOT_NATIVE_FAILURE)
     def clear(self) -> None:
         """Discard all committed runtime observations."""
-        self.traces.clear()
+        self.published.clear()
 
 
 @guard_failure(LclEvaluationError, RuntimeErrorCode.E34_DEPENDENCY_SNAPSHOT_NATIVE_FAILURE)

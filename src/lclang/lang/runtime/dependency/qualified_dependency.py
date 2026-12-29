@@ -1,11 +1,11 @@
 """Contextual qualification of attribute-chain dependencies.
 
-Defines ``qualify_dependency_references``, ``attribute_path``.
+Defines ``collect_scoped_roots``, ``qualify_dependency_references``, ``attribute_path``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Iterable, Set
 
 from lclang.error import LclEvaluationError, RuntimeErrorCode
 from lclang.error.operation_guard import guard_failure
@@ -15,20 +15,30 @@ from lclang.lang.common.source_location import SourceSpan
 from lclang.lang.runtime.dependency.dependency_types import DependencyReference
 
 
+def collect_scoped_roots(names: Iterable[str]) -> set[str]:
+    """Index the first segment of each qualified binding once per scope.
+
+    :param names: Visible definition and host names, in any order.
+    :returns: Roots whose attribute chains represent scoped lookups.
+    """
+    return {name.split(".", 1)[0] for name in names if "." in name}
+
+
 @guard_failure(LclEvaluationError, RuntimeErrorCode.E41_DEPENDENCY_TRACE_NATIVE_FAILURE)
 def qualify_dependency_references(
     node: LclAstNode,
     references: tuple[DependencyReference, ...],
-    scoped_names: Collection[str],
+    roots: Set[str],
 ) -> tuple[DependencyReference, ...]:
     """Replace scoped roots with their longest attribute paths.
 
     :param node: Complete expression syntax.
     :param references: Scope-aware free-name references.
-    :param scoped_names: Known real or placeholder scoped bindings.
+    :param roots: First segments of visible qualified names.
     :returns: References retaining kinds with qualified names and spans.
     """
-    roots = {name.split(".", 1)[0] for name in scoped_names if "." in name}
+    if not references or not roots:
+        return references
     replacements: dict[SourceSpan, tuple[str, SourceSpan]] = {}
     for item in node.walk():
         selected = attribute_path(item)

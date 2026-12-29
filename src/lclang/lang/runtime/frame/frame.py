@@ -142,6 +142,7 @@ class Frame:
         self._failures: dict[str, Exception] = {}
         self._inflight: dict[str, asyncio.Task[object]] = {}
         self._refreshes: dict[str, asyncio.Task[object]] = {}
+        validate_frame_hierarchy(self)
         self._dependencies = InternalFrameDependencies(module, hierarchy_binding_names(self))
         self._lifecycle = InternalFrameLifecycle(
             self._results,
@@ -150,7 +151,6 @@ class Frame:
             self._refreshes,
             self._dependencies.clear,
         )
-        validate_frame_hierarchy(self)
         if parent is not None:
             parent._children.add(self)
 

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 from typing import cast
 
 from lclang.lang.common.binding_names import validate_binding_names
+from lclang.lang.runtime.dependency.qualified_dependency import collect_scoped_roots
 from lclang.lang.runtime.frame.binding_lookup import validate_mixin_tree
 from lclang.utils.binding_mask import normalize_masked_mapping
 
@@ -58,7 +59,10 @@ def update_host_bindings(frame: Frame, values: dict[str, object]) -> None:
     frame._lifecycle.ensure_open(None)
     prospective = dict(cast(dict[str, object], frame.values))
     prospective.update(updates)
-    validate_mixin_tree(frame, prospective)
+    affected = validate_mixin_tree(frame, prospective)
+    roots = collect_scoped_roots(updates)
     frame._values.update(updates)
     frame._host_ids = set(map(id, frame.values.values()))
     frame.masked_names = frozenset(frame.masked_names | masked_names)
+    for owner in affected:
+        owner._dependencies.roots.update(roots)

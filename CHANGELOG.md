@@ -58,6 +58,14 @@
   It also preserves grouping in defaults, comprehensions and nested control
   expressions. Overflowing floats print as numeric literals.
 
+### Dependency snapshots
+
+- An unevaluated definition now sees qualified names added by a local or
+  inherited `mixin`. Cached results keep the static dependencies they had
+  at evaluation time until the next successful or failed recalculation.
+- Constructing a Frame or dependency graph no longer scans every binding
+  for each definition.
+
 ### Expression editing
 
 - An empty argument in a draft call no longer redirects member references
