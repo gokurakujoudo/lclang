@@ -448,6 +448,10 @@ answers unchanged.
 Each `using`, `using?`, `import` or `import?` path sees the definitions
 already expanded in its scope. An included file shares that scope.
 A named import starts a fresh scope for paths inside the imported file.
+If the host declares a qualified name such as `cfg.market`, a path can
+refer to it before any file defines `cfg`. The implicit prefix `cfg`
+has uses but no source location. A later declaration of `cfg.market`
+leaves the earlier path linked to the host.
 If an earlier unresolved file could replace the selected definition,
 the path reference stays unbound. A name supplied only at load time also
 has no jump destination and triggers no unknown-name diagnostic in a path.

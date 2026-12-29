@@ -39,7 +39,7 @@ class TargetScope:
         """Expose a declaration under its local spelling and its qualified path.
 
         :param symbol: Original declaration identity for this occurrence.
-        :param order: One-based position in expanded source order.
+        :param order: Zero for external names, otherwise the one-based expansion position.
         :param root: Global table that owns the implicit namespace symbols.
         """
         path = symbol.qualified_name
@@ -125,12 +125,17 @@ def index_targets(
     if not targets:
         return None
     owners = {item.expansion.scope_id for item in sequence if id(item) in targets}
-    active = {key: TargetScope(scopes[key].prefix, external) for key in owners}
     root = resolvers[0]
+    # Build implicit prefixes from host names alone. Reuse a shared implicit
+    # symbol where possible, keeping later explicit aliases out of this snapshot.
+    initial = TargetScope("", external)
+    for symbol in external.values():
+        initial.add_binding(symbol, 0, root)
+    active = {key: TargetScope(scopes[key].prefix, initial.bindings) for key in owners}
     # Keep the symbol IDs and source coordinates, but isolate path references
     # from the final-value pass that defers names affected by later directives.
     paths = copy(root)
-    paths.bindings = external
+    paths.bindings = initial.bindings
     paths.node_symbols = {}
     paths.node_references = {}
     symbols = iter(history)

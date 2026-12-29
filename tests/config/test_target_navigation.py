@@ -156,6 +156,50 @@ def test_path_members_share_host_symbols_without_calling_the_host_or_opening_fil
     ] == [1, 2]
 
 
+def test_qualified_host_input_shares_implicit_prefix_and_leaf_with_ordinary_uses() -> None:
+    """A qualified host variable creates its own namespace before the first file."""
+    host = TypeEnvironment()
+    host.define_variable("cfg.market", str)
+    text = 'import f"{cfg.market}.lclcfg" as x\nreport: cfg.market'
+    result = analyze_config(text, environment=host.freeze())
+    assert [d.code for d in result.diagnostics] == [Code.E42_UNRESOLVED_TARGET]
+    pos = result.documents[0].syntax.source.get_position_at
+    leaf = result.find_definition_at(pos(text.index("market")))
+    assert leaf and leaf.qualified_name == "cfg.market" and leaf.document_id is None
+    assert leaf is result.find_definition_at(pos(text.rindex("market")))
+    for name in ("cfg", "market"):
+        refs = result.find_references_of(pos(text.index(name)))
+        assert [ref.span.start.offset for ref in refs] == [text.index(name), text.rindex(name)]
+        assert refs[0].symbol_id is not None and refs[0].symbol_id == refs[1].symbol_id
+    assert result.find_definition_at(pos(text.index("cfg"))) is None
+
+
+def test_host_prefix_does_not_take_a_later_import_alias_or_override() -> None:
+    """Keep earlier uses distinct from explicit namespace and field declarations."""
+    host = TypeEnvironment()
+    host.define_variable("cfg.region.market", str)
+    text = (
+        "import? f\"{cfg.region['market']}.lclcfg\" as x\n"
+        'import "data.lclcfg" as cfg.region\nreport: cfg.region.market'
+    )
+    sources = ConfigSources()
+    sources.define_source("data.lclcfg", 'market: "UK"')
+    result = analyze_config(
+        text, source_path="root.lclcfg", sources=sources, environment=host.freeze()
+    )
+    pos = result.documents[0].syntax.source.get_position_at
+    target = result.find_definition_at(pos(text.index("market")))
+    assert target and target.qualified_name == "cfg.region.market" and target.document_id is None
+    assert result.find_definition_at(pos(text.index("region"))) is None
+    alias = result.find_definition_at(pos(text.rindex("region")))
+    assert alias and alias.span and alias.span.start.line == 2
+    field = result.find_definition_at(pos(text.rindex("market")))
+    assert field and field.document_id == 1
+    for name in ("region", "market"):
+        (ref,) = result.find_references_of(pos(text.index(name)))
+        assert ref.span.start.line == 1
+
+
 def test_later_alias_does_not_replace_implicit_prefix_in_an_earlier_target() -> None:
     """A prefix can acquire a declaration without changing an earlier use."""
     text = (
