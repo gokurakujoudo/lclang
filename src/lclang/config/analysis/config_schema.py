@@ -1,11 +1,13 @@
 """Describe expected types for configuration paths and export public field hints.
 
-Defines ``ConfigField``, ``ConfigSchema``, ``split_field_path``, ``can_overlap`` and
-``get_registered_fields``.
+Defines ``ConfigField``, ``ConfigSchema``, ``FieldAnnotationReader``, ``split_field_path``,
+``can_overlap`` and ``get_registered_fields``.
 """
 
+from annotationlib import ForwardRef
 from collections.abc import Sequence
 from dataclasses import KW_ONLY, dataclass
+from typing import override
 
 from lclang.error import ConfigurationErrorCode, DataModelErrorCode, LclValidationError
 from lclang.error.operation_guard import guard_constructor, guard_failure
@@ -19,6 +21,33 @@ from lclang.lang.types.declaration_validation import (
 from lclang.lang.types.python_annotations import AnnotationReader, is_annotation
 from lclang.lang.types.type_descriptor import TypeDescriptor
 from lclang.lang.types.type_metadata import TYPE_METADATA_SCHEMA_VERSION, export_type_descriptor
+
+# These unitless names denote the scalar builtins accepted as bare field hints.
+# A field has no defining Python scope in which to resolve other references.
+FIELD_SCALAR_NAMES = frozenset(("int", "str", "bool", "float", "bytes"))
+
+
+class FieldAnnotationReader(AnnotationReader):
+    """Resolve field references only where the annotation reader expects a type."""
+
+    @override
+    def read_type(self, annotation: object, *, result: bool = False) -> TypeDescriptor:
+        """Check bare names without evaluating text or interpreting literal values.
+
+        :param annotation: Field type or nested type argument.
+        :param result: Whether the result is automatically awaited.
+        :returns: The corresponding field type, detached from Python values.
+        :raises LclValidationError: If a reference needs an external namespace.
+        """
+        if type(annotation) is ForwardRef:
+            annotation = annotation.__forward_arg__
+        if type(annotation) is str:
+            require_declaration(
+                annotation in FIELD_SCALAR_NAMES,
+                "Unresolved field type. Supply a Python type or an explicit type descriptor.",
+            )
+            return TypeDescriptor("named", name=annotation)
+        return super().read_type(annotation, result=result)
 
 
 def split_field_path(path: str, *, pattern: bool) -> tuple[str, ...]:
@@ -138,7 +167,7 @@ class ConfigSchema:
         )
         field = ConfigField(
             pattern,
-            AnnotationReader().read_type(annotation),
+            FieldAnnotationReader().read_type(annotation),
             description=description,
             allowed_values=tuple(allowed_values),
             default_display=default_display,

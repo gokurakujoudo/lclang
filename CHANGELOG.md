@@ -4,6 +4,11 @@
 
 ### Configuration editing
 
+- `ConfigSchema.define_field()` now checks the type names `"int"`, `"str"`,
+  `"bool"`, `"float"` and `"bytes"`. Other unresolved field references raise
+  `LCL881251`. Pass a resolved Python type or an explicit unknown descriptor
+  if you previously relied on an unresolved name disabling the check.
+
 - Use `find_definition_at()` and `find_references_of()` on expression or
   configuration analysis results to follow the selected binding across
   scopes and imported files. Hosts can use the call and argument ranges
