@@ -1,5 +1,19 @@
 # Exceptions and grouped failures
 
+For a single error, use the [error code and source location](errors.md#find-the-failing-operation)
+to decide whether to fix the expression, a file or a runtime input.
+When the report contains `Failure 1` and `Failure 2`, read both before
+retrying. A command might have written its output before a resource failed
+to close.
+
+- [Read both causes and source excerpts](#expression-and-finalizer-failure)
+  in a short example that prints the complete group.
+- [Choose what to catch](#exception-types) or [handle selected failures](#select-leaves-and-retain-the-remainder).
+- Find a full report for [Frame cleanup](#cached-and-retired-resource-cleanup),
+  [a CLI command](#handler-frame-cleanup-and-result-output),
+  [a workflow task](#workflow-action-mapping-acquisition-and-task-cleanup) or
+  [cancellation](#cancellation-with-several-cleanup-failures).
+
 Catch the failure family whose contract your application can handle. Use
 `LclError` at the outer application boundary when you need one diagnostic for
 any ordinary lclang failure. Import exception types, error-code enums and
@@ -374,7 +388,9 @@ The outer group is a native ExceptionGroup, so except LclError would not catch i
 
 ## Expression and finalizer failure
 
-An LCL finalizer runs while the expression failure is pending. If both fail, the group keeps both division diagnostics.
+The first division fails, then `finally` runs and fails too. The outer code
+describes the pair. Each member has its own code, source range and original
+Python exception.
 
 <!-- lclang-doc-case: exceptions-finalizers -->
 
@@ -385,7 +401,7 @@ import asyncio
 from lclang.error import LclErrorGroup
 from lclang.lang import define_frame, define_module
 
-async def main():
+async def main() -> None:
     module = define_module("finalizer", {"result": "try: 1 / 0 finally: 2 / 0"})
     async with define_frame(module) as frame:
         try:
@@ -393,6 +409,13 @@ async def main():
         except LclErrorGroup as errors:
             assert errors.code == "LCL136963"
             assert [error.code for error in errors.exceptions] == ["LCL131421", "LCL131421"]
+            for error, expression in zip(errors.exceptions, ("1 / 0", "2 / 0"), strict=True):
+                assert isinstance(error.__cause__, ZeroDivisionError)
+                span = error.span
+                assert span is not None and span.snapshot is not None
+                base = span.snapshot.start.offset
+                source = span.snapshot.text
+                assert source[span.start.offset - base : span.end.offset - base] == expression
             print(errors)
         else:
             raise AssertionError("finalizer unexpectedly succeeded")
@@ -421,7 +444,16 @@ Error in evaluating result [LCL136963: execution and cleanup failed]
 ```
 <!-- /lclang-doc-case -->
 
-The outer LCL136963 identifies the finalizer combination. Each leaf retains LCL131421 and the retained source expression. A successful finalizer would leave the original expression failure alone.
+The carets start at columns 6 and 21. The script subtracts the snapshot's
+starting offset because the saved text can cover only part of a file.
+It checks the exact slice for each division without reopening the file.
+Both members have [`LCL131421`](errors.md#division-by-zero), so fixing the
+first divisor alone still leaves a failing finalizer. If the finalizer
+succeeds, the original expression failure propagates on its own.
+
+With a real resource, confirm whether cleanup already released it before
+trying again. [Handle only the members you can recover from](#handle-groups-without-losing-failures)
+and keep the rest of the report.
 
 ## Acquisition, body and context exits
 

@@ -83,7 +83,7 @@ inside a deferred function body, then orders `subtotal` before `total`.
 
 ## Reconcile static and runtime evidence
 
-This final example evaluates the true branch. The remote dependency remains a
+This example evaluates the true branch. The remote dependency remains a
 valid static possibility but is classified as inactive for this run.
 
 <!-- lclang-doc-exec -->
@@ -132,6 +132,108 @@ reconciliation did not execute the skipped host function.
 Use `build_dependency_graph(frame)` when parent lookup, shadowing, and host
 value terminals matter. Graph construction remains non-evaluating. Rebuild a
 Frame graph after changing host bindings because it is an immutable snapshot.
+
+## Why is the total still 44?
+
+Three items at 13 cost 39. Shipping adds 5. Then the unit price changes to
+20, so the subtotal should reach 60 and qualify for free shipping. Yet the
+cart still shows 44. Which names need to change?
+
+Run this example as one script. The list `quotes` records every call to the
+carrier, including the subtotal it received.
+
+<!-- lclang-doc-exec -->
+```python
+import asyncio
+
+from lclang.lang import define_frame, define_module
+
+
+ORDER = define_module(
+    "order",
+    {
+        "subtotal": "unit_price * quantity",
+        "shipping": "0 if subtotal >= 50 else quote(subtotal)",
+        "total": "subtotal + shipping",
+    },
+)
+
+
+async def main() -> None:
+    quotes: list[int] = []
+
+    def quote(subtotal: int) -> int:
+        quotes.append(subtotal)
+        return 5
+
+    inputs = {"unit_price": 13, "quantity": 3, "quote": quote}
+    async with define_frame(ORDER, preset=inputs) as frame:
+        before = frame.inspect_variable("total")
+        assert before.status.value == "NotEvaluated"
+        assert frame.dependency_snapshot("shipping").dynamic_edges == ()
+        assert quotes == []
+
+        assert await frame.get("total") == 44
+        assert quotes == [39]
+
+        frame.mixin({"unit_price": 20})
+        assert await frame.get("unit_price") == 20
+        assert await frame.get("total") == 44
+        assert quotes == [39]
+
+        tree = frame.inspect_variable("total")
+        subtotal, shipping = tree.dependencies
+        assert tree.current_value == 44
+        assert (subtotal.var_name, subtotal.current_value) == ("subtotal", 39)
+        assert (shipping.var_name, shipping.current_value) == ("shipping", 5)
+        assert subtotal.dependencies[0].current_value == 20
+        previous = frame.dependency_snapshot("shipping")
+        assert "quote" in [edge.target for edge in previous.dynamic_edges]
+        assert quotes == [39]
+
+        assert await frame.recalculate("subtotal") == 60
+        assert await frame.get("shipping") == 5
+        assert await frame.get("total") == 44
+        assert quotes == [39]
+
+        assert await frame.recalculate("shipping") == 0
+        assert await frame.get("total") == 44
+        current = frame.dependency_snapshot("shipping")
+        assert [edge.target for edge in current.dynamic_edges] == ["subtotal"]
+        assert "quote" in [edge.target for edge in current.reconciliation.inactive]
+        assert quotes == [39]
+
+        assert await frame.recalculate("total") == 60
+        assert await frame.get("total") == 60
+        assert quotes == [39]
+
+    async with define_frame(ORDER, preset={**inputs, "unit_price": 20}) as fresh:
+        assert await fresh.get("total") == 60
+        assert await fresh.get("shipping") == 0
+        assert quotes == [39]
+
+
+asyncio.run(main())
+```
+
+The [inspection tree](07-errors-and-inspection.md#inspect-before-and-after-evaluation)
+shows what the Frame holds now. The input is already 20, yet the saved
+subtotal is 39. Those values can coexist because changing an input leaves
+each saved result alone. Inspecting the tree never asks the carrier for a
+quote. The [dependency snapshot](../reference/runtime.md#dependency-snapshots)
+shows that the earlier shipping calculation did call `quote`.
+
+Refresh `subtotal` first. At 60, the old shipping fee of 5 would give a
+total of 65 if you refreshed `total` next. Instead, refresh `shipping`
+while the total still reads 44. The free branch reads only `subtotal`, so
+the call list stays at `[39]`. Now `total` can add 60 and 0.
+
+[Keep the Frame](06-caching-and-recalculation.md#new-frame-or-recalculation)
+if other results must stay fixed and you know which names to refresh.
+For a new order, start with a fresh Frame. Its first request for `total`
+selects free shipping without a second call to the carrier.
+The [recalculation tests](../../tests/lang/runtime/frame/test_recalculation.py)
+also cover concurrent refreshes, cancellation and definitions owned by a parent.
 
 ## Use dependency evidence for refresh decisions
 

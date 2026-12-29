@@ -9,7 +9,9 @@ from tests.documentation.examples import ROOT, marked_blocks
 def tutorial_chapters() -> list[tuple[str, str]]:
     """Read linked chapter titles and paths from the introduction's ordered list."""
     text = (ROOT / "docs/tutorials/README.md").read_text(encoding="utf-8")
-    return re.findall(r"^\d+\. \*\*\[([^]]+)\]\((\d{2}-[^)]+\.md)\)", text, re.MULTILINE)
+    assert text.count("<!-- lclang-tutorial-contents -->") == 1
+    ordered_list = text.split("<!-- lclang-tutorial-contents -->")[1].lstrip().split("\n\n")[0]
+    return re.findall(r"^\d+\. \*\*\[([^]]+)\]\((\d{2}-[^)]+\.md)\)", ordered_list, re.MULTILINE)
 
 
 def test_series_directory_titles_and_navigation_match_the_toc() -> None:

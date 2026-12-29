@@ -123,6 +123,15 @@
   It also preserves grouping in defaults, comprehensions and nested control
   expressions. Overflowing floats print as numeric literals.
 
+### Getting started and troubleshooting
+
+- Run the README order example to see when shipping is computed. The
+  dependency tutorial follows the same order through a price change and
+  shows which values to recalculate.
+- The tutorial introduction now offers paths by task alongside the ordered
+  chapter list. The exception guide directs you to recovery steps for
+  parsing, loading, evaluation and cleanup failures.
+
 ### Dependency snapshots
 
 - An unevaluated definition now sees qualified names added by a local or

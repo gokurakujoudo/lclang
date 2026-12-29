@@ -1,5 +1,27 @@
 # Errors and diagnostic codes
 
+## Find the failing operation
+
+If the CLI prints `LCL131421`, start with the [division example](#division-by-zero).
+Follow the names from the requested result down to the underlined expression.
+The values beside that expression show which input was zero.
+For another number, search the [code directory](#builtin-code-directory)
+for the full `LCL` code. Each row gives a trigger and a recovery step.
+
+| Where did the operation stop? | What to check first | Who can fix it? |
+| --- | --- | --- |
+| [Parsing, `LCL121491`](#syntax) | The caret after `1 +` marks the missing operand. | The author needs to finish the expression. Running the same text again gives the same error. |
+| [Loading a file, `LCL321794`](#configuration-read-failure) | Follow the loading route to the file and read the operating system error. | The application owner can correct the path or restore access before loading again. |
+| [Calculating a value, `LCL131421`](#division-by-zero) | Check the divisor, the definition that used it and its saved inputs. | Correct the input or rule. An ordinary read in the same Frame returns the saved failure. Start a new run or [refresh the affected names](../tutorials/06-caching-and-recalculation.md). |
+| [Running a finalizer, `LCL136963`](exceptions.md#expression-and-finalizer-failure) | Inspect both failures. Did the first operation change anything before cleanup failed? | The resource owner must check what completed before repeating an action that could run twice. |
+
+If a [command handler and its cleanup fail together](exceptions.md#handler-frame-cleanup-and-result-output),
+keep the full report. The command's exit status alone cannot tell you which
+steps ran. For the fields available to a Python handler, see
+[Inspect a failure](#inspect-a-failure).
+
+## Catch a failure in Python
+
 Use `LclError` to catch failures detected by lclang. Error classes, diagnostic
 records, code tables, and rendering helpers live in `lclang.error`. Each builtin
 code has a specific meaning; argument names, source paths, and task names belong

@@ -1,4 +1,4 @@
-<img src="https://gokurakujoudo.github.io/lclang/assets/logo.png" width="240" height="240" alt="lclang logo">
+<img src="https://gokurakujoudo.github.io/lclang/assets/logo.png" width="108" height="108" alt="lclang logo">
 
 # lclang
 
@@ -8,91 +8,40 @@
 [![Python](https://img.shields.io/pypi/pyversions/lclang)](https://pypi.org/project/lclang/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/gokurakujoudo/lclang/blob/main/LICENSE)
 
-**A typed, async-first configuration expression language for Python.**
+**lclang is a typed, async-first configuration language for Python.**
+Python supplies the inputs and LCL (Lazy Context Language) defines the rules.
+In the order below, requesting the subtotal makes no calls to the shipping
+service. Requesting the total twice takes just one quote.
 
-[Project website](https://gokurakujoudo.github.io/lclang/) ·
 [Documentation](https://gokurakujoudo.github.io/lclang/) ·
-[Tutorials](https://gokurakujoudo.github.io/lclang/tutorials/)
-
-`lclang` gives applications a disciplined way to express calculated
-configuration, evaluate it only when needed, and explain where every result
-came from. It occupies the useful space between static data files and putting
-all configuration logic in Python.
-
-LCL stands for **Lazy Context Language**:
-
-- **Lazy** definitions run only when a requested result depends on them.
-- **Context** comes from a short-lived Frame containing host inputs, lookup
-  hierarchy, cached results, dependency evidence, and owned async work.
-- **Language** means rules are parsed into an immutable syntax tree and run by
-  lclang's own interpreter, rather than hidden in string substitution or
-  application glue.
-
-The package includes the expression language, reusable Modules and Frames,
-UTF-8 `.lclcfg` files, dependency analysis, runtime inspection, reviewed
-standard namespaces, a typed command-line framework, tree workflows and status,
-and a composable business-day calendar system.
-
-Import language construction and parsing from `lclang.lang`, configuration from
-`lclang.config`, command-line tools from `lclang.cli`, and tasks from
-`lclang.workflow`. Utilities, logging and diagnostics have their own
-`lclang.utils`, `lclang.logger` and `lclang.error` APIs. The package root has no
-public API exports.
-
-## Why lclang
-
-Static formats are excellent for static values. They become awkward when a
-configuration needs derived names, conditional policy, reusable functions,
-request-specific inputs, or an explanation of why a value has its current
-form. Plain Python can calculate all of that, but it also makes the boundary
-between policy and application behavior easy to blur.
-
-lclang provides a strong way of working while leaving room for each application
-to supply its own values and callables:
-
-- Parse rules once, then reuse them safely across independent runs.
-- Keep stable policy separate from request, tenant, command, or environment
-  inputs.
-- Evaluate only the dependency path needed for the requested output.
-- Share concurrent work and cache value or failure snapshots predictably.
-- Inspect definitions, owners, cache states, lookup paths, and dependencies.
-- Map parser positions to UTF-16 editor coordinates with
-  [`SourceIndex`](https://gokurakujoudo.github.io/lclang/reference/language.html#source-positions-in-editors).
-- Inspect [unfinished expressions](https://gokurakujoudo.github.io/lclang/reference/language.html#editing-unfinished-expressions)
-  and find the active call or member at an editor cursor.
-- Check [configuration drafts](https://gokurakujoudo.github.io/lclang/reference/configuration.html#editing-incomplete-configuration)
-  and keep working on later definitions after a syntax error.
-- Diagnose failures with specific six-digit codes, retained causes and source
-  snapshots; catch the shared `LclError` family in `lclang.error`.
-- Handle combined execution and cleanup failures with Python's exception-group
-  protocol; follow the [exception guide](https://gokurakujoudo.github.io/lclang/reference/exceptions.html) for actual
-  diagnostics and ownership examples.
-- Compose configuration files without losing source and history information.
-- Use the same evaluation model in services, batch jobs, CLIs, and tests.
-- Stay fully typed with no third-party runtime dependencies.
-
-This makes lclang especially useful for deployment policy, derived service
-settings, pricing and eligibility rules, command defaults, scheduling logic,
-and other trusted configuration that has real relationships between values.
+[Tutorials by task](https://gokurakujoudo.github.io/lclang/tutorials/index.html#choose-a-route) ·
+[API reference](https://gokurakujoudo.github.io/lclang/reference/index.html) ·
+[Look up an error](https://gokurakujoudo.github.io/lclang/reference/errors.html)
 
 ## Installation
+
+Use **Python 3.14 or newer**. The package has no third-party runtime dependencies.
 
 ```console
 python -m pip install lclang
 ```
 
-This README follows the source tree. The 1.1.4 release predates
-`analyze_expression()` and `analyze_config()`. For static analysis,
-[check your imports and install the matching revision](https://gokurakujoudo.github.io/lclang/installation.html#check-for-the-analysis-apis).
-For the released package, use the [1.1.4 documentation](https://github.com/gokurakujoudo/lclang/tree/1.1.4/docs).
+The order example below works with [release 1.1.4](https://github.com/gokurakujoudo/lclang/tree/1.1.4/docs).
+For `analyze_expression()`, `analyze_config()` and `check_lcl`,
+[install the matching source revision](https://gokurakujoudo.github.io/lclang/installation.html#check-for-the-analysis-apis).
+Both builds can report `1.1.4`.
 
-For upgrades from 1.0.16, follow the [1.1.0 migration steps](https://github.com/gokurakujoudo/lclang/blob/main/CHANGELOG.md#upgrade-from-1016)
-for imports, error handling and logging changes.
+**Run only trusted configuration.** Expressions can read files and environment
+variables and call the Python functions you supply.
+
+For [rules in a file](https://gokurakujoudo.github.io/lclang/tutorials/04-configuration-files.html),
+start with `load_config()`. For a [command](https://gokurakujoudo.github.io/lclang/tutorials/09-command-line-applications.html),
+start with `lclang.cli`. For rules in Python, run the example below.
 
 ## Start in 60 seconds
 
-Define a reusable Module once. Create a fresh Frame for one calculation, supply
-the values owned by the application, and ask only for the outputs you need.
+Save this as `order.py` and run `python order.py`. The assertions check the
+amounts, the number of shipping quotes and whether the calculation closed.
 
 <!-- lclang-doc-exec -->
 ```python
@@ -105,7 +54,7 @@ ORDER = define_module(
     "order",
     {
         "subtotal": "unit_price * quantity",
-        "shipping": "0 if subtotal >= 50 else 5",
+        "shipping": "0 if subtotal >= 50 else quote(subtotal)",
         "total": "subtotal + shipping",
         "summary": 'f"{quantity} items: {total:.2f}"',
     },
@@ -113,29 +62,43 @@ ORDER = define_module(
 
 
 async def main() -> None:
-    async with define_frame(
-        ORDER,
-        preset={"unit_price": 13, "quantity": 3},
-    ) as frame:
+    calls = 0
+
+    def quote(subtotal: int) -> int:
+        nonlocal calls
+        calls += 1
+        assert subtotal < 50
+        return 5
+
+    inputs = {"unit_price": 13, "quantity": 3, "quote": quote}
+    async with define_frame(ORDER, preset=inputs) as frame:
         assert await frame.get("subtotal") == 39
+        assert calls == 0
+        assert await frame.get("total") == 44
+        assert calls == 1
         assert await frame.get("total") == 44
         assert await frame.get("summary") == "3 items: 44.00"
+        assert calls == 1
+    assert frame.closed
 
 
 asyncio.run(main())
 ```
 
-The first lookup multiplies the two host inputs and stores `subtotal` as a
-snapshot. The `total` lookup reuses that snapshot, takes the false branch of the
-shipping condition because 39 is below 50, and adds 5. The final lookup follows
-`summary -> total -> subtotal`; the previously calculated values are reused, and
-the f-string formats 44 with two decimal places.
+A successful run prints nothing. Three items at 13 each cost 39. Only the
+request for `total` needs shipping. At 39 the order falls below the free
+shipping threshold of 50, so `quote` adds 5. The second read and the
+formatted summary reuse the saved total of 44. Leaving `async with` closes
+the Frame and waits for its work to finish.
 
-Definition order is not evaluation order. Every expression is parsed and
-validated when the Module is created, while evaluation follows name lookups
-from the requested result.
+## Why lclang
 
-For a single expression, give its result a name and use the same workflow:
+Suppose a customer changes the order after you calculate shipping. Should you
+keep the first quote for an audit, or price the cart again? The application
+decides which results to keep. See [why the total stays at 44](https://gokurakujoudo.github.io/lclang/tutorials/08-dependency-analysis.html#why-is-the-total-still-44)
+to trace the inputs and compare two ways to refresh the price.
+
+For a single expression, give its result a name and use the same workflow.
 
 <!-- lclang-doc-exec -->
 ```python
@@ -158,96 +121,56 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`asyncio.run()` is the outer boundary for a synchronous application. In an
-async application, await your coroutine in the application's existing loop.
+`asyncio.run()` starts the event loop for a script. In an async application,
+await the coroutine in the application's existing loop.
 
 ## The Module and Frame model
 
-Most integrations need only two concepts.
-
 ### Module: what can be calculated?
 
-A `Module` is an immutable collection of named, unevaluated definitions. It has
-no per-run cache or lifecycle state, so the same Module can be reused across
-requests, tenants, commands, and tests.
+`define_module()` parses named expressions into an immutable Module.
+You can reuse `ORDER` for every customer. It holds the rules for shipping
+and pricing, with no customer data or saved quotes.
 
 ### Frame: what do those definitions mean now?
 
-A `Frame` combines a Module with concrete host inputs, parent lookup, lazy
-result snapshots, dependency observations, and owned asynchronous work. It is
-stateful, belongs to one event loop, and should normally represent one
-independent run.
+A Frame holds one run's inputs, results and resources. `await frame.get(name)`
+follows the names that the expression actually reads. Concurrent requests for
+the same definition share work in one event loop. Later reads reuse the
+result, including an ordinary failure.
 
-Scoped values organize larger policies without creating nested Frames. A flat
-binding such as `service.database.port` makes `service` and
-`service.database` lazy proxies over the same requesting Frame. For a quick
-unnamed calculation over that context, use
-`await frame.evaluate("service.database.port * 2")`; unlike `frame.get`, the
-unnamed root is parsed and run on every call.
+Changing an input leaves saved results in place. Use a fresh Frame for a new
+order. To keep some results, [recalculate the affected definitions](https://gokurakujoudo.github.io/lclang/tutorials/06-caching-and-recalculation.html)
+in dependency order. The [runtime reference](https://gokurakujoudo.github.io/lclang/reference/runtime.html)
+covers parent lookup, limits and cleanup.
 
-Proxy attribute and string-index access are equivalent. Immediate children are
-available through `await proxy.field_names()`, and
-`await proxy[name].as_record(DataclassType)` materializes a detached typed view
-while every field retains the shared Frame's lookup, caching, tracing, and
-override behavior.
+## Choose the integration for your policy
 
-```text
-expression source -> immutable Module
-immutable Module + host inputs -> short-lived Frame -> requested results
-```
+| Task | Where to start | Who owns the result |
+| --- | --- | --- |
+| Evaluate named rules | `define_module()` and `define_frame()` | Reuse the Module and close each Frame. |
+| Evaluate one expression in an existing Frame | `await frame.evaluate(source)` | You own the uncached result. |
+| Read a configuration file | `load_config()` and `config.to_frame()` | Reuse the Config and close each Frame. |
+| Repeat a policy with different inputs | `FrameFactory` or `Config.frame_factory()` | You own each new Frame. |
+| Run typed steps | `define_workflow()` and `await workflow.execute()` | You own the shared execution Frame. |
+| Print a complete expression | `parse_expression()` and `to_source()` | Keep the syntax tree for that revision. |
+| Find possible inputs | `analyze_dependencies(parse_expression(text))` | Inspect names without running the expression. |
+| Check types | `analyze_expression()` or `analyze_config()` | Reuse the type snapshot for that revision. |
+| Inspect unfinished syntax | `parse_expression_tolerant()` or `parse_config_tolerant()` | Reparse finished text for execution. |
 
-Use `async with` so owned work and async context managers close
-deterministically. A Frame is safe for concurrent tasks in the same event loop,
-but not across different loops.
-
-The first `await frame.get(name)` calculates and stores either a value or an
-ordinary failure. Concurrent callers share the in-flight work. Later reads get
-the same snapshot. This is deliberate: a Frame is a reproducible calculation
-run, not a reactive spreadsheet.
-
-Changing an input does not silently invalidate dependants. Recalculation is
-explicit and local:
-
-```python
-frame.mixin({"unit_price": 10})
-await frame.recalculate("subtotal")
-await frame.recalculate("total")
-```
-
-If several related inputs change, creating a new Frame is often clearer. Use
-`mixin()` and `recalculate()` when retaining the other snapshots in the current
-run is intentional.
+Import `analyze_dependencies` from `lclang.lang.runtime`,
+`analyze_expression` from `lclang.lang.analysis` and `analyze_config` from
+`lclang.config`. The package root has no public API exports.
 
 ## Feature tour
 
-### Expression language
-
-LCL is expression-only, Unicode-aware, and intentionally familiar to Python
-users. It supports arithmetic, comparisons, short-circuit Boolean logic,
-conditionals, null coalescing, safe attributes, calls, slices, unpacking,
-collection displays, comprehensions, generators, f-strings, exceptions,
-immutable named records, context managers, and sync or async iteration.
-
-```lcl
-profile?.display_name ?? "anonymous"
-{name=profile.name, active=true}.name
-[item * 2 for item in values if item > 0]
-f"{service}: {port}"
-(left, right=10) -> left + right
-try primary() except ServiceError: fallback()
-```
-
-Arrow functions provide defaults, keyword arguments, lexical closures, and
-recursive-program support. `parse_expression()` returns immutable syntax,
-`to_source()` renders canonical source. Public evaluation uses `define_module()`,
-`define_frame()`, and `await frame.get(name)` so calculations share one lookup
-and ownership model.
-
 ### Configuration files with provenance
 
-`.lclcfg` files move definitions outside Python while preserving file, line,
-override, and inclusion history.
+Save these definitions as `settings.lclcfg` in UTF-8.
 
+<!-- lclang-doc-case: readme-address -->
+
+<!-- lclang-doc-file: settings.lclcfg -->
 ```lclcfg
 __LCL_VERSION__: 1
 
@@ -257,28 +180,11 @@ host: f"{service}.{environment}"
 address: f"{host}:{port}"
 ```
 
-The application supplies `environment`; the file owns the stable relationship
-between it and the final address. Definitions can refer forward or backward.
-To [split a definition across lines](https://gokurakujoudo.github.io/lclang/reference/configuration.html#multiline-definitions),
-break inside `()`, `[]` or `{}`, or after an operator such as `+` or `??`.
-You can also use a backslash at every line break in a definition.
+Run this script from the directory containing `settings.lclcfg`.
 
-`using` declarations expand other `.lclcfg` files in source order, later
-definitions win, and complete history remains available for diagnostics.
-`using?` skips a directly missing optional file while preserving errors in
-existing files. Both declarations share the same target and expansion rules.
-`import` and `import?` expand an independent child context under a required
-static alias, such as `import f"{__dir__}/pricing.lclcfg" as pricing`.
-References to child definitions become `pricing.*`; undeclared inputs remain
-external. Repeated aliases merge fields, and existing empty files reserve empty
-namespaces. Use `f"{__dir__}/..."` for every introduction to make its defining
-directory explicit.
-Targets may be literal paths or position-sensitive LCL f-strings. A dynamic
-target sees definitions already expanded above it, explicit loader or CLI
-overrides, and canonical builtins such as `env`; its temporary evaluation cache
-is discarded before final runtime winners are built.
-
+<!-- lclang-doc-exec -->
 ```python
+import asyncio
 from pathlib import Path
 
 from lclang.config import load_config
@@ -290,136 +196,76 @@ async def address_for(environment: str) -> str:
         result = await frame.get("address")
         assert isinstance(result, str)
         return result
+
+
+assert asyncio.run(address_for("staging")) == "catalog.staging:8443"
+```
+<!-- /lclang-doc-case -->
+
+The file names the service and port. Python supplies `staging`, so `host`
+becomes `catalog.staging` and `address` appends `:8443`. The Frame closes
+before `address_for` returns. To split a file while preserving where each
+definition came from, see [configuration composition](https://gokurakujoudo.github.io/lclang/tutorials/17-configuration-composition.html).
+
+### Expression language
+
+```lcl
+profile?.display_name ?? "anonymous"
+{name=profile.name, active=true}.name
+[item * 2 for item in values if item > 0]
+f"{service}: {port}"
+(left, right=10) -> left + right
+try primary() except ServiceError: fallback()
 ```
 
-Loading is asynchronous, UTF-8, bounded by configurable limits, cycle-aware,
-and concurrency-sharing. It performs no globbing or network access. Only
-dynamic file-target f-strings evaluate during composition.
-
-`NEED_OVERRIDE` requires an actual replacement definition, while
-`RUNTIME_OVERRIDE` also accepts runtime inputs. Both fail lazily when unfilled.
-`Module.mixin()` composes replacement definitions into a new immutable Module;
-`Frame.mixin()` supplies host values. The
-[configuration composition tutorial](https://gokurakujoudo.github.io/lclang/tutorials/17-configuration-composition.html)
-explains precedence, isolation, overrides, and common mistakes.
-
-For readable configuration, keep definitions from one scope on consecutive
-rows, separate functional or scope groups with a blank line, and describe rows
-or groups with `#` comments. Qualified leaves infer their prefixes, so explicit
-`FRAME_PROXY` declarations remain supported but are not recommended for an
-ordinary file layout.
+See the [language specification](https://gokurakujoudo.github.io/lclang/reference/language.html)
+for precedence, closures, immutable records and control expressions.
 
 ### Static analysis and editor support
 
-For type checking before evaluation, start with
-[`analyze_expression()`](https://gokurakujoudo.github.io/lclang/reference/analysis.html). It accepts a
-[frozen host type catalog](https://gokurakujoudo.github.io/lclang/reference/host-types.html) and reports
-inferred types at the original source locations.
-On both expression and configuration results, editors can
-[request completions and signatures](https://gokurakujoudo.github.io/lclang/reference/analysis.html#complete-an-unfinished-call)
-even when the call is incomplete.
-Register a Python function with `TypeEnvironment.define_function()` to
-include [help from its rST docstring](https://gokurakujoudo.github.io/lclang/reference/host-types.html#read-help-from-a-python-docstring)
-in the signature.
-For a configuration draft, use
-[`analyze_config()`](https://gokurakujoudo.github.io/lclang/reference/configuration.html#check-field-types-before-loading)
-with a `ConfigSchema` to check the final value of each field. Supply
-[`ConfigSources`](https://gokurakujoudo.github.io/lclang/reference/configuration.html#analyze-a-set-of-source-files)
-to include unsaved revisions of other files. For paths that depend on business
-data, [select a target](https://gokurakujoudo.github.io/lclang/reference/configuration.html#select-a-dynamic-target)
-for each import or include.
-
-The [configuration editor example](https://gokurakujoudo.github.io/lclang/reference/analysis.html#connect-a-configuration-editor)
-shows how to inspect an unfinished call. To
-[follow a definition across files](https://gokurakujoudo.github.io/lclang/reference/configuration.html#follow-a-definition-across-files),
-use the document ID of the occurrence under the cursor. The example imports
-one file twice and traces each reference back to its own definition.
+The [editor example](https://gokurakujoudo.github.io/lclang/reference/analysis.html#connect-a-configuration-editor)
+shows how to check unfinished calls, offer completions and
+[follow a definition across files](https://gokurakujoudo.github.io/lclang/reference/configuration.html#follow-a-definition-across-files)
+without executing the configuration.
 
 ### Dependency analysis and runtime inspection
 
-Use the dependency graph to plan evaluation and the trace to inspect a run.
-
-- Static analysis classifies eager, conditional, and deferred references.
-- Module and Frame graphs support filtered queries and deterministic
-  topological ordering.
-- Runtime tracing records the names actually selected during evaluation.
-- Dependency snapshots reconcile static possibilities with observed work.
-- `frame.get_definition(name)` returns selected syntax without evaluating it.
-- `frame.inspect_variable(name)` builds a detached tree of owners, lookup paths,
-  cache states, values, failures, and dependency descendants.
-
-```python
-tree = frame.inspect_variable("total")
-print("\n".join(tree.to_lines()))
-```
-
-Syntax, name, evaluation, circular-dependency, closed-Frame, and configuration
-failures use specific `LclError` subclasses. Source-aware errors retain the
-complete loading and evaluation stacks, source excerpts, and snapshots of values
-already read. The multiline English display preserves original causes and
-tracebacks without performing another evaluation. Exact-name masks protect
-expressions and captured values, including masked function arguments.
-
-For execution details, use `use_verbose(logger, enabled=verbose)` from
-`lclang.logger`. It sends readable DEBUG records through the application's
-standard-library or lclang logger. Failure identifiers connect the first observed
-failure, later cached returns and the complete exception diagnostic. See the
-[logging reference](https://gokurakujoudo.github.io/lclang/reference/logger.html#verbose-execution-diagnostics).
-
-Text diagnostics share dependency-tree connectors and inline error reasons.
-Verbose records display `TRACE` with a compact prefix while retaining DEBUG
-severity. CLI `eval_lcl -o TREE` shows actual dependencies; `parse_lcl` shows
-static inspection unless `-o EVAL` is selected. `LclExceptionFormatter` provides
-the same exception trees to application loggers, with compact or full Python
-tracebacks. See [text diagnostics](https://gokurakujoudo.github.io/lclang/reference/text-display.html).
-
-Python callables show their implementation location when available. Applications
-can install explicit uncaught-error hooks through `lclang.logger` to retain user
-Python frames alongside the LCL diagnostic tree.
+`frame.inspect_variable(name)` shows the selected definition, owner, inputs
+and cached result without running the expression. `frame.dependency_snapshot(name)`
+compares possible dependencies with the names the calculation actually read.
+See [errors and inspection](https://gokurakujoudo.github.io/lclang/tutorials/07-errors-and-inspection.html)
+for a failed calculation and its source excerpt.
 
 ### Async-first evaluation
 
-Frame inputs, host callables, call results, iterators, and context-manager
-protocols may be synchronous or asynchronous. lclang awaits them when needed
-and keeps cancellation isolated between the owner of a calculation and other
-tasks waiting for it.
-
-Task-local evaluation limits can bound work. Circular lookups produce a named
-dependency path. Frame closing finalizes owned resources deterministically.
-These properties let the same policy work naturally in an async service without
-making simple synchronous scripts cumbersome.
+An expression can call synchronous and asynchronous Python functions.
+The [async integration tutorial](https://gokurakujoudo.github.io/lclang/tutorials/05-async-python-integration.html)
+shows how the Frame waits for results and closes resources.
 
 ### Reviewed standard namespaces
 
 Use [`get_standard_types()`](https://gokurakujoudo.github.io/lclang/reference/utilities.html#standard-type-declarations)
-to inspect builtin signatures and extend the default type catalog with host names.
-
-Canonical Frames include familiar pure builtins plus small, read-only
-namespaces assembled from reviewed manifests:
-
-- `iter.collect` and `iter.first` consume sync or async iterables.
-- `text.join` and `text.lines` provide deterministic text operations.
-- `data.lookup` and `data.merge` work with immutable mapping snapshots.
-- `json.encode` and `json.decode` provide strict JSON conversion.
-- `parse_ymd` and `to_ymd` convert dates to and from strict `YYYYMMDD` strings.
-- `recursive` builds eager fixed-point functions for recursive LCL programs.
-- `SnowflakeGenerator` creates a reusable ID generator with an assigned worker ID.
-- `env.NAME` reads a live process environment value, with scoped overrides and
-  `env.get(name, default)` for arbitrary names.
-
-`SnowflakeGenerator.next_id()` reads the wall clock and advances its instance's
-sequence. Apart from this stateful utility and the explicit read-only `env`
-utility, the helpers provide no ambient
-filesystem, process, network, dynamic import, reflection, or mutation
-capability.
+to inspect the builtin functions and namespaces for text, dates, JSON and
+collections. Applications can also use [Python utilities](https://gokurakujoudo.github.io/lclang/tutorials/16-python-utilities.html)
+independently of the language engine.
 
 ### Command-line applications
 
-Run `python -m lclang.cli check_lcl --expression "40 + 2"` or
-`python -m lclang.cli check_lcl --config jobs.lclcfg` to check source
-without evaluating it. The checker reports definite errors on stderr and
-returns status `1`. It reads only the named file and treats missing host
-names as warnings.
+Check an expression or a single file without evaluating it.
+
+```console
+python -m lclang.cli check_lcl --expression "40 + 2"
+python -m lclang.cli check_lcl --config settings.lclcfg
+```
+
+The first command prints nothing. The second warns about `environment`
+on line 5 because Python supplies it when the application runs. Both exit
+with status `0` and leave the file unchanged.
+
+The checker returns `0` for a clean check or warnings alone, `1` for
+syntax or type errors, and `2` for input or usage errors. It writes
+diagnostics to stderr. It reads only the named file, so missing host
+declarations and unresolved imports can produce warnings.
 
 `lclang.cli` combines typed async commands, nested groups, configuration and
 overrides, structured help, process-scoped queue logging and explicit dry-run policy.
@@ -429,183 +275,59 @@ command's configuration and workflow tasks.
 See the [CLI reference](https://gokurakujoudo.github.io/lclang/reference/cli.html)
 and [CLI tutorial](https://gokurakujoudo.github.io/lclang/tutorials/09-command-line-applications.html).
 
-Standalone applications use `LoggerHandlerConfig`, `use_logger_handler` and
-`use_logger` from `lclang.logger`, which also exports `Logger`, runtime, resolved
-configuration and metric types. `await resolve_logger_config(frame)` extracts
-`logger.*` from a Frame loaded from `.lclcfg`, without requiring CLI.
-Logger methods accept `compact=True` for task boundaries that omit the logger
-name and caller location from the default layout; ordinary calls retain both.
-Log lines default to server local time with a numeric offset; set
-`logger.timezone` to `"utc"` for UTC timestamps ending in `Z`.
-One background writer handles stderr and named
-file sinks, with independent UTC time/size rotation and permanent segment paths.
-`logger.file.default` supplies missing sink fields; explicit enabled settings
-win over template overrides. CLI and Workflow share these keys through LCL and
-`-o`. Scope exit drains output and restores stdlib logging configuration.
-See the [logger reference](https://gokurakujoudo.github.io/lclang/reference/logger.html).
-
-`read_text_file(fp, encoding="utf-8")` reads a complete text file and closes it
-on success or failure. It is available as an LCL builtin and a Python utility;
-see the [text file reference](https://gokurakujoudo.github.io/lclang/reference/utilities.html#reading-text-files).
-
-`env`, `safe_repr`, and `SnowflakeGenerator` are available from `lclang.utils`; the
-[Python utilities tutorial](https://gokurakujoudo.github.io/lclang/tutorials/16-python-utilities.html)
-shows these APIs without requiring CLI or LCL evaluation.
+[Application logging](https://gokurakujoudo.github.io/lclang/tutorials/18-application-logging.html)
+covers sink configuration, verbose traces and exception formatting.
 
 ### Tree workflows and status
 
-Dataclass fields supply CLI help and override paths from annotations, defaults
-and `metadata["help"]`. `flatten_to_dict` prepares dotted presets while preserving
-leaf references and the existing Frame rules for objects and scoped paths.
-
-Explicit `ValueBox` and `CallableBox` wrappers let typed projections represent
-optional values, collections and callbacks without runtime dependencies. Only
-declared workflow bindings box inputs and unbox outputs; ordinary objects keep
-their contents and identity. See the [type guide](https://gokurakujoudo.github.io/lclang/reference/workflow-types.html)
-and [mapping guide](https://gokurakujoudo.github.io/lclang/reference/workflow-mappings.html).
-
-`lclang.workflow` defines a validated tree of typed async actions. Plain
-recursive dataclass mappings connect named `TaskVar` values and typed field
-projections to arguments and explicitly
-publish outputs. A typed variable's `.quote` can also supply an entire dataclass
-mapping, with scope record conversion and publication. Each node can own async
-context tasks for local resources or
-exception handling, followed by ordered child tasks. Execution is parent-first,
-depth-first against one shared Frame; inherited task Frames confine context outputs
-to the owning subtree,
-while mapped action outputs can feed later nodes.
-Variables support fixed defaults or lazy synchronous/asynchronous factories,
-shared once per execution and visible to both mappings and LCL expressions.
-`TaskContext.log_event()` records selected business fields with explicit masking
-as aligned multiline messages headed by the complete task log path. Nested
-workflow logs retain parent call names while business task IDs remain local. Public
-`make_repr_lines` and `make_multi_log_lines` helpers offer the same protected
-formatting for application records. `lclang.utils.invoke()` calls sync or async
-callbacks once and resolves their results without background work.
-An action can call `context.skip_children()` to omit its child subtree without
-creating status records, while retaining its own output and resource cleanup.
-Actions can use [`async with workflow.execute_in_task(...)`](https://gokurakujoudo.github.io/lclang/reference/workflow-calls.html)
-for dynamic batches, with explicit inputs, isolated Frames, native outputs and
-detached child status. The child Frame stays available until the call scope exits.
-`define_workflow(..., lcl_mixin={...})` supplies host values and callables to
-configuration expressions and tasks, and becomes host defaults in CLI commands.
-
-The fixed tree, scope, cleanup, and status rules provide a strong format. Inside
-it, actions remain ordinary async Python and can use application-specific
-services or detailed status steps. `workflow.to_lines()` renders the static tree
-and field flows. `workflow.to_cli()` infers external parameters, help, and
-masking, with required/optional inputs and static defaults grouped by scope.
-`lclang.cli.scan_commands()` discovers commands in a package.
-
-Execution records nested task and step outcomes, including visible covered
-failures, skipped branches, and error origins. Each action has a `<task ID>$action`
-status node that contains its steps and dynamic calls. Contexts unwind in reverse order,
-and the result retains the final status tree plus every successful action's
-materialized arguments and outputs. CLI workflows log start, traceback-bearing
-error, and finalized completion records using dot-connected task branches and
-callback-only action/entry/exit durations. Status-driven unwinding produces a
-single-line warning; real context handling and cleanup failures keep their diagnostics.
-Default lifecycle prefixes omit framework locations, while events retain application callers;
-`__task_id_branch__` exposes the owning branch inside task Frames. Verbose runs
-add aligned typed argument/output mappings. The final status tree is one
-severity-aware multi-line record. Its root title starts with `WORKFLOW: `.
-After command cleanup the CLI logs the root status and command exit code
-in one INFO line.
+A [workflow](https://gokurakujoudo.github.io/lclang/reference/workflow.html)
+runs typed actions in a tree. Each action can publish results for later steps
+or [call another workflow](https://gokurakujoudo.github.io/lclang/reference/workflow-calls.html).
+The [settlement example](https://gokurakujoudo.github.io/lclang/tutorials/15-energy-settlement-workflow.html)
+shows how to turn a workflow into a command and inspect its final task status.
 
 ### Business-day calendars
 
-`lclang.utils.calendar` provides an async-first, three-state calendar algebra.
-Every date is a business day, holiday, or undefined; undefined means that the
-calendar has no opinion and enables meaningful composition.
-
-Calendars support union, intersection, subtraction, ordered fallback, reversal,
-business-only and holiday-only filters, bounded date movement, immutable date
-mappings, built-in weekday and period-boundary calendars, strict JSON loading,
-concurrent named-calendar caching, and dependency-aware retirement. Canonical
-Frames expose the reviewed factories and singletons through the `calendars`
-namespace.
-
-The calendar layer works as a Python utility in its own right and also gives LCL
-configuration a precise vocabulary for settlement dates, processing windows,
-and scheduling policy.
-
-## Choose the integration for your policy
-
-| Need | Preferred API | Ownership model |
-| --- | --- | --- |
-| One or more named expressions | `define_module()` and `async with define_frame()` | reuse the Module; close each Frame |
-| One unnamed expression in an existing context | `await frame.evaluate(source)` | Frame supplies lookup; caller owns the uncached result |
-| Definitions from a config file | `load_config()` and `config.to_frame()` | reuse the Config; close each Frame |
-| Many runs with the same policy | `FrameFactory` or `Config.frame_factory()` | each created Frame is caller-owned |
-| A typed multi-step operation | `define_workflow()` then `await workflow.execute()` | caller owns the shared execution Frame |
-| Print a complete expression | `parse_expression()`, then `to_source()` | keep the strict syntax tree |
-| Identify possible input dependencies | `analyze_dependencies(parse_expression(text))` | inspect names without running the expression |
-| Check types before evaluation | [`analyze_expression()`](https://gokurakujoudo.github.io/lclang/reference/analysis.html) or [`analyze_config()`](https://gokurakujoudo.github.io/lclang/reference/configuration.html#check-field-types-before-loading) | pass text or the matching editor result and reuse a frozen type snapshot |
-| Inspect unfinished syntax | `parse_expression_tolerant()` or `parse_config_tolerant()` | use positions from that revision and reparse finished text for execution |
-
-For optional lookup, `await frame.get(name, fallback=value)` returns the
-fallback only when the name is absent from the complete Frame hierarchy. It
-does not hide a definition that exists but fails, and it does not cache the
-fallback.
+[Calendars](https://gokurakujoudo.github.io/lclang/reference/calendar.html)
+classify each date as a business day, a holiday or undefined. Combine a
+weekday rule with a holiday list to calculate a settlement date.
 
 ## When lclang fits
 
-Choose lclang when configuration has meaningful relationships and benefits from
-lazy evaluation, per-run context, source-aware diagnostics, or dependency
-evidence. It is a strong fit when rules should be reusable and inspectable but
-host applications must retain control over inputs and capabilities.
-
-Prefer JSON, TOML, YAML, or plain Python data when the input is already static
-and has no useful derived relationships. Prefer ordinary Python when the logic
-is fundamentally application behavior, needs unrestricted object access, or is
-clearer as a normal function than as configuration policy.
+Use lclang when several settings depend on each other and you need to explain
+how a particular run produced a value. For fixed data, a JSON or TOML file may
+be enough. Keep application actions such as sending an invoice in Python.
 
 ## Practical integration rules
 
-1. Parse definitions once and reuse the resulting Module.
-2. Create one Frame per independent request, command, tenant, or run.
-3. Pass narrow values and purpose-built callables, not broad service objects.
-4. Request only the output names the application needs.
-5. Treat cached values as snapshots and recalculate explicitly.
-6. Use caller-owned Frames as async context managers.
-7. Convert loaded configuration with `config.to_frame()` and use the same
-   Frame lookup and lifecycle as definitions written in Python.
-8. Catch `LclError` at the application boundary and preserve its diagnostic
-   context.
+1. Reuse Modules and create a Frame per request, command or job.
+2. Supply only the inputs and callbacks the rules need.
+3. Use `async with` for Frames you own.
+4. For optional names, `await frame.get(name, fallback=value)` returns the
+   fallback only if the name is absent throughout the Frame hierarchy.
+5. Catch `LclError` at the application boundary and retain its diagnostic
+   context. If execution and cleanup both fail, [inspect both errors](https://gokurakujoudo.github.io/lclang/reference/exceptions.html#expression-and-finalizer-failure).
 
 ## Production characteristics
 
-- Stable 1.x release line, with migration notes for minor releases.
-- Pure Python for Python 3.14 and newer.
-- Fully typed and ships a `py.typed` marker.
-- No third-party runtime dependencies.
-- Python utilities for awaiting, masks, defaults, scoped proxy markers and dates
-  are available from `lclang.utils` without loading the language engine.
-- Custom lexer, parser, immutable AST, and async interpreter.
-- No Python `eval`, `exec`, AST compilation, Java, or generated parser runtime.
-- 100% branch coverage enforced by the project quality gate.
-- Black formatting and strict mypy/Pyright checks, with shared Pylance editor settings.
-- Parser differential and property tests, concurrency and dependency stress
-  tests, lifecycle leak checks, and executable documentation.
-- Source integration smoke and default full stress tests.
+The stable 1.x package ships type information (`py.typed`). Its pure Python
+lexer, parser and interpreter execute LCL without Python `eval` or `exec`.
+The [development guide](https://gokurakujoudo.github.io/lclang/development/index.html)
+covers strict typing, executable documentation, concurrency tests and the
+100% branch coverage requirement.
+
+For upgrades from 1.0.16, follow the [1.1.0 migration steps](https://github.com/gokurakujoudo/lclang/blob/main/CHANGELOG.md#upgrade-from-1016)
+for imports, error handling and logging changes.
 
 ## Trust and security
 
-lclang is a trusted configuration language, not a hostile-code sandbox.
-`env` reads the process environment; `read_text_file` and explicitly configured
-calendar loaders read files. Host-provided objects and callables retain their ordinary Python
-capabilities. Developer command discovery imports the application's trusted
-Python modules. These choices determine the authority available during use.
-
-Treat LCL source, `.lclcfg` files, host objects, and host callables as trusted
-application configuration. Keep the Python boundary narrow and use loading and
-evaluation limits where bounded work matters.
+lclang provides no sandbox for hostile input. `env` reads the process
+environment. `read_text_file` and configured calendar loaders read files.
+Host objects and functions keep their Python capabilities, and command
+discovery imports trusted Python modules. Review the configuration, the inputs
+you expose and the permissions of the process that runs it.
 
 ## Requirements and license
 
-- Python 3.14 or newer
-- No third-party runtime dependencies
-- MIT license
-
-See the [error reference](https://gokurakujoudo.github.io/lclang/reference/errors.html) for the complete builtin code
-directory and executable examples of common failures.
+Python 3.14 or newer, no third-party runtime dependencies.
+[MIT license](https://github.com/gokurakujoudo/lclang/blob/main/LICENSE).
