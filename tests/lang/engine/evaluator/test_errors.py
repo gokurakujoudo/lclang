@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from lclang.error import LclEvaluationError
+from lclang.error import LclErrorGroup, LclEvaluationError
 from lclang.lang.ast import LclAstNode, LclConstant, LclExceptHandler
 from lclang.lang.common.source_location import UNKNOWN_SPAN
 from lclang.lang.engine.evaluator.ast_interpreter import interpret_expression
@@ -193,6 +193,78 @@ async def test_cancellation_is_not_caught_but_finally_runs() -> None:
     with pytest.raises(asyncio.CancelledError):
         await interpret_expression(parse_expression(source), {"cancel": cancel, "cleanup": cleanup})
     assert events == ["cleanup"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("handler", ["except: 42", "except matcher(): 42"])
+@pytest.mark.parametrize(
+    "signal",
+    [
+        StopAsyncIteration("done"),
+        ExceptionGroup("mixed", [StopAsyncIteration(), ValueError("failed")]),
+        ExceptionGroup("nested", [ValueError(), ExceptionGroup("end", [StopIteration()])]),
+        asyncio.CancelledError("cancel"),
+    ],
+)
+async def test_control_bypasses_handler_dispatch_but_runs_finally(
+    handler: str, signal: BaseException
+) -> None:
+    """Control groups reach the caller intact without even evaluating a typed matcher."""
+    events: list[str] = []
+
+    def fail() -> None:
+        raise signal
+
+    def matcher() -> type[BaseException]:
+        events.append("matched")
+        return BaseException
+
+    values = {"fail": fail, "matcher": matcher, "cleanup": lambda: events.append("cleanup")}
+    source = f"try: fail() {handler} finally: cleanup()"
+    with pytest.raises(type(signal)) as caught:
+        await interpret_expression(parse_expression(source), values)
+    assert caught.value is signal
+    assert events == ["cleanup"]
+
+
+@pytest.mark.asyncio
+async def test_lone_stop_iteration_crosses_a_python_coroutine_boundary() -> None:
+    """Python translates an escaping StopIteration and keeps the signal as the cause."""
+    signal = StopIteration("done")
+
+    def fail() -> None:
+        raise signal
+
+    recovered = await interpret_expression(
+        parse_expression("try: fail() except RuntimeError as error: error"),
+        {"fail": fail, "RuntimeError": RuntimeError},
+    )
+    assert isinstance(recovered, LclEvaluationError)
+    assert isinstance(recovered.__cause__, RuntimeError)
+    assert recovered.__cause__.__cause__ is signal
+
+
+@pytest.mark.asyncio
+async def test_body_and_finalizer_failures_retain_their_order() -> None:
+    """The group retains both native causes with the body first."""
+    body, cleanup = ValueError("body"), OSError("cleanup")
+    node = parse_expression("try: raise(body) finally: raise(cleanup)")
+    with pytest.raises(LclErrorGroup) as caught:
+        await interpret_expression(node, {"body": body, "cleanup": cleanup})
+    assert caught.value.code == "LCL136963"
+    assert [error.__cause__ for error in caught.value.exceptions] == [body, cleanup]
+
+
+@pytest.mark.asyncio
+async def test_cleanup_failure_remains_attached_to_iterator_termination() -> None:
+    """A failing finalizer cannot replace the pending iteration signal."""
+    signal, cleanup = StopAsyncIteration(), OSError("cleanup")
+    node = parse_expression("try: raise(signal) except: 42 finally: raise(cleanup)")
+    with pytest.raises(StopAsyncIteration) as caught:
+        await interpret_expression(node, {"signal": signal, "cleanup": cleanup})
+    assert caught.value is signal
+    assert isinstance(signal.__cause__, LclEvaluationError)
+    assert signal.__cause__.__cause__ is cleanup
 
 
 @pytest.mark.asyncio
