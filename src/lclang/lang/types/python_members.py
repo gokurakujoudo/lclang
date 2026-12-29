@@ -179,10 +179,9 @@ def read_method(
         value = cast(Any, value).__func__
     function = cast(Callable[..., object], value)
     if expose_class and kind == "method" and not operator:
-        return make_instance_method(
-            name, read_function(reader, function, owner=cls, mode="unbound")
-        )
-    method = read_function(
+        method, summary = read_function(reader, function, owner=cls, mode="unbound")
+        return make_instance_method(name, method, summary)
+    method, summary = read_function(
         reader, function, owner=cls, mode="plain" if kind == "staticmethod" else "bound"
     )
-    return MemberSpec(name, method, kind="operator" if operator else kind)
+    return MemberSpec(name, method, kind="operator" if operator else kind, description=summary)

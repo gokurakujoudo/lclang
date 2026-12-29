@@ -103,15 +103,18 @@ def bind_instance_signature(signature: CallableSignature) -> CallableSignature:
     )
 
 
-def make_instance_method(name: str, unbound: TypeDescriptor) -> MemberSpec:
+def make_instance_method(name: str, unbound: TypeDescriptor, description: str) -> MemberSpec:
     """Derive the bound signature from each complete Python overload.
 
     :param name: Public method name.
     :param unbound: Full callable descriptor, or unknown if inspection failed.
+    :param description: Summary from the Python method.
     :returns: A bound member retaining its original signature for class access.
     """
     signatures = tuple(bind_instance_signature(s) for s in unbound.signatures)
-    member = MemberSpec(name, replace(unbound, signatures=signatures), kind="method")
+    member = MemberSpec(
+        name, replace(unbound, signatures=signatures), kind="method", description=description
+    )
     object.__setattr__(member, "_unbound", unbound)
     return member
 

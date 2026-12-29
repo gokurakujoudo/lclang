@@ -316,6 +316,9 @@ inferred types at the original source locations.
 On both expression and configuration results, editors can
 [request completions and signatures](docs/reference/analysis.md#complete-an-unfinished-call)
 even when the call is incomplete.
+Register a Python function with `TypeEnvironment.define_function()` to
+include [help from its rST docstring](docs/reference/host-types.md#read-help-from-a-python-docstring)
+in the signature.
 For a configuration draft, use
 [`analyze_config()`](docs/reference/configuration.md#check-field-types-before-loading)
 with a `ConfigSchema` to check the final value of each field. Supply

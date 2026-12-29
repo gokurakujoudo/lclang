@@ -13,6 +13,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
 
 - Python annotation import for trusted functions, classes, namespaces and
   enums, with explicit member and signature overrides.
+- Function, parameter and return descriptions from Python rST docstrings
+  in signature help and exported type metadata.
 - Manual host type declarations, overloads, operators and immutable type snapshots
   in `lclang.lang.types`.
 - Static expression analysis in `lclang.lang.analysis` with source queries,

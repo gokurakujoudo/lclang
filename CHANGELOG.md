@@ -4,6 +4,11 @@
 
 ### Configuration editing
 
+- Python host functions now supply signature help from their docstrings.
+  Editors and exported metadata include the opening prose, `:param name:`
+  fields and `:return:` or `:returns:` text. Review this text before sharing
+  a catalog, or supply explicit signatures to control what readers see.
+
 - `ConfigSchema.define_field()` now checks the type names `"int"`, `"str"`,
   `"bool"`, `"float"` and `"bytes"`. Other unresolved field references raise
   `LCL881251`. Pass a resolved Python type or an explicit unknown descriptor
