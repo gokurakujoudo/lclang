@@ -14,19 +14,20 @@ from lclang.config.analysis.declaration_index import (
 from lclang.config.analysis.expanded_declarations import (
     ExpandedBinding,
     Expansion,
-    iter_bindings,
+    iter_expansion,
     join_path,
 )
 from lclang.config.analysis.import_graph import ImportGraph
 from lclang.config.analysis.namespace_checking import check_namespaces
+from lclang.config.analysis.target_references import index_targets
 from lclang.config.config_document import ConfigDefinition, ConfigImport
 from lclang.lang.analysis.fragment_scopes import visit_fragments
 from lclang.lang.analysis.scope_resolution import ScopeResolver
-from lclang.lang.analysis.symbols import Symbol
+from lclang.lang.analysis.symbols import Symbol, SymbolIndex
 from lclang.lang.ast import LclAstNode
 from lclang.lang.common.source_location import SourceSpan
 from lclang.lang.engine.parser.tolerant_parse_result import get_source_tokens
-from lclang.lang.types import TypeSnapshot
+from lclang.lang.types import TypeDeclaration, TypeSnapshot
 
 
 def create_resolvers(
@@ -105,14 +106,16 @@ def index_expansion(
     scopes: list[Expansion],
     environment: TypeSnapshot | None,
     standard_types: TypeSnapshot | None,
-) -> DeclarationIndex:
+    declarations: dict[str, TypeDeclaration],
+) -> tuple[DeclarationIndex, SymbolIndex | None]:
     """Index ordered definitions before binding any name uses in their physical files.
 
     :param graph: Directive outcomes and syntax snapshots.
     :param scopes: Namespace ownership by document ID.
     :param environment: Host types visible to each independent file.
     :param standard_types: Optional standard scope.
-    :returns: Shared identities, complete declaration history and final winners.
+    :param declarations: Nominal type metadata for members reached through aliases.
+    :returns: Declaration history and optional position-sensitive path references.
     """
     resolvers = create_resolvers(graph, environment, standard_types)
     root = resolvers[0]
@@ -121,7 +124,8 @@ def index_expansion(
     bindings: dict[str, Symbol] = {}
     aliases: dict[str, Symbol] = {}
     expressions: list[tuple[int, LclAstNode]] = []
-    entries = tuple(iter_bindings(graph, scopes))
+    sequence = tuple(iter_expansion(graph, scopes))
+    entries = tuple(item for item in sequence if isinstance(item, ExpandedBinding))
     history: list[Symbol] = []
     for entry in entries:
         owner = entry.expansion.document.document_id
@@ -149,6 +153,7 @@ def index_expansion(
             history.append(bindings[name])
     for name, alias in aliases.items():
         bindings.setdefault(name, alias)
+    external = root.bindings.copy()
     root.select_bindings(bindings)
     check_namespaces(root, scopes, entries, history, graph)
     locals_by_scope = collect_roots(entries, scopes, root)
@@ -166,11 +171,15 @@ def index_expansion(
                 outer=aliases_by_document[owner],
             )
         )
+    targets = index_targets(sequence, history, scopes, resolvers, external, declarations)
     index = root.freeze(tuple(node for _, node in expressions))
-    return DeclarationIndex(
-        index,
-        tuple(sites),
-        MappingProxyType(effective),
-        MappingProxyType(iterations),
-        aliases_by_document,
+    return (
+        DeclarationIndex(
+            index,
+            tuple(sites),
+            MappingProxyType(effective),
+            MappingProxyType(iterations),
+            aliases_by_document,
+        ),
+        targets,
     )

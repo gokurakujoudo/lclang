@@ -26,6 +26,9 @@
 - `ConfigSources.map_target()` lets the host select a dynamic target for
   each occurrence. Editing the document or a parent and updating its
   revision leaves the old selection inactive.
+- Follow definitions and references inside complete `using` and `import`
+  paths, including optional paths. Each path sees the definitions in
+  scope at that directive, even if a later line overrides them.
 
 ### Expression editing
 

@@ -1,13 +1,14 @@
 """Collect configuration bindings in the order produced by source introductions.
 
-Defines ``Expansion``, ``ExpandedBinding``, ``join_path``, ``get_expansions``,
-``iter_bindings`` and ``iter_local_bindings``.
+Defines ``Expansion``, ``ExpandedBinding``, ``DirectiveSite``, ``join_path``,
+``get_expansions``, ``iter_expansion`` and ``iter_local_entries``.
 """
 
 from collections.abc import Iterator
 from dataclasses import dataclass
 
 from lclang.config.analysis.import_graph import ImportGraph
+from lclang.config.analysis.import_resolution import ImportResolution
 from lclang.config.config_document import ConfigDefinition, ConfigImport, ConfigUsing
 from lclang.config.tolerant_parser import ConfigFragment, get_config_document, get_config_fragments
 from lclang.lang.analysis.analysis_document import AnalysisDocument
@@ -25,6 +26,20 @@ class Expansion:
     document: AnalysisDocument
     prefix: str
     scope_id: int
+
+
+@dataclass(frozen=True, slots=True)
+class DirectiveSite:
+    """Mark the point before a directive introduces its alias or child.
+
+    :param expansion: Occurrence of the document containing this directive.
+    :param declaration: Complete syntax, including the original path expression.
+    :param edge: Selection made by the host for this occurrence.
+    """
+
+    expansion: Expansion
+    declaration: ConfigImport | ConfigUsing
+    edge: ImportResolution
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,14 +91,14 @@ def get_expansions(graph: ImportGraph) -> list[Expansion]:
     return scopes
 
 
-def iter_local_bindings(
+def iter_local_entries(
     graph: ImportGraph, expansion: Expansion
-) -> Iterator[ExpandedBinding | int]:
+) -> Iterator[ExpandedBinding | DirectiveSite | int]:
     """Interleave complete declarations, fragments and child positions in original order.
 
     :param graph: Outcomes for each introduction.
     :param expansion: Current document and namespace.
-    :returns: Local binding or a document ID to visit before the next binding.
+    :returns: Local binding, directive or document ID to visit at this position.
     """
     owner = expansion.document
     syntax = owner.syntax
@@ -91,6 +106,7 @@ def iter_local_bindings(
     for item in sorted(items, key=lambda entry: entry.span.start.offset):
         if isinstance(item, (ConfigImport, ConfigUsing)):
             edge = graph.edges[owner.document_id, item.ordinal]
+            yield DirectiveSite(expansion, item, edge)
             if isinstance(item, ConfigImport) and edge.status in ("resolved", "unresolved"):
                 yield ExpandedBinding(expansion, item, item.alias)
             if edge.document_id is not None:
@@ -99,17 +115,19 @@ def iter_local_bindings(
             yield ExpandedBinding(expansion, item, item.name)
 
 
-def iter_bindings(graph: ImportGraph, scopes: list[Expansion]) -> Iterator[ExpandedBinding]:
+def iter_expansion(
+    graph: ImportGraph, scopes: list[Expansion]
+) -> Iterator[ExpandedBinding | DirectiveSite]:
     """Insert each source exactly at its directive without recursing on the Python stack.
 
     :param graph: Source graph and directive outcomes.
     :param scopes: Local qualification for the document instances.
-    :returns: Flattened binding history, preserving replacements and fragments.
+    :returns: Directives before their contributions, interleaved with all bindings.
     """
-    stack = list(reversed(tuple(iter_local_bindings(graph, scopes[0]))))
+    stack = list(reversed(tuple(iter_local_entries(graph, scopes[0]))))
     while stack:
         item = stack.pop()
         if isinstance(item, int):
-            stack.extend(reversed(tuple(iter_local_bindings(graph, scopes[item]))))
+            stack.extend(reversed(tuple(iter_local_entries(graph, scopes[item]))))
         else:
             yield item

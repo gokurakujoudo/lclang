@@ -466,6 +466,39 @@ uses the registered text and infers `int` for `rules.priority`. Neither pass
 evaluates `market` or reads the target from disk. The Python host reads both
 files in this example.
 
+You can follow a name inside a complete path expression before you select
+a file. For example, consider two definitions of `market`.
+
+```lclcfg
+market: "US"
+import f"{__dir__}/{market}.lclcfg" as rules
+market: "UK"
+report_market: market
+```
+
+In the path, `find_definition_at()` points to line 1. In `report_market`
+it points to line 3. Calling `find_references_of()` on either definition
+returns just its own use. Mapping the import to a file leaves both
+answers unchanged.
+
+Each `using`, `using?`, `import` or `import?` path sees the definitions
+already expanded in its scope. An included file shares that scope.
+A named import starts a fresh scope for paths inside the imported file.
+If the host declares a qualified name such as `cfg.market`, a path can
+refer to it before any file defines `cfg`. The implicit prefix `cfg`
+has uses but no source location. A later declaration of `cfg.market`
+leaves the earlier path linked to the host.
+
+For a simple alias such as `kind: calendars.DayType`, the analyzer
+follows the names and attributes visible at the directive to identify
+`kind.BusinessDay`. A later assignment to `kind` cannot change that
+member. A `RUNTIME_OVERRIDE` placeholder uses the host declaration when
+one is available. A `NEED_OVERRIDE` placeholder still needs a replacement.
+
+If an earlier unresolved file could replace the selected definition,
+the path reference stays unbound. A name supplied only at load time also
+has no jump destination and triggers no unknown-name diagnostic in a path.
+
 Use the same catalog path for `map_target()` and `define_source()`.
 An unregistered target remains unresolved. An empty document counts as
 present. Pass `None` to confirm that this direct target is missing, or call

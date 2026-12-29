@@ -13,6 +13,7 @@ from lclang.config.analysis.expanded_declarations import get_expansions, join_pa
 from lclang.config.analysis.expansion_index import index_expansion
 from lclang.config.analysis.import_graph import ImportGraph
 from lclang.config.analysis.pending_imports import PendingImports
+from lclang.config.analysis.target_references import resolve_target_members
 from lclang.config.document_parser import normalize_source_path
 from lclang.config.loading_limit import ConfigLoadLimits
 from lclang.config.tolerant_parser import (
@@ -168,12 +169,15 @@ def analyze_config(
     standard = get_standard_catalog() if policy.include_standard_types else None
     graph = ImportGraph(syntax, catalog, limits or ConfigLoadLimits())
     scopes = get_expansions(graph)
-    index = index_expansion(graph, scopes, environment, standard)
-    state = InferenceState(index.scope, collect_declarations(standard, environment), policy)
+    declarations = collect_declarations(standard, environment)
+    index, targets = index_expansion(graph, scopes, environment, standard, declarations)
+    state = InferenceState(index.scope, declarations, policy)
     state.diagnostics.extend(graph.diagnostics)
     imports = tuple(graph.edges.values())
     pending = PendingImports(graph, scopes)
     pending.defer_accesses(state)
+    if targets is not None:
+        resolve_target_members(state, targets)
     infer_definitions(index, state, schema)
     for scope in scopes:
         state.document_id = scope.document.document_id
