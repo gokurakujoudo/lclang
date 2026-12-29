@@ -1,4 +1,7 @@
-"""Extract signature help from Python docstrings with read_function_help."""
+"""Extract signature help from Python docstrings.
+
+Defines ``read_function_help``.
+"""
 
 import re
 from inspect import cleandoc
