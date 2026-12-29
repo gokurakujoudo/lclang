@@ -352,6 +352,36 @@ Error in evaluating answer [LCL233311: unknown variable: lost]
 Supply the intended host binding, add its definition, or correct its spelling.
 Use a fallback only when absence is part of the application's contract.
 
+## Invalid field type
+
+The host sees `LCL881251` while registering a [field rule](configuration.md#type-names-in-field-rules)
+if the annotation contains a type name the schema cannot resolve.
+For a container, pass the Python annotation itself.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.config import ConfigSchema, analyze_config
+from lclang.error import LclValidationError
+
+schema = ConfigSchema()
+try:
+    schema.define_field("tasks.*.codes", "list[int]")
+except LclValidationError as error:
+    assert error.code == "LCL881251"
+else:
+    raise AssertionError("An annotation expression in a string must be rejected")
+
+assert schema.get_field("tasks.nav.codes") is None
+schema.define_field("tasks.*.codes", list[int])
+assert not analyze_config("tasks.nav.codes: [0, 1]", schema=schema).diagnostics
+issue, = analyze_config('tasks.nav.codes: [0, "1"]', schema=schema).diagnostics
+assert issue.code == "LCL341191"
+```
+
+The failed registration leaves the path available for another attempt.
+Once the rule is in place, `LCL341191` identifies a bad value in the
+author's configuration. The host can highlight the quoted `"1"`.
+
 ## Configuration read failure
 
 This static file exists, but the read operation fails. The example injects a
@@ -1371,7 +1401,7 @@ inspect common failures.
 | `LCL861392` | Core → Records → Records → Record attributes → Operation-specific failure → Implementation record attribute unavailable | A hidden implementation attribute was requested. | `LclRecord.__getattribute__` encounters this condition. | Supply the name or correct the lookup. | LclAttributeError |
 | `LCL861890` | Core → Records → Records → External operation → Native boundary failure → No further refinement | A native operation failed after entering this boundary. | A supplied value or implementation raises during `LclRecord`. | Inspect the native cause and the operation note. | LclAttributeError / LclErrorGroup (grouped failures) / LclValidationError |
 | `LCL881241` | Core → Static types → Declare host types → Input value → Conflicting values → type declaration conflict | Two declarations share one name. | Register the same variable twice in a `TypeEnvironment`. | Use a single declaration or combine overloads. | LclValidationError |
-| `LCL881251` | Core → Static types → Declare host types → Input value → Invalid spelling or format → invalid type descriptor | A declaration has invalid fields or refers to a missing or incompatible type. | Freeze an undeclared instance type or pass `"list[int]"` as a field annotation. | Register the missing declaration or supply a resolved type such as `list[int]`. | LclValidationError |
+| `LCL881251` | Core → Static types → Declare host types → Input value → Invalid spelling or format → invalid type descriptor | A declaration has invalid fields or refers to a missing or incompatible type. | Freeze a reference to an undeclared instance type. | Check the fields and register the matching declaration before freezing. | LclValidationError |
 | `LCL881271` | Core → Static types → Declare host types → Input value → Required structure → invalid signature | A callable has an invalid parameter list or lacks a signature. | Repeat a parameter name in a `CallableSignature`. | Give each parameter a unique name in call order. | LclValidationError |
 | `LCL882311` | Core → Static types → Query analysis documents → Name or attribute resolution → Document lookup → unknown document | A query refers to an unknown document instance. | Use document 1 for a standalone expression. | Choose an identifier from the analysis documents. | LclValidationError |
 
