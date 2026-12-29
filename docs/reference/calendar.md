@@ -82,6 +82,44 @@ and counts outside that range raise `LclValidationError`. A valid count can
 still span more than 100 calendar days, for example when you move forward
 80 weekdays. That raises `DateOperationOutOfScopeException`.
 
+The [weekend example](../tutorials/11-business-day-calendars.md#shift-one-date-in-python-and-lcl)
+compares direct shifts with mappings. To distinguish an invalid count
+from a date that lies too far away, check the exception type.
+
+<!-- lclang-doc-exec -->
+```python
+import asyncio
+from datetime import date
+
+from lclang.error import DateOperationOutOfScopeException, LclValidationError
+from lclang.utils.calendar import ALL_WEEKDAYS
+
+
+async def main() -> None:
+    start = date(2026, 12, 18)
+    for count in (True, -101, 101):
+        try:
+            await ALL_WEEKDAYS.shift_bd(start, count)
+        except LclValidationError:
+            continue
+        raise AssertionError("The offset should have failed validation")
+
+    try:
+        await ALL_WEEKDAYS.shift_bd(start, 80)
+    except DateOperationOutOfScopeException as error:
+        assert error.source_date == start
+        assert error.source_calendar is ALL_WEEKDAYS
+    else:
+        raise AssertionError("Eighty weekdays span more than 100 calendar days")
+
+
+asyncio.run(main())
+```
+
+Correct an invalid count before calling again. For a valid count that
+exceeds the calendar span, use the source date and calendar on the
+exception to identify which request needs a different scheduling rule.
+
 `map_this_or_next(calendar=None)`, `map_this_or_prev(calendar=None)`, and
 `shift_n_days(n, calendar=None)` create immutable `BDCalendarMapping` chains.
 Omitting the operation calendar binds it to the source. A standalone chain may
