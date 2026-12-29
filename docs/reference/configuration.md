@@ -225,6 +225,9 @@ expression forms are rejected.
 
 ## Check field types before loading
 
+Follow [one task from its first diagnostic to execution](../tutorials/19-config-analysis.md)
+to see where the application supplies types and when its methods run.
+
 Use `analyze_config()` to check an editor draft against the types your
 application expects. You can supply a string or reuse the result of
 `parse_config_tolerant()`. The analyzer reads the source and the host's
