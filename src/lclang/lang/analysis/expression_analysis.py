@@ -28,6 +28,7 @@ from lclang.lang.engine.parser.tolerant_parse_result import (
 )
 from lclang.lang.engine.parser.tolerant_parser import parse_expression_tolerant
 from lclang.lang.types import TypeDeclaration, TypeSnapshot
+from lclang.lang.types.type_snapshot import get_inferred_names
 
 
 def analyze_expression(
@@ -114,7 +115,10 @@ def collect_declarations(
     """
     declarations = dict(standard.declarations) if standard else {}
     if environment:
-        declarations.update(environment.declarations)
+        inferred = get_inferred_names(environment)
+        for name, declaration in environment.declarations.items():
+            if name not in inferred or name not in declarations:
+                declarations[name] = declaration
     return declarations
 
 

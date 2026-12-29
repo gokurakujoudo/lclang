@@ -1,6 +1,6 @@
 """Translate trusted Python annotations into detached host type descriptors.
 
-Defines ``AnnotationReader``, ``read_hints``, ``read_class_name``, ``has_forward_hint``
+Defines ``AnnotationReader``, ``read_hints``, ``has_forward_hint``
 and ``is_annotation``.
 """
 
@@ -28,17 +28,9 @@ from typing import (
 from lclang.error.native_wrap import is_ordinary_failure
 from lclang.lang.types.callable_signature import CallableSignature, ParameterSpec
 from lclang.lang.types.declaration_validation import Scalar
+from lclang.lang.types.python_type_names import read_class_name, read_type_identifier
 from lclang.lang.types.type_declaration import TypeDeclaration
 from lclang.lang.types.type_descriptor import TypeDescriptor
-
-
-def read_class_name(cls: type) -> str:
-    """Bypass any replacement name property on a host metaclass.
-
-    :param cls: Class whose declared name identifies the type.
-    :returns: The name stored by Python itself.
-    """
-    return cast(str, getattr_static(type, "__name__").__get__(cls))
 
 
 def read_hints(
@@ -207,7 +199,7 @@ class AnnotationReader:
         if isinstance(origin, type) and args:
             return TypeDescriptor(
                 "generic",
-                name=read_class_name(cast(Any, origin)),
+                name=read_type_identifier(cast(Any, origin)),
                 args=tuple(self.read_type(a) for a in args),
             )
         return self.mark_unknown()
@@ -219,7 +211,7 @@ class AnnotationReader:
         :param as_class: Whether a class object is expected.
         :returns: A named reference with no retained class object.
         """
-        name = read_class_name(cls)
+        name = read_type_identifier(cls)
         if getattr_static(type, "__module__").__get__(cls) in (
             "builtins",
             "datetime",

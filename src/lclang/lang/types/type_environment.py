@@ -17,9 +17,10 @@ from lclang.lang.types.declaration_validation import (
     require_declaration,
     validate_unique_names,
 )
-from lclang.lang.types.python_annotations import AnnotationReader, read_class_name
+from lclang.lang.types.python_annotations import AnnotationReader
 from lclang.lang.types.python_members import read_declaration
 from lclang.lang.types.python_signatures import read_function
+from lclang.lang.types.python_type_names import read_type_identifier
 from lclang.lang.types.type_declaration import MemberSpec, TypeBinding, TypeDeclaration
 from lclang.lang.types.type_descriptor import TypeDescriptor
 from lclang.lang.types.type_registration import (
@@ -27,7 +28,7 @@ from lclang.lang.types.type_registration import (
     record_hints,
     register_annotation,
 )
-from lclang.lang.types.type_snapshot import TypeSnapshot, collect_unavailable
+from lclang.lang.types.type_snapshot import TypeSnapshot, collect_unavailable, get_inferred_names
 
 
 @guard_constructor(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
@@ -165,7 +166,7 @@ class TypeEnvironment:
         require_declaration(
             type(cls) is str or issubclass(type(cls), type), "expected a class name or Python class"
         )
-        name = cls if type(cls) is str else read_class_name(cast(type, cls))
+        name = cls if type(cls) is str else read_type_identifier(cast(type, cls))
         owner = None if type(cls) is str else cast(type, cls)
         self.define_type(read_declaration(reader, name, "class", owner, members, description))
         record_hints(self._inferred, self._gaps, name, reader, declaration=True)
@@ -193,7 +194,7 @@ class TypeEnvironment:
             self._gaps,
             read_declaration(
                 AnnotationReader(),
-                name if enum_type is None else read_class_name(enum_type),
+                name if enum_type is None else read_type_identifier(enum_type),
                 "enum",
                 enum_type,
                 members,
@@ -274,8 +275,12 @@ class TypeEnvironment:
         :returns: A read-only snapshot independent of later registrations.
         :raises LclValidationError: If a reference has no matching declaration.
         """
+        inferred = get_inferred_names(self._base).union(
+            self._inferred.keys() - self._base.declarations.keys()
+        )
         return TypeSnapshot(
             {**self._inferred, **self._base.declarations, **self._declarations},
             {**self._base.bindings, **self._bindings},
             _unavailable=frozenset(self._gaps),
+            _inferred=inferred.difference(self._declarations),
         )

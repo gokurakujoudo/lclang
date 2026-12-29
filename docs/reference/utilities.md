@@ -155,6 +155,15 @@ Each callable lists its overloads in `type.signatures`. For example,
 that describe the instances they return. Calendar factories and singletons
 share the public `BDCalendar` interface.
 
+You can also start with an empty `TypeEnvironment()` and pass the
+`BDCalendar` class from `lclang.utils.calendar` to
+`host.define_variable("my_cal", BDCalendar)`. By default, expression and
+configuration analysis use the same signatures for `my_cal.shift_bd` and
+`calendars.ALL_WEEKDAYS.shift_bd`. With
+`AnalysisOptions(include_standard_types=False)`, only the declarations
+in the host snapshot are available. A snapshot built with `base=standard`
+already includes those signatures.
+
 The numeric overloads include date differences. For two dates `a` and `b`,
 `abs(a - b)` returns a `timedelta`. Dividing one duration by another with
 `divmod` returns an integer quotient and a `timedelta` remainder.

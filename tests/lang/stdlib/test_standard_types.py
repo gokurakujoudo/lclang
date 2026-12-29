@@ -30,6 +30,24 @@ def get_members(snapshot: TypeSnapshot, owner: str) -> dict[str, MemberSpec]:
     return {member.name: member for member in snapshot.declarations[owner].members}
 
 
+def test_python_namesakes_do_not_reuse_reviewed_type_identifiers() -> None:
+    """Separate unrelated Python types from every simple name in the standard catalog."""
+    standard = get_standard_types()
+    host = TypeEnvironment(base=standard)
+    for name in standard.declarations:
+        if "." in name:
+            continue
+        foreign = type(name, (), {})
+        host.define_variable(f"custom_{name}", foreign)
+        host.define_class(foreign)
+    snapshot = host.freeze()
+    for name, declaration in standard.declarations.items():
+        assert snapshot.declarations[name] == declaration
+        if "." not in name:
+            binding = snapshot.bindings[f"custom_{name}"]
+            assert binding.type == TypeDescriptor("instance", name=f"host.{name}")
+
+
 def assert_parameters(target: object, descriptor: TypeDescriptor, *, bound: bool = False) -> None:
     """Compare names and parameter conventions with the actual callable."""
     assert callable(target)

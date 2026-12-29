@@ -11,7 +11,26 @@ from lclang.lang.types import (
     TypeDeclaration,
     TypeDescriptor,
     TypeEnvironment,
+    TypeSnapshot,
+    export_type_metadata,
 )
+from lclang.utils.calendar import BDCalendar
+
+
+def test_implicit_and_explicit_calendar_declarations_export_the_same_metadata() -> None:
+    """The reason for an empty declaration stays private to the analyzer."""
+    host = TypeEnvironment()
+    host.define_variable("calendar", BDCalendar)
+    annotated = host.freeze()
+    host.define_class("BDCalendar")
+    explicit = host.freeze()
+    exported = export_type_metadata(annotated)
+    assert exported == export_type_metadata(explicit)
+    assert set(exported) == {"schema_version", "declarations", "bindings"}
+    assert exported["schema_version"] == 1
+    assert exported["declarations"] == {
+        "BDCalendar": {"kind": "class", "description": "", "type_parameters": [], "members": []}
+    }
 
 
 def test_editing_a_derived_environment_preserves_the_base_and_its_siblings() -> None:
@@ -149,3 +168,48 @@ def test_replacing_an_inherited_binding_preserves_its_exact_name_mask() -> None:
     assert not snapshot.bindings["service.key_id"].masked
     assert base.bindings["service.key"].type.kind == "unknown"
     assert base.bindings["service.key"].masked
+
+
+def test_inferred_name_must_belong_to_the_snapshot() -> None:
+    """Reject detached registration data that does not identify a declaration."""
+    with pytest.raises(LclValidationError) as invalid:
+        TypeSnapshot({}, {}, _inferred=frozenset({"not_registered"}))
+    assert invalid.value.code == "LCL881251"
+
+
+def test_nominal_identifier_avoids_metaclass_comparisons_and_hashing() -> None:
+    """Use identity even for an unrelated class with a misleading module and name."""
+
+    class Meta(type):
+        def __eq__(cls, other: object) -> bool:
+            raise AssertionError("Type matching cannot call custom equality.")
+
+        def __hash__(cls) -> int:
+            raise AssertionError("Type matching cannot call a custom hash.")
+
+    foreign = Meta("BDCalendar", (), {"__module__": BDCalendar.__module__})
+    host = TypeEnvironment()
+    host.define_variable("external", foreign)
+    host.define_variable("calendar", BDCalendar)
+    host.define_variable("unresolved", "BDCalendar")
+    snapshot = host.freeze()
+    assert snapshot.bindings["external"].type == TypeDescriptor("instance", name="host.BDCalendar")
+    assert snapshot.bindings["calendar"].type == TypeDescriptor("instance", name="BDCalendar")
+    assert snapshot.bindings["unresolved"].type.kind == "unknown"
+    (warning,) = snapshot.diagnostics
+    assert warning.code == "LCL155891" and "unresolved" in warning.message
+
+
+def test_generic_origin_and_class_registration_choose_the_same_identifier() -> None:
+    """Bind generic arguments to the host class even when it shares a standard name."""
+
+    class Environment[T]:
+        market: T
+
+    host = TypeEnvironment()
+    host.define_class(Environment)
+    host.define_variable("custom", Environment[str])
+    snapshot = host.freeze()
+    custom = snapshot.bindings["custom"].type
+    assert custom.name == "host.Environment" and custom.args[0].name == "str"
+    assert snapshot.declarations["host.Environment"].members[0].name == "market"
