@@ -746,9 +746,16 @@ to share named results within one closed scope.
 
 `Config.to_module()` creates an immutable Module for advanced composition, and
 `Config.frame_factory()` creates reusable independent-Frame policy with presets,
-parents, and evaluation limits. Callers own Frames they create and should use
-them as async context managers;
-`evaluate_config` owns and always closes its temporary Frame.
+parents, and evaluation limits. Callers own the Frames they create and should
+use them as async context managers.
+
+`await evaluate_config(config, name)` closes its temporary Frame before it
+returns the value. If you need a live resource, use it inside
+`async with config.to_frame() as frame:` and fetch it with `await frame.get(name)`.
+When evaluation and cleanup both fail, `evaluate_config` raises an
+`LclErrorGroup` with the evaluation error first and the cleanup error second.
+If evaluation is cancelled, the cancellation propagates with any cleanup
+failure attached as its cause.
 
 `Config.masked_names` exposes the immutable exact-name mask policy accumulated
 from expanded declarations. The final value still follows ordinary

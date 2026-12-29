@@ -132,6 +132,16 @@
 - The host type and analysis guides show how to publish an enum value,
   select a method overload and combine task dependencies with `&`.
 
+### Resource cleanup
+
+- A workflow now reports a root error if a resource created for a default
+  value fails to close. The exception record retains any earlier task failure.
+- `evaluate_config()` preserves both evaluation and cleanup failures. A
+  cancellation still reaches the caller even when closing the Frame fails.
+- A `with` expression checks for a usable exit method before entering a
+  context. If testing the exit result fails, the error group includes the
+  body failure and the failed truth test.
+
 ### Features
 
 - The field picker example shows how to publish type and schema metadata

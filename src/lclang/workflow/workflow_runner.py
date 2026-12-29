@@ -167,12 +167,43 @@ async def execute_workflow(
         context.frame.mixin(dict(workflow.lcl_mixin))
     manager = ExecutionStatusManager(workflow.title, status=ExecutionStatus.RUNNING)
     state = WorkflowRunState(context, {}, {})
+    branch = (workflow.root_task.task_id,)
+    pending: BaseException | None = None
     try:
         async with execution_defaults(workflow, context.frame):
-            await execute_task(state, workflow.root_task, manager, (workflow.root_task.task_id,))
-    except Exception as error:
-        if not is_ordinary_failure(error):
-            raise
+            try:
+                await execute_task(state, workflow.root_task, manager, branch)
+            except BaseException as error:
+                # Keep the task outcome separate until the defaults Frame has closed.
+                pending = error
+                if is_ordinary_failure(error) and error is not state.recorded_failure:
+                    pending = record_exception(
+                        state,
+                        manager,
+                        branch,
+                        error,
+                        code=WorkflowErrorCode.E32_WORKFLOW_RUNNER_NATIVE_FAILURE,
+                    )
+    except BaseException as error:
+        scope_failure = (
+            wrap_failure(
+                error, LclWorkflowError, WorkflowErrorCode.E32_WORKFLOW_RUNNER_NATIVE_FAILURE
+            )
+            if is_ordinary_failure(error)
+            else error
+        )
+        pending = combine_failures(
+            pending, scope_failure, code=WorkflowErrorCode.E35_COMPOSITE_FAILURE
+        )
+        if is_ordinary_failure(scope_failure):
+            record_exception(
+                state,
+                manager,
+                branch,
+                pending if is_ordinary_failure(pending) else scope_failure,
+            )
+    if pending is not None and not is_ordinary_failure(pending):
+        raise pending
     finalize_manager(manager)
     return WorkflowExecutionResult(
         manager.current, context.frame, dict(state.task_args), dict(state.task_outputs)

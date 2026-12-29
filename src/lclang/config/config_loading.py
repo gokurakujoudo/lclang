@@ -66,12 +66,13 @@ async def evaluate_config(
     :param values: Optional call-local host bindings.
     :param parent: Optional borrowed parent Frame.
     :param limits: Optional evaluation limits.
-    :returns: Evaluated definition value.
+    :returns: Evaluated definition value after the temporary Frame closes.
     :raises LclValidationError: If *config* is not a Config.
     :raises Exception: If Frame construction, evaluation, or cleanup fails.
 
     .. note::
-       The temporary Frame is closed even when lookup fails.
+       If both evaluation and cleanup fail, the Frame groups the errors in that order.
+       Cancellation keeps the cleanup failure as its cause.
     """
     if not isinstance(config, Config):
         raise LclValidationError(
@@ -84,7 +85,5 @@ async def evaluate_config(
         values=values,
         parent=parent,
     )
-    try:
+    async with frame:
         return await frame.get(name)
-    finally:
-        await frame.close()

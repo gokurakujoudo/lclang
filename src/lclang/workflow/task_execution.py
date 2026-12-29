@@ -51,6 +51,7 @@ class WorkflowRunState:
     :param task_args: Materialized action arguments.
     :param task_outputs: Returned action outputs.
     :param callback_times: Callback nanoseconds by local task branch, owned by this run.
+    :param recorded_failure: Last failure published by this run, independent of other runs.
     """
 
     context: WorkflowExecutionContext
@@ -59,6 +60,7 @@ class WorkflowRunState:
     callback_times: dict[tuple[TaskID, ...], dict[str, int]] = field(
         default_factory=dict[tuple[TaskID, ...], dict[str, int]]
     )
+    recorded_failure: LclError | None = None
 
 
 @guard_failure(LclWorkflowError, WorkflowErrorCode.E31_TASK_EXECUTION_NATIVE_FAILURE)
@@ -113,8 +115,9 @@ def record_exception(
     if not preserve_status:
         manager.update(ExecutionStatus.ERROR, str(error))
     error.add_note(f"workflow task {'.'.join((*state.context.log_task_prefix, *branch))}")
-    log_task_error(state.context, branch, manager.current.status, error)
+    log_task_error(state.context, branch, manager.current.status, error, state.recorded_failure)
     state.context.frame.mixin({"__exception__": WorkflowException(error, branch[-1])})
+    state.recorded_failure = error
     return error
 
 
