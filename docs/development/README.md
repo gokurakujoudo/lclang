@@ -85,6 +85,27 @@ one of its values and refuse to initialize a temporary repository.
 The build job creates distributions after Ubuntu verification. CI retains
 test reports, coverage and distributions for seven days.
 
+### Verify the distributions
+
+After building into a new or empty `dist` directory, run this check from the
+repository root with the development environment active.
+
+```console
+python -m scripts.verify_distributions --dist dist
+```
+
+The check compares both archives with the checkout, including the package
+files, `py.typed`, license, README and Python requirement. It rejects extra
+files and runtime dependencies. It rebuilds a wheel from the extracted source
+archive with the pinned Hatchling backend.
+
+Each wheel gets a separate virtual environment outside the checkout. The
+installer uses the local file without contacting a package index. Both
+environments run the README order example, CLI help and a typed consumer.
+The host runs strict mypy and Pyright against each installed package. The
+consumer environments contain only `lclang`. The check prints the artifact
+names, version and SHA-256 digests for the release jobs.
+
 The gate runs strict mypy and strict Pyright over source, scripts and tests,
 including the public typing contracts in `tests/typing`. Both are development tools;
 the installed library retains zero third-party runtime dependencies.
@@ -143,14 +164,21 @@ can include documented migration changes; patch releases stay on their minor lin
 Manual tag builds must match that version, and an existing version tag must
 point to the publishing commit.
 
-After PyPI succeeds, CI creates the matching version tag and GitHub Release at
-that exact commit, with the changelog notes and the same wheel and source
-distribution attached. If this final step fails, rerun the failed job to finish
-the GitHub Release without repeating the successful PyPI upload. Keep `release`
-as a persistent branch, fast-forwarded from `main` for each version; do not add
-release-only commits. PyPI versions are immutable: every
-new release needs a new version. Existing-version uploads fail explicitly;
-the workflow does not silently skip them or replace published files.
+After PyPI succeeds, the GitHub Release job checks the checkout commit,
+version and both files against the build manifest. It creates a missing tag
+at the publishing commit and verifies the remote tag before creating the
+release or uploading files. An existing tag must resolve to that same commit.
+
+If a request times out, check the tag, release and attachments before retrying.
+Once PyPI shows the correct files, **rerun only the failed GitHub Release job**.
+The job checks the title, notes and all matching attachments before uploading
+anything missing. It skips an uploaded file with the expected SHA-256 digest
+and stops on a different or unavailable digest. A conflict needs investigation.
+Do not move the tag or overwrite an attachment to make a retry pass.
+
+Keep `release` as a persistent branch and fast-forward it from `main` for each
+version. Every PyPI release needs a new version. Uploads for existing versions
+fail explicitly.
 
 PyPI uses [Trusted Publishing](https://docs.pypi.org/trusted-publishers/adding-a-publisher/)
 with owner `gokurakujoudo`, repository `lclang`, workflow filename `ci.yml`, and

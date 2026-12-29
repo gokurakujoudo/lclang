@@ -60,6 +60,45 @@ Repeat the import check after installation. The historical commit
 editor example with cross-file navigation. Use the revision of the page
 you are reading for later examples and fixes.
 
+## Read type hints at runtime
+
+`typing.get_type_hints` can read the classes and functions exported by the
+public packages once you have imported the packages that own the referenced
+types. Importing a name from a package is enough. For example, a diagnostic
+can refer to a language source span even though the error package can load
+without the language engine.
+
+<!-- lclang-doc-exec -->
+```python
+from typing import get_type_hints
+
+from lclang.error import AnalysisDiagnostic
+from lclang.lang import SourceSpan
+from lclang.lang.runtime import Frame, VariableInspectionTree
+
+
+assert get_type_hints(AnalysisDiagnostic)["span"] == SourceSpan | None
+assert get_type_hints(VariableInspectionTree)["defined_at"] is Frame
+```
+
+The first query resolves the optional span. The second finds the Frame that
+owns the inspected binding. Neither query needs a dictionary of project names.
+Use the following imports before inspecting records that cross package boundaries.
+
+| Object to inspect | Import the referenced types from |
+| --- | --- |
+| `AnalysisDiagnostic`, `TextEdit`, `RelatedLocation`, `ConfigLoadFrame` | `lclang.lang` |
+| `DiagnosticValue`, `EvaluationContextFrame` | `lclang.lang` and `lclang.utils` |
+| `WorkflowException` | `lclang.workflow` |
+| `Workflow.to_cli` | `lclang.cli` |
+
+The class and its individual methods have different annotations. For a
+dataclass, query the class to inspect all fields, including inherited ones.
+Generated AST constructors can need `localns={"SourceSpan": SourceSpan}`.
+When you inspect a method that uses a class type parameter, pass that class's
+parameters in `localns`. Exception constructors may likewise need the types
+named in their signatures if you inspect them separately.
+
 ## Runtime model
 
 The distribution and import name are both `lclang`. The wheel is pure Python

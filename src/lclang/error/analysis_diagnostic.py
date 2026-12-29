@@ -21,7 +21,10 @@ from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_constructor
 
 if TYPE_CHECKING:
-    from lclang.lang.common.source_location import SourceSpan
+    import lclang.lang
+else:
+    # Resolve the public type when inspected, without starting the language engine here.
+    import lclang
 
 
 @guard_constructor(
@@ -37,7 +40,7 @@ class TextEdit:
     :raises LclValidationError: If any field has an unsupported type.
     """
 
-    span: SourceSpan
+    span: lclang.lang.SourceSpan
     replacement: str = field(repr=False)
     document_id: int | None = field(default=None, kw_only=True)
 
@@ -74,7 +77,7 @@ class AnalysisDiagnostic:
     code: str
     severity: Literal["error", "warning", "information"]
     message: str
-    span: SourceSpan | None
+    span: lclang.lang.SourceSpan | None
     _: KW_ONLY
     document_id: int | None = None
     related_locations: tuple[RelatedLocation, ...] = ()

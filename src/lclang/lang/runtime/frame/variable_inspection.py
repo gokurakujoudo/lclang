@@ -16,7 +16,9 @@ from lclang.lang.ast import LclAstNode
 from lclang.lang.common.identifiers import FrameId, VarName
 
 if TYPE_CHECKING:
-    from lclang.lang.runtime.frame.frame import Frame
+    import lclang.lang.runtime
+else:
+    import lclang
 
 
 class VariableInspectionStatus(StrEnum):
@@ -64,7 +66,7 @@ class VariableInspectionTree:
     status: VariableInspectionStatus
     definition: LclAstNode | None
     definition_path: list[FrameId]
-    defined_at: Frame
+    defined_at: lclang.lang.runtime.Frame
     current_value: object | None
     current_exception: Exception | None
     dependencies: list[VariableInspectionTree]

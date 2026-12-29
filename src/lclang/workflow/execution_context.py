@@ -26,7 +26,9 @@ from lclang.workflow.status_manager import ExecutionStatusManager
 from lclang.workflow.task_id import TaskID
 
 if TYPE_CHECKING:
-    from lclang.workflow.workflow_definition import TaskNode
+    import lclang.workflow
+else:
+    import lclang
 
 
 @guard_constructor(LclValidationError, WorkflowErrorCode.E33_WORKFLOW_CONTEXT_NATIVE_FAILURE)
@@ -90,7 +92,7 @@ class TaskContext:
     verbose_mode: bool
     logger: logging.Logger | Logger
     frame: Frame
-    task_node: TaskNode
+    task_node: lclang.workflow.TaskNode
     task_id_stack: list[TaskID]
     log_task_stack: tuple[str, ...] = field(default=(), kw_only=True)
     _child_execution: TaskChildExecution = field(

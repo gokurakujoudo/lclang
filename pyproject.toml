@@ -32,6 +32,7 @@ path = "src/lclang/__version__.py"
 
 [dependency-groups]
 build = ["hatchling==1.31.0"]
+consumer = ["mypy==2.3.0", "pyright==1.1.414"]
 docs = [
   "markdown-it-py==4.2.0",
   "mkdocs==1.6.1",
@@ -45,12 +46,11 @@ integration = [
 ]
 dev = [
   { include-group = "build" },
+  { include-group = "consumer" },
   { include-group = "docs" },
   { include-group = "integration" },
   "black==26.5.1",
   "hypothesis==6.165.0",
-  "mypy==2.3.0",
-  "pyright==1.1.414",
   "pytest==9.1.1",
   "pytest-asyncio==1.4.0",
   "pytest-cov==7.1.0",

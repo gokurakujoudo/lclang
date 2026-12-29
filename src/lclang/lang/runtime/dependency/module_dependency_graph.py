@@ -20,8 +20,9 @@ from lclang.lang.runtime.dependency.qualified_dependency import collect_scoped_r
 from lclang.lang.runtime.module import Module
 
 if TYPE_CHECKING:
-    from lclang.lang.runtime.dependency.frame.frame_dependency_graph import FrameDependencyGraph
-    from lclang.lang.runtime.frame import Frame
+    import lclang.lang.runtime
+else:
+    import lclang
 
 
 @guard_constructor(LclValidationError, RuntimeErrorCode.E41_DEPENDENCY_TRACE_NATIVE_FAILURE)
@@ -144,10 +145,10 @@ def build_dependency_graph(  # noqa: D418
 
 @overload
 def build_dependency_graph(  # noqa: D418
-    source: Frame,
+    source: lclang.lang.runtime.Frame,
     *,
     scoped_names: Collection[str] | None = None,
-) -> FrameDependencyGraph:
+) -> lclang.lang.runtime.FrameDependencyGraph:
     """Type the hierarchy-aware Frame graph overload.
 
     :param source: Child-most Frame to inspect structurally.
@@ -159,10 +160,10 @@ def build_dependency_graph(  # noqa: D418
 
 @guard_failure(LclEvaluationError, RuntimeErrorCode.E41_DEPENDENCY_TRACE_NATIVE_FAILURE)
 def build_dependency_graph(
-    source: Module | Frame,
+    source: Module | lclang.lang.runtime.Frame,
     *,
     scoped_names: Collection[str] | None = None,
-) -> DependencyGraph | FrameDependencyGraph:
+) -> DependencyGraph | lclang.lang.runtime.FrameDependencyGraph:
     """Analyze a Module or resolve a complete Frame hierarchy graph.
 
     :param source: Immutable Module or runtime Frame to inspect without evaluation.
