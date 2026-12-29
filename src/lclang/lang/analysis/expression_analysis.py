@@ -27,6 +27,7 @@ from lclang.lang.engine.parser.tolerant_parse_result import (
     get_source_tokens,
 )
 from lclang.lang.engine.parser.tolerant_parser import parse_expression_tolerant
+from lclang.lang.stdlib.standard_types import resolve_standard_members
 from lclang.lang.types import TypeDeclaration, TypeSnapshot
 from lclang.lang.types.type_snapshot import get_inferred_names
 
@@ -119,6 +120,7 @@ def collect_declarations(
         for name, declaration in environment.declarations.items():
             if name not in inferred or name not in declarations:
                 declarations[name] = declaration
+    resolve_standard_members(declarations)
     return declarations
 
 

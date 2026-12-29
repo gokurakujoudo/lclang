@@ -54,6 +54,12 @@
   `lclang.lang.analysis`. Type queries use the exact source revision.
 - Check arguments against host signatures and overloads. The analyzer
   respects enum identity and declared operator results.
+- Analysis distinguishes the `calendars.DayType` class from its members.
+  Python annotations for the built-in `DayType` now use `calendars.DayType`
+  in type metadata. Update any lookup that used the short name for this enum.
+- A type environment now rejects unrelated Python classes that claim the
+  same type identifier with `LCL881241`. Use separate environments or
+  declare the types manually with distinct names.
 - Infer parameter and return types for LCL arrow functions from declared
   signatures, defaults and calls, including calls before a definition.
   Recursive types that exceed the inference budget produce warning `LCL154591`.

@@ -136,6 +136,7 @@ def has_forward_hint(value: object) -> bool:
 class AnnotationReader:
     """Collect nominal references and missing hints for one registration.
 
+    :param classes: Python types seen only during the current registration.
     :param references: Opaque declarations filled in by explicit registration.
     :param incomplete: Whether a supported annotation was unavailable.
     :param receiver: Actual owner of a separately registered bound method.
@@ -143,9 +144,20 @@ class AnnotationReader:
     """
 
     references: dict[str, TypeDeclaration] = field(default_factory=dict[str, TypeDeclaration])
+    classes: list[tuple[str, type]] = field(default_factory=list[tuple[str, type]])
     incomplete: bool = False
     receiver: type | None = None
     missing_members: set[str] = field(default_factory=set[str])
+
+    def identify_class(self, cls: type) -> str:
+        """Record the class until all hints in one registration have been read.
+
+        :param cls: Python class referred to by a declaration or annotation.
+        :returns: Identifier to check before publishing the registration.
+        """
+        name = read_type_identifier(cls)
+        self.classes.append((name, cls))
+        return name
 
     def mark_unknown(self) -> TypeDescriptor:
         """Mark a gap without saving the annotation, exception or default value.
@@ -180,9 +192,9 @@ class AnnotationReader:
             return TypeDescriptor("typevar", name=annotation.__name__)
         origin = get_origin(annotation)
         args = get_args(annotation)
-        if origin in (Annotated, ClassVar, Final):
+        if origin is Annotated or origin is ClassVar or origin is Final:
             return self.read_type(args[0], result=result)
-        if result and origin in (Awaitable, Coroutine) and args:
+        if result and (origin is Awaitable or origin is Coroutine) and args:
             return self.read_type(args[-1], result=True)
         if origin is Union:
             return TypeDescriptor(
@@ -199,7 +211,7 @@ class AnnotationReader:
         if isinstance(origin, type) and args:
             return TypeDescriptor(
                 "generic",
-                name=read_type_identifier(cast(Any, origin)),
+                name=self.identify_class(cast(Any, origin)),
                 args=tuple(self.read_type(a) for a in args),
             )
         return self.mark_unknown()
@@ -211,17 +223,17 @@ class AnnotationReader:
         :param as_class: Whether a class object is expected.
         :returns: A named reference with no retained class object.
         """
-        name = read_type_identifier(cls)
         if getattr_static(type, "__module__").__get__(cls) in (
             "builtins",
             "datetime",
             "decimal",
             "pathlib",
         ):
-            primitive = TypeDescriptor("named", name=name)
+            primitive = TypeDescriptor("named", name=read_type_identifier(cls))
             return (
                 TypeDescriptor("generic", name="type", args=[primitive]) if as_class else primitive
             )
+        name = self.identify_class(cls)
         kind = "enum" if issubclass(cls, Enum) else "class"
         self.references[name] = TypeDeclaration(name, kind)
         if as_class:

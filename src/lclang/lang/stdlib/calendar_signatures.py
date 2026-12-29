@@ -1,8 +1,8 @@
 """LCL signatures for the calendar namespace, navigation, mappings and named loading.
 
-Defines ``CALENDAR``, ``MAPPING``, ``DAY_TYPE``, ``DEPENDENCIES``, ``SINGLETON_NAMES``,
-``declare_calendars``, ``describe_mapping_steps``, ``declare_navigation``,
-``declare_mappings`` and ``declare_loading``.
+Defines ``CALENDAR``, ``MAPPING``, ``DAY_TYPE``, ``DAY_TYPE_ENTRY``, ``DEPENDENCIES``,
+``SINGLETON_NAMES``, ``declare_calendars``, ``describe_mapping_steps``,
+``declare_navigation``, ``declare_mappings`` and ``declare_loading``.
 """
 
 from lclang.lang.stdlib.signature_types import (
@@ -26,12 +26,16 @@ from lclang.lang.types import (
     TypeDescriptor,
     TypeEnvironment,
 )
+from lclang.lang.types.python_type_names import DAY_TYPE_NAME
 
 # Unitless references model the common BDCalendar interface and immutable dependency
 # IDs. CalendarID is a NewType over str, so LCL callers can pass ordinary text.
 CALENDAR = TypeDescriptor("instance", name="BDCalendar")
 MAPPING = TypeDescriptor("instance", name="BDCalendarMapping")
-DAY_TYPE = TypeDescriptor("enum", name="calendars.DayType")
+DAY_TYPE = TypeDescriptor("enum", name=DAY_TYPE_NAME)
+# This unitless catalog entry identifies the standard enum class. Keeping the
+# record distinct lets analysis respect host replacements with the same type.
+DAY_TYPE_ENTRY = MemberSpec("DayType", DAY_TYPE)
 DEPENDENCIES = make_generic("Set", TEXT)
 
 # Unitless names mirror the reviewed calendar namespace. Listing the names here
@@ -60,7 +64,7 @@ def declare_calendars(environment: TypeEnvironment) -> None:
     """
     environment.define_type(
         TypeDeclaration(
-            "calendars.DayType",
+            DAY_TYPE_NAME,
             "enum",
             members=tuple(
                 MemberSpec(name, DAY_TYPE, kind="enum_member", public_value=name)
@@ -76,7 +80,7 @@ def declare_calendars(environment: TypeEnvironment) -> None:
     environment.define_namespace(
         "calendars",
         members=(
-            MemberSpec("DayType", DAY_TYPE),
+            DAY_TYPE_ENTRY,
             make_method("at", CALENDAR, dates),
             make_method("nth_day_of_month", CALENDAR, indices),
             make_method("nth_business_day_of_month", CALENDAR, calendar, indices),

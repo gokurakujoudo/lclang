@@ -117,7 +117,7 @@ def read_members(reader: AnnotationReader, cls: type, skip: set[str]) -> dict[st
     fields: dict[str, MemberSpec] = {}
     for label, hint in annotations.items():
         if not label.startswith("_") and label not in skip:
-            member = AnnotationReader(reader.references)
+            member = AnnotationReader(reader.references, reader.classes)
             fields[label] = MemberSpec(label, member.read_type(hint))
             if member.incomplete:
                 reader.missing_members.add(label)
@@ -126,7 +126,7 @@ def read_members(reader: AnnotationReader, cls: type, skip: set[str]) -> dict[st
         if name.startswith("_") or name in skip:
             continue
         value: object = getattr_static(cls, key)
-        member = AnnotationReader(reader.references)
+        member = AnnotationReader(reader.references, reader.classes)
         if type(value) is property:
             result = (
                 read_hints(member, value.fget, cls).get("return", object())

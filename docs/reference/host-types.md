@@ -89,6 +89,21 @@ by passing an explicit `MemberSpec` with `public_value`. If you register
 the declaration retains the Python name `State`. This keeps annotations
 and member references tied to the same enum.
 
+For `DayType` from `lclang.utils.calendar`, annotations and enum aliases
+use the standard identifier `calendars.DayType`. If your editor previously
+looked up this Python type as `DayType`, use `calendars.DayType` in type
+metadata and manual descriptors. A host enum with the Python name
+`DayType` keeps its own identity. The visible alias you choose in
+`define_enum("Kind", DayType)` remains `Kind`.
+
+If you only need an alias for the class, use
+`define_variable("Kind", type[DayType])`. With the standard catalog enabled,
+this keeps the published member values. Under `strict_enums=False`, passing
+`"BusinessDay"` where a member is expected gives a warning.
+`define_enum("Kind", DayType)` replaces the declaration for both names.
+It publishes member names alone, so the same string gives an error unless
+you supply the value in a `MemberSpec`.
+
 The reader handles ordinary and keyword-only parameters, positional-only
 parameters, both variadic forms, overloads, inherited annotations,
 properties, static and class methods, and operators such as `__and__`.
@@ -104,6 +119,37 @@ An unrelated Python class called `BDCalendar` gets the type identifier
 members. Use its qualified identifier in manual descriptors and in
 `define_member`. The same rule applies to other Python classes that share
 a name with a standard declaration.
+
+A type identifier can refer to only one Python class or enum in a
+`TypeEnvironment` and its derived snapshots. Registering a different
+Python class under the same identifier raises `LclValidationError`
+with code `LCL881241` before changing the environment. This includes
+rebuilding a class dynamically after the original has gone out of scope.
+The snapshot keeps only a weak reference for this check.
+
+If you previously registered two classes with the same name, a different
+binding alias alone cannot distinguish them. Use separate environments or
+declare distinct types manually. For example, two calendars can each name
+a member `Holiday` and use different rules to classify it.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.lang.types import MemberSpec, TypeDescriptor, TypeEnvironment
+
+host = TypeEnvironment()
+for name in ("MarketDay", "OfficeDay"):
+    day = TypeDescriptor("enum", name=name)
+    host.define_enum(name, members=[MemberSpec("Holiday", day, kind="enum_member")])
+
+snapshot = host.freeze()
+market = snapshot.declarations["MarketDay"].members[0]
+office = snapshot.declarations["OfficeDay"].members[0]
+assert market.type.name == "MarketDay"
+assert office.type.name == "OfficeDay"
+```
+
+Each member refers to its own declaration. Use those same identifiers
+in manual signatures and field descriptors.
 
 If you register a bound method as a standalone function, the reader
 uses the bound class to resolve `Self` and local references. For a method
