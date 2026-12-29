@@ -47,6 +47,9 @@
 
 ### Host type declarations
 
+- The installation guide now checks which analysis APIs are available.
+  The reference compares the inputs for dependency and type analysis.
+
 - Inspect expression types and references with `analyze_expression()` in
   `lclang.lang.analysis`. Type queries use the exact source revision.
 - Check arguments against host signatures and overloads. The analyzer

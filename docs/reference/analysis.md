@@ -35,6 +35,55 @@ own origin and revision. Leave them unspecified or supply matching values.
 A configuration document, conflicting metadata or an invalid Python argument
 raises `LclValidationError`. Source errors appear in `diagnostics`.
 
+## Choose the input for each check
+
+Use a strict syntax tree to ask which names an expression might read.
+For a type check, supply the text or the editor's parse result instead.
+The latter preserves the positions and revision for later queries.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.config import analyze_config
+from lclang.error import LclValidationError
+from lclang.lang import parse_expression, parse_expression_tolerant
+from lclang.lang.analysis import analyze_expression
+from lclang.lang.runtime import analyze_dependencies
+from lclang.lang.types import TypeEnvironment, export_type_metadata
+
+text = "count + 1"
+tree = parse_expression(text)
+assert [str(ref.name) for ref in analyze_dependencies(tree)] == ["count"]
+
+types = TypeEnvironment()
+types.define_variable("count", int)
+snapshot = types.freeze()
+draft = parse_expression_tolerant(text, revision="edit-3")
+for source in (text, draft):
+    result = analyze_expression(source, environment=snapshot)
+    assert not result.diagnostics
+    assert result.expression_types[0].type.name == "int"
+
+try:
+    analyze_expression(tree)
+except LclValidationError as error:
+    assert error.code == "LCL811111"
+else:
+    raise AssertionError("Expected source text or an editor parse result")
+
+metadata = export_type_metadata(snapshot)
+try:
+    analyze_config("next_count: count + 1", environment=metadata)
+except LclValidationError as error:
+    assert error.code == "LCL156191"
+else:
+    raise AssertionError("Expected a frozen type snapshot")
+```
+
+Keep the snapshot on the Python side. The exported dictionary lets an
+editor display the catalog, but it cannot replace the snapshot in a call
+to the analyzer. To execute a finished configuration, follow the
+[loading and Frame example](configuration.md#python-api-and-lifecycle).
+
 ## Interpret the result
 
 An `AnalysisResult` holds immutable tuples. Each `AnalysisDocument` keeps its

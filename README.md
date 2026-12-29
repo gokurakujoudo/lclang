@@ -81,6 +81,9 @@ and other trusted configuration that has real relationships between values.
 python -m pip install lclang
 ```
 
+This README follows the source tree. To try an unreleased feature, follow
+the [checkout and import checks](docs/installation.md#check-for-the-analysis-apis).
+
 For upgrades from 1.0.16, follow the [1.1.0 migration steps](CHANGELOG.md#upgrade-from-1016)
 for imports, error handling and logging changes.
 
@@ -307,8 +310,9 @@ ordinary file layout.
 ### Static analysis and editor support
 
 For type checking before evaluation, start with
-[`analyze_expression()`](docs/reference/analysis.md). It accepts a host type
-snapshot and reports inferred types at the original source locations.
+[`analyze_expression()`](docs/reference/analysis.md). It accepts a
+[frozen host type catalog](docs/reference/host-types.md) and reports
+inferred types at the original source locations.
 On both expression and configuration results, editors can
 [request completions and signatures](docs/reference/analysis.md#complete-an-unfinished-call)
 even when the call is incomplete.
@@ -521,7 +525,10 @@ and scheduling policy.
 | Definitions from a config file | `load_config()` and `config.to_frame()` | reuse the Config; close each Frame |
 | Many runs with the same policy | `FrameFactory` or `Config.frame_factory()` | each created Frame is caller-owned |
 | A typed multi-step operation | `define_workflow()` then `await workflow.execute()` | caller owns the shared execution Frame |
-| Syntax printing or analysis | `parse_expression()` and analysis APIs | no evaluation state is created |
+| Print a complete expression | `parse_expression()`, then `to_source()` | keep the strict syntax tree |
+| Identify possible input dependencies | `analyze_dependencies(parse_expression(text))` | inspect names without running the expression |
+| Check types before evaluation | [`analyze_expression()`](docs/reference/analysis.md) or [`analyze_config()`](docs/reference/configuration.md#check-field-types-before-loading) | pass text or the matching editor result and reuse a frozen type snapshot |
+| Inspect unfinished syntax | `parse_expression_tolerant()` or `parse_config_tolerant()` | use positions from that revision and reparse finished text for execution |
 
 For optional lookup, `await frame.get(name, fallback=value)` returns the
 fallback only when the name is absent from the complete Frame hierarchy. It
