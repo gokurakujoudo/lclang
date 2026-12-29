@@ -450,10 +450,17 @@ with-form ::= "with" with-item {"," with-item} ":" expression
 with-item ::= nonconditional ["as" name]
 ```
 
-Managers enter left-to-right and exit right-to-left. Async protocols are
-preferred; sync protocol results are also auto-awaited. Earlier `as` bindings
-are visible to later manager expressions and the body. Truthy exit results
-suppress the active failure and make the expression return `None`.
+Managers enter left to right and exit in reverse order. Before entering
+each manager, the evaluator checks that both methods are callable. It
+prefers a complete asynchronous pair and otherwise checks the synchronous
+pair. Both protocols can return awaitables. If the next manager cannot
+enter, the evaluator still exits every manager it has already entered.
+
+Earlier `as` bindings are visible to later manager expressions and the
+body. A truthy exit result suppresses the active failure and makes the
+expression return `None`. If testing that result for truth raises an
+ordinary exception, the error group retains both the original failure and
+the exit failure. A successful body never needs this truth test.
 
 <!-- lcl-valid -->
 ```lcl

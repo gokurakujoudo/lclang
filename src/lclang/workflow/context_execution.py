@@ -120,10 +120,13 @@ async def execute_context_scope(
         incoming = error
     try:
         with measure_callback(times, "exit"):
-            suppressed = await scope.__aexit__(
+            exit_result = await scope.__aexit__(
                 None if incoming is None else type(incoming),
                 incoming,
                 None if incoming is None else incoming.__traceback__,
+            )
+            suppressed = (
+                incoming is not None and is_ordinary_failure(incoming) and bool(exit_result)
             )
     except BaseException as error:
         cleanup = (
@@ -169,11 +172,7 @@ async def execute_context_scope(
         frame=task_context.frame,
     )
     if incoming is not None:
-        if (
-            is_ordinary_failure(incoming)
-            and suppressed
-            and context_manager.current.status is ExecutionStatus.FAILURE_COVERED
-        ):
+        if suppressed and context_manager.current.status is ExecutionStatus.FAILURE_COVERED:
             manager.update(ExecutionStatus.FAILURE_COVERED)
             return False
         raise incoming

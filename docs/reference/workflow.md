@@ -427,6 +427,13 @@ task or context-task ID. Explicit `FAILURE` and `ERROR` statuses stop execution
 and receive a deterministic synthetic exception. Unexecuted declared branches
 appear as `SKIPPED`; see the recovery context behavior above for covered failures.
 
+A direct workflow run owns a temporary Frame for variable defaults. If setup
+or cleanup of that Frame fails, the workflow reports `ERROR` and stores the
+failure in `__exception__` under the root task ID. Completed tasks keep their
+statuses and published outputs. If a task and cleanup both fail, the stored
+exception group contains the task error first and the cleanup error second.
+The workflow logs each failure once.
+
 Severity is `ERROR`, `FAILURE`, `FAILURE_COVERED`, then `PENDING`. A parent with
 only skipped children becomes `SKIPPED`; a clean mixture with a successful child
 becomes `SUCCESS`. A parent aggregates child statuses only while its own status
@@ -587,10 +594,18 @@ action outputs still publish to the shared workflow Frame. A context publishes
 its acquisition-time resource, not a result only determined during exit.
 
 Context exit remains reverse ordered after the whole owned subtree finishes.
-An ordinary business exception and cleanup exceptions are retained together in
-an exception group. Cancellation remains cancellation, with cleanup failures
-attached as its cause; cleanup continues through the remaining outer contexts
-and task Frames.
+If the body raises an ordinary exception, the workflow checks whether the
+exit method returned a truthy value. A failure during that check counts as
+an exit failure. Successful execution and cancellation skip the truth test.
+
+The exception group in `__exception__` keeps the business error followed by
+cleanup errors in exit order. Each context and task Frame logs its own
+cleanup error without repeating an earlier business error. If the action
+stopped with an explicit failure status, the cleanup diagnostic includes
+that status for context.
+
+Cancellation propagates with cleanup failures attached as its cause.
+The remaining outer contexts and task Frames still close.
 
 ### Business event logs
 
