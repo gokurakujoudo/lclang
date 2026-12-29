@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from lclang.error import LclEvaluationError, RuntimeErrorCode
 from lclang.error.exception_base import LclValidationError
+from lclang.error.native_wrap import is_ordinary_failure
 from lclang.error.operation_guard import guard_async_failure
 
 if TYPE_CHECKING:
@@ -55,15 +56,12 @@ from lclang.lang.runtime.frame.binding_tracing import (
     trace_cached_failure_publication,
     trace_missing_binding,
 )
-from lclang.lang.runtime.frame.evaluation_flight import (
-    internal_check_cycle,
-    internal_enter_flight,
-    internal_leave_flight,
-)
+from lclang.lang.runtime.frame.evaluation_flight import wait_for_definition
 from lclang.lang.runtime.frame.evaluation_limit import internal_budget_scope
 from lclang.lang.runtime.frame.fallback_marker import NO_FALLBACK
 from lclang.lang.runtime.frame.scoped_proxy import FrameProxy
 from lclang.utils.binding_mask import MASKED_VALUE
+from lclang.utils.task_wait import track_task_owner
 
 
 @guard_async_failure(LclEvaluationError, RuntimeErrorCode.E33_BINDING_EVALUATION_NATIVE_FAILURE)
@@ -161,7 +159,6 @@ async def get_resolved(requester: Frame, name: str, span: SourceSpan | None) -> 
     """
     frame = requester
     frame._lifecycle.ensure_open(span)
-    internal_check_cycle(requester, name, span)
     return await read_selected_binding(requester, name, span, select_binding(requester, name))
 
 
@@ -248,7 +245,6 @@ async def read_binding_result(
     """
     frame = requester
     frame._lifecycle.ensure_open(span)
-    internal_check_cycle(requester, name, span)
     owner = selected.owner
     if owner is None:
         trace_missing_binding(frame, name)
@@ -270,7 +266,6 @@ async def read_binding_result(
         return cast(Any, factory).bind(requester, tuple(name.split(".")))
     frame = owner
     frame._lifecycle.ensure_open(span)
-    internal_check_cycle(owner, name, span)
     if selected.kind != "host" and name in frame._results:
         result = frame._results[name]
         trace_binding_value(frame, name, "cached", result)
@@ -283,10 +278,10 @@ async def read_binding_result(
         source = "shared-lcl-evaluation" if task is not None else "lcl-evaluated"
         if task is None:
             with scope_owner_observers(owner, name):
-                task = asyncio.create_task(owner.evaluate_definition(name))
+                task = asyncio.create_task(owner.evaluate_definition(name), eager_start=False)
             frame._inflight[name] = task
         try:
-            result = await asyncio.shield(task)
+            result = await wait_for_definition(task, name, span)
         except BaseException as error:
             trace_binding_failure(error, name, frame=frame)
             raise
@@ -329,17 +324,19 @@ async def evaluate_definition(requester: Frame, name: str) -> object:
        Flight cleanup occurs even for cancellation or base exceptions.
     """
     frame = requester
-    token = internal_enter_flight(requester, name)
-    trace, resolver = frame._dependencies.stage(name, cast(Resolver, requester))
     try:
+        trace, resolver = frame._dependencies.stage(name, cast(Resolver, requester))
         try:
             with (
+                track_task_owner(name),
                 definition_scope(name),
                 internal_budget_scope(frame.limits),
                 internal_masked_scope(is_name_masked(frame, name)),
             ):
                 result = await interpret_expression(frame.module.definitions[name], resolver)
         except Exception as error:
+            if not is_ordinary_failure(error):
+                raise
             frame._lifecycle.commit_failure(name, error)
             trace_cached_failure_publication(name, error, owner=str(frame.frame_id))
             frame._dependencies.publish(name, trace)
@@ -348,5 +345,4 @@ async def evaluate_definition(requester: Frame, name: str) -> object:
         frame._dependencies.publish(name, trace)
         return result
     finally:
-        internal_leave_flight(token)
         frame._inflight.pop(name, None)

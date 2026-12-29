@@ -61,6 +61,16 @@
   call, keyword or replacement range. Strict parsing remains available for
   execution.
 
+### Concurrent evaluation and calendar loading
+
+- Concurrent Frame requests and calendar loads now report circular waits.
+  Independent callers can still share one unfinished computation. A reader
+  can keep using the previous snapshot during a refresh.
+- Refreshes and failed calendar loads can retry under both Python's default
+  and eager task factories.
+- Retiring or replacing a calendar prevents an older load from writing back
+  into the cache. Existing waiters can still receive the old request's result.
+
 ### Related locations and editor diagnostics
 
 - The editor guide demonstrates UTF-16 range conversion, stale edit
