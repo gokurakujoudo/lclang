@@ -75,14 +75,17 @@ class ParameterEvidence:
         if not evidence[value]:
             del evidence[value]
 
-    def infer_parameter(self, default: TypeDescriptor) -> TypeDescriptor:
+    def infer_parameter(
+        self, default: TypeDescriptor, declarations: Mapping[str, TypeDeclaration] | None = None
+    ) -> TypeDescriptor:
         """Prefer declared constraints, then actual inputs, then a structural hint.
 
         :param default: Static type of the default expression, or unknown.
+        :param declarations: Frozen evidence for nominal inheritance.
         :returns: A combined input type for this parameter.
         """
         if self.requirements:
-            return combine_requirements(self.requirements)
+            return combine_requirements(self.requirements, declarations)
         seen = [default, *self.observations] if default != UNKNOWN else self.observations
         candidates = [
             item
@@ -107,10 +110,14 @@ class ParameterEvidence:
         return True
 
 
-def combine_requirements(requirements: Collection[TypeDescriptor]) -> TypeDescriptor:
+def combine_requirements(
+    requirements: Collection[TypeDescriptor],
+    declarations: Mapping[str, TypeDeclaration] | None = None,
+) -> TypeDescriptor:
     """Keep alternatives admitted by every simultaneous use of the parameter.
 
     :param requirements: Nonempty set of distinct types required by the body.
+    :param declarations: Frozen evidence for nominal inheritance.
     :returns: Common input types, retaining conflicting alternatives for diagnostics
         when no declared type satisfies all the requirements.
     """
@@ -126,7 +133,7 @@ def combine_requirements(requirements: Collection[TypeDescriptor]) -> TypeDescri
     common = [
         value
         for value in dict.fromkeys(candidates)
-        if all(accepts_type(value, t) for t in requirements)
+        if all(accepts_type(value, t, declarations) for t in requirements)
     ]
     return make_union(common or requirements)
 

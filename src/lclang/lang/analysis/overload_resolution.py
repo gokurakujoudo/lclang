@@ -71,12 +71,12 @@ def check_candidate(
     :param inputs: Expanded arguments shared by all candidates.
     :param signature: One original overload.
     :param infer: Read types of nested values.
-    :param declarations: Available enum declarations.
+    :param declarations: Published class relationships and enum values.
     :param strict_enums: Require enum identity even for published string values.
     :returns: Candidate with specialized types and a comparable score.
     """
     bound, errors = bind_arguments(node, inputs, signature)
-    result = specialize_signature(signature, bound)
+    result = specialize_signature(signature, bound, declarations)
     arguments: list[BoundArgument] = []
     issues = list(errors)
     cost = 0
@@ -130,7 +130,7 @@ def resolve_call(
     :param node: Parsed call, with arguments in source order.
     :param signatures: Declared overloads after member binding.
     :param infer: Read a cached static expression type.
-    :param declarations: Types containing any explicitly published enum values.
+    :param declarations: Published class relationships and enum values.
     :param strict_enums: Reject string aliases unless explicitly disabled.
     :returns: Matching overload indices, argument context, result and diagnostics.
     """

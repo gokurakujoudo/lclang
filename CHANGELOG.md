@@ -173,6 +173,9 @@
 - A type environment now rejects unrelated Python classes that claim the
   same type identifier with `LCL881241`. Use separate environments or
   declare the types manually with distinct names.
+- Host calls now accept subclasses of registered Python classes. The type
+  reader also resolves Python `type` aliases, including generic aliases such
+  as `type Batch[T] = list[T]`. JSON exports keep the version 1 format.
 - Infer parameter and return types for LCL arrow functions from declared
   signatures, defaults and calls, including calls before a definition.
   Recursive types that exceed the inference budget produce warning `LCL154591`.

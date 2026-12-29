@@ -1,7 +1,7 @@
 """Translate trusted Python annotations into detached host type descriptors.
 
-Defines ``AnnotationReader``, ``read_hints``, ``has_forward_hint``
-and ``is_annotation``.
+Defines ``AnnotationReader``, ``AliasScope``, ``MAX_ALIAS_EXPANSIONS``, ``read_hints``,
+``has_forward_hint`` and ``is_annotation``.
 """
 
 from annotationlib import Format, ForwardRef, get_annotations
@@ -17,6 +17,7 @@ from typing import (
     Final,
     Literal,
     Self,
+    TypeAliasType,
     TypeVar,
     Union,
     cast,
@@ -31,6 +32,12 @@ from lclang.lang.types.declaration_validation import Scalar
 from lclang.lang.types.python_type_names import read_class_name, read_type_identifier
 from lclang.lang.types.type_declaration import TypeDeclaration
 from lclang.lang.types.type_descriptor import TypeDescriptor
+
+# Count alias visits per reader. A total budget also bounds work for branching
+# aliases, while keeping ordinary chains well below Python's recursion limit.
+MAX_ALIAS_EXPANSIONS = 64
+
+type AliasScope = tuple[TypeAliasType, dict[object, object]]
 
 
 def read_hints(
@@ -110,7 +117,7 @@ def is_annotation(value: object) -> bool:
         value is None
         or value is Self
         or issubclass(type(value), type)
-        or type(value) in (TypeVar, ForwardRef, str)
+        or type(value) in (TypeVar, TypeAliasType, ForwardRef, str)
         or getattr_static(type, "__module__").__get__(type(value))
         in ("typing", "types", "collections.abc")
         and get_origin(value) is not None
@@ -141,6 +148,8 @@ class AnnotationReader:
     :param incomplete: Whether a supported annotation was unavailable.
     :param receiver: Actual owner of a separately registered bound method.
     :param missing_members: Names of members with unresolved annotations.
+    :param aliases: Active aliases and their type arguments, outermost first.
+    :param expansions: Alias visits already charged to this reader.
     """
 
     references: dict[str, TypeDeclaration] = field(default_factory=dict[str, TypeDeclaration])
@@ -148,6 +157,8 @@ class AnnotationReader:
     incomplete: bool = False
     receiver: type | None = None
     missing_members: set[str] = field(default_factory=set[str])
+    aliases: list[AliasScope] = field(default_factory=list[AliasScope])
+    expansions: int = 0
 
     def identify_class(self, cls: type) -> str:
         """Record the class until all hints in one registration have been read.
@@ -159,13 +170,14 @@ class AnnotationReader:
         self.classes.append((name, cls))
         return name
 
-    def mark_unknown(self) -> TypeDescriptor:
+    def mark_unknown(self, alias: str | None = None) -> TypeDescriptor:
         """Mark a gap without saving the annotation, exception or default value.
 
+        :param alias: Alias label to retain for diagnostics.
         :returns: An unknown type for the affected position.
         """
         self.incomplete = True
-        return TypeDescriptor("unknown")
+        return TypeDescriptor("unknown", _alias=alias)
 
     def read_type(self, annotation: object, *, result: bool = False) -> TypeDescriptor:
         """Convert one annotation and its arguments without materializing a value.
@@ -189,9 +201,22 @@ class AnnotationReader:
         if issubclass(type(annotation), type):
             return self.read_class(cast(type, annotation))
         if type(annotation) is TypeVar:
+            for index in reversed(range(len(self.aliases))):
+                _, scope = self.aliases[index]
+                if annotation in scope:
+                    # The argument in Batch[Batch[int]] belongs to the caller's scope.
+                    active = self.aliases
+                    self.aliases = active[:index]
+                    try:
+                        return self.read_type(scope[annotation], result=result)
+                    finally:
+                        self.aliases = active
             return TypeDescriptor("typevar", name=annotation.__name__)
         origin = get_origin(annotation)
         args = get_args(annotation)
+        alias = annotation if type(annotation) is TypeAliasType else origin
+        if type(alias) is TypeAliasType:
+            return self.read_alias(alias, args, result)
         if origin is Annotated or origin is ClassVar or origin is Final:
             return self.read_type(args[0], result=result)
         if result and (origin is Awaitable or origin is Coroutine) and args:
@@ -206,8 +231,11 @@ class AnnotationReader:
             return self.mark_unknown()
         if origin is Callable and args:
             return self.read_callable(args[0], args[1])
-        if origin is type and args and isinstance(args[0], type):
-            return self.read_class(args[0], as_class=True)
+        if origin is type and args:
+            value = self.read_type(args[0])
+            if value.kind in ("instance", "enum"):
+                return TypeDescriptor("class", name=value.name)
+            return TypeDescriptor("generic", name="type", args=(value,))
         if isinstance(origin, type) and args:
             return TypeDescriptor(
                 "generic",
@@ -216,11 +244,42 @@ class AnnotationReader:
             )
         return self.mark_unknown()
 
-    def read_class(self, cls: type, *, as_class: bool = False) -> TypeDescriptor:
+    def read_alias(
+        self, alias: TypeAliasType, args: tuple[Any, ...], result: bool
+    ) -> TypeDescriptor:
+        """Expand a trusted alias while keeping recursion local to its own branch.
+
+        :param alias: Python alias, possibly lazy or recursive.
+        :param args: Type arguments supplied at this use.
+        :param result: Whether to unwrap an awaited result.
+        :returns: The target type with unknowns for unresolved positions.
+        :raises BaseException: If Python signals control flow during evaluation.
+        """
+        parameters = alias.__type_params__
+        if (
+            any(alias is active for active, _ in self.aliases)
+            or self.expansions >= MAX_ALIAS_EXPANSIONS
+            or len(parameters) != len(args)
+            or not all(type(p) is TypeVar for p in parameters)
+        ):
+            return self.mark_unknown(alias.__name__)
+        self.expansions += 1
+        try:
+            target = alias.__value__
+        except Exception as error:
+            if not is_ordinary_failure(error):
+                raise
+            return self.mark_unknown(alias.__name__)
+        self.aliases.append((alias, dict(zip(parameters, args, strict=True))))
+        try:
+            return self.read_type(target, result=result)
+        finally:
+            self.aliases.pop()
+
+    def read_class(self, cls: type) -> TypeDescriptor:
         """Keep custom classes and enums distinct from primitive types.
 
         :param cls: Annotated Python class.
-        :param as_class: Whether a class object is expected.
         :returns: A named reference with no retained class object.
         """
         if getattr_static(type, "__module__").__get__(cls) in (
@@ -229,15 +288,10 @@ class AnnotationReader:
             "decimal",
             "pathlib",
         ):
-            primitive = TypeDescriptor("named", name=read_type_identifier(cls))
-            return (
-                TypeDescriptor("generic", name="type", args=[primitive]) if as_class else primitive
-            )
+            return TypeDescriptor("named", name=read_type_identifier(cls))
         name = self.identify_class(cls)
         kind = "enum" if issubclass(cls, Enum) else "class"
         self.references[name] = TypeDeclaration(name, kind)
-        if as_class:
-            return TypeDescriptor("class", name=name)
         return TypeDescriptor("instance" if kind == "class" else kind, name=name)
 
     def read_callable(self, arguments: object, result: object) -> TypeDescriptor:

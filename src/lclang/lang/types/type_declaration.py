@@ -1,11 +1,13 @@
 """Named host types and their visible bindings.
 
 Defines ``MemberSpec``, ``bind_instance_signature``, ``make_instance_method``,
-``get_unbound_method``, ``TypeDeclaration``, ``iter_member_types`` and ``TypeBinding``.
+``get_unbound_method``, ``TypeDeclaration``, ``get_class_lineage``,
+``iter_member_types`` and ``TypeBinding``.
 """
 
 from collections.abc import Iterator, Sequence
 from dataclasses import KW_ONLY, dataclass, field, replace
+from weakref import ref
 
 from lclang.error import DataModelErrorCode, LclValidationError
 from lclang.error.operation_guard import guard_constructor
@@ -138,6 +140,7 @@ class TypeDeclaration:
     :param kind: One of ``class``, ``enum`` and ``namespace``.
     :param members: Member declarations in display order.
     :param type_parameters: Generic type variables in substitution order.
+    :param _lineage: Opaque identity tokens for a registered Python class and its bases.
     :param description: Public help text.
     :param span: Optional host location for navigation.
     :raises LclValidationError: If the metadata is invalid or names repeat.
@@ -150,6 +153,7 @@ class TypeDeclaration:
     type_parameters: Sequence[TypeDescriptor] = ()
     description: str = ""
     span: SourceSpan | None = None
+    _lineage: tuple[ref[type], ...] = field(default=(), repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """Detach member and parameter lists and check local name uniqueness."""
@@ -161,6 +165,10 @@ class TypeDeclaration:
         object.__setattr__(self, "span", detach_location(self.span))
         members = freeze_sequence(self.members, MemberSpec)
         parameters = freeze_sequence(self.type_parameters, TypeDescriptor)
+        require_declaration(
+            type(self._lineage) is tuple and all(type(token) is ref for token in self._lineage),
+            "expected class identity references",
+        )
         validate_unique_names(m.name for m in members)
         require_declaration(
             all(t.kind == "typevar" for t in parameters),
@@ -177,6 +185,16 @@ class TypeDeclaration:
                 )
         object.__setattr__(self, "members", members)
         object.__setattr__(self, "type_parameters", parameters)
+
+
+def get_class_lineage(declaration: TypeDeclaration) -> tuple[ref[type], ...]:
+    """Read the identity tokens without consulting Python classes.
+
+    :param declaration: A class definition or another named declaration.
+    :returns: The class and its bases in resolution order, empty for manual types.
+        Compare tokens by identity. Equality could invoke a host metaclass.
+    """
+    return declaration._lineage  # pyright: ignore[reportPrivateUsage]
 
 
 def iter_member_types(
