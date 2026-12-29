@@ -14,7 +14,7 @@ src/lclang/
     common/        identifiers, source locations, records, grammar version and markers
     ast/           immutable node families and visitor contracts
     types/         host declarations, signatures and frozen snapshots
-    analysis/      lexical scopes, binding selection and reference locations
+    analysis/      lexical scopes, expression types, diagnostics and editor queries
     engine/
       lexer/       tokens, string scanning and f-string scanning
       parser/      Pratt core, displays, comprehensions and special forms
@@ -62,6 +62,22 @@ Optional verbose diagnostics share one failure scope in `error/verbose_guard.py`
 The scope also supplies producer decorators through the standard-library
 `ContextDecorator`. Explicit display work uses the scope's `required` flag;
 the surrounding execution owns business exceptions and resource cleanup.
+
+## Tracing an expression type
+
+To add a container to expression analysis, follow the expression from its
+syntax to a call that uses the result. These files live in `lang/analysis/`.
+
+1. `type_inference.py` selects the container. `type_compatibility.py` builds
+   named types, generic applications and unions without issuing diagnostics.
+   The underlying `TypeDescriptor` lives in `lang/types/`.
+2. `container_inference.py` determines the item type. Comprehensions,
+   starred displays and incomplete editor expressions all use `infer_item`.
+3. `type_matching.py` decides which interfaces the container implements.
+   For example, an `AsyncIterator[int]` satisfies `AsyncIterable[int]`.
+   `generic_inference.py` uses the same projection to infer type arguments.
+4. `assignability.py` locates incompatible expressions. `call_checking.py`
+   reports the selected issue at that source range.
 
 ## Test packages
 

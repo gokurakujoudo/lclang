@@ -1,10 +1,10 @@
-"""Check type relationships and project concrete containers onto generic interfaces.
+"""Match types to interfaces independently of expression syntax and diagnostics.
 
-Defines ``project_arguments``, ``accepts_type``, ``match_callback``, ``accepts_callback``
-and ``matches_literal``.
+Defines ``ITEM_PROTOCOLS``, ``project_arguments``, ``accepts_type``, ``match_callback``,
+``accepts_callback`` and ``matches_literal``.
 """
 
-from lclang.lang.analysis.container_inference import infer_item
+from lclang.lang.analysis.container_inference import ASYNC_ITERABLES, infer_item
 from lclang.lang.analysis.member_resolution import expand_literals
 from lclang.lang.analysis.type_compatibility import UNKNOWN, make_named
 from lclang.lang.types import CallableSignature, ParameterSpec, TypeDescriptor
@@ -17,6 +17,18 @@ SETS = ("set", "frozenset", "Set")
 SIZED = (*SEQUENCES, *MAPPINGS, *SETS)
 ITERABLES = (*SIZED, "Iterable", "Iterator", "Generator", "Reversible")
 OPEN_KINDS = ("unknown", "typevar", "self")
+
+# These generic protocols project a single item type from the listed sources.
+# Async and synchronous iterators require different Python iteration methods.
+ITEM_PROTOCOLS = {
+    "Iterable": ITERABLES,
+    "Iterator": ("Generator",),
+    "AsyncIterable": ASYNC_ITERABLES,
+    "AsyncIterator": ("AsyncGenerator",),
+    "Sequence": SEQUENCES,
+    "Set": SETS,
+    "Reversible": (*SEQUENCES, "dict"),
+}
 
 
 def project_arguments(
@@ -39,20 +51,7 @@ def project_arguments(
         return args or (UNKNOWN,) * len(expected.args)
     if name == "PathLike" and source == "Path":
         return (make_named("str"),)
-    if name == "AsyncIterable" and source in ("AsyncIterator", "AsyncGenerator"):
-        return (args[0] if args else UNKNOWN,)
-    if (
-        name == "Iterable"
-        and source in ITERABLES
-        or name == "Sequence"
-        and source in SEQUENCES
-        or name == "Set"
-        and source in SETS
-        or name == "Reversible"
-        and source in (*SEQUENCES, "dict")
-    ):
-        if source in ("Generator", "Set", "Reversible") and args:
-            return (args[0],)
+    if source in ITEM_PROTOCOLS.get(name or "", ()):
         return (infer_item(actual),)
     return None
 

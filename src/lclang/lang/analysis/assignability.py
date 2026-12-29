@@ -1,4 +1,4 @@
-"""Find the source expressions responsible for an incompatible argument or field.
+"""Locate incompatible arguments, fields and individual container items in source.
 
 Defines ``check_assignment``, ``AssignmentContext`` and ``get_literal_value``.
 """

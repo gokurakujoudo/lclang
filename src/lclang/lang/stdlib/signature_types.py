@@ -2,10 +2,17 @@
 
 Defines ``TEXT``, ``INTEGER``, ``BOOLEAN``, ``DATE``, ``NONE``, ``UNKNOWN``, ``ELLIPSIS``,
 ``ITEM``, ``KEY``, ``VALUE``, ``DEFAULT``, ``make_generic``, ``make_union``, ``make_callable``,
-``make_positional``, ``make_method``, ``BINARY``, ``BYTE_ARRAY`` and ``TEXT_OR_BYTES``.
+``make_positional``, ``make_method``, ``declare_function``, ``BINARY``, ``BYTE_ARRAY``
+and ``TEXT_OR_BYTES``.
 """
 
-from lclang.lang.types import CallableSignature, MemberSpec, ParameterSpec, TypeDescriptor
+from lclang.lang.types import (
+    CallableSignature,
+    MemberSpec,
+    ParameterSpec,
+    TypeDescriptor,
+    TypeEnvironment,
+)
 
 # Unitless references use the public descriptor vocabulary. Keep a missing value
 # distinct from an unknown type, and repeated tuple elements distinct from a fixed tuple.
@@ -63,6 +70,19 @@ def make_callable(result: TypeDescriptor, *parameters: ParameterSpec) -> TypeDes
     :returns: A callable with a single signature.
     """
     return TypeDescriptor("callable", signatures=(CallableSignature(parameters, result),))
+
+
+def declare_function(
+    environment: TypeEnvironment, name: str, result: TypeDescriptor, *parameters: ParameterSpec
+) -> None:
+    """Register a function that has a single calling convention.
+
+    :param environment: Destination for the validated declaration.
+    :param name: Function name visible to LCL.
+    :param result: Result type after automatic awaiting.
+    :param parameters: Parameters in declaration order.
+    """
+    environment.define_function(name, signatures=(CallableSignature(parameters, result),))
 
 
 def make_method(name: str, result: TypeDescriptor, *parameters: ParameterSpec) -> MemberSpec:

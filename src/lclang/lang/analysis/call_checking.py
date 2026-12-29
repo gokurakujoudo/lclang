@@ -8,6 +8,7 @@ from dataclasses import replace
 
 from lclang.error import LanguageErrorCode
 from lclang.lang.analysis.call_results import CallIssue, CallResolution
+from lclang.lang.analysis.container_inference import ASYNC_ITERABLES
 from lclang.lang.analysis.inference_state import InferenceState, describe_type
 from lclang.lang.analysis.member_resolution import resolve_member
 from lclang.lang.analysis.overload_resolution import resolve_call
@@ -22,6 +23,7 @@ from lclang.lang.ast import (
     LclSafeAttribute,
     LclUnary,
 )
+from lclang.lang.stdlib.builtin_signatures import SYNCHRONOUS_CALLBACK
 from lclang.lang.types import CallableSignature, TypeDescriptor
 
 # Unitless issue tags are emitted by binding and overload matching. Keep their
@@ -54,11 +56,19 @@ def report_issue(state: InferenceState, issue: CallIssue) -> None:
     code, message = CALL_ISSUES[issue.kind]
     if issue.parameter_name is not None:
         message += f" Parameter '{issue.parameter_name}'."
-    if issue.expected is not None and issue.actual is not None:
-        message += (
-            f" Expected {describe_type(issue.expected)},"
-            f" received {describe_type(issue.actual)}."
-        )
+    if issue.expected is SYNCHRONOUS_CALLBACK:
+        message += " This built-in requires a synchronous callback. Use a comprehension instead."
+    elif issue.expected is not None and issue.actual is not None:
+        if issue.actual.name in ASYNC_ITERABLES and issue.expected.name == "Iterable":
+            message += (
+                f" Expected a synchronous iterable, received {describe_type(issue.actual)}."
+                " Use iter.collect(...) to supply a list."
+            )
+        else:
+            message += (
+                f" Expected {describe_type(issue.expected)},"
+                f" received {describe_type(issue.actual)}."
+            )
     state.report(
         code,
         issue.node.span,

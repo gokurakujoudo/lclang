@@ -345,6 +345,22 @@ An unpacked value of unknown length can leave the number of
 arguments undecided. In that case the analyzer reports only conflicts it
 can establish. A bad item in a list can have its own diagnostic range.
 
+An LCL generator expression produces an asynchronous iterator. For example,
+`(x for x in [1, 2])` has type `AsyncIterator[int]`. A comprehension,
+a starred display or `iter.collect` can consume it directly. Python's
+`sum` needs a synchronous iterable, so the analyzer flags the argument in
+`sum((x for x in [1, 2]))`. Use `sum([x for x in [1, 2]])` or, for an
+existing asynchronous source, `sum(iter.collect(rows))`.
+
+The analyzer uses the declared item type of a host `AsyncIterable[T]`,
+`AsyncIterator[T]` or `AsyncGenerator[T, Send]` for loop variables and
+member completions. An unknown input leaves the item type open.
+
+The standard `filter` predicate and the `key` argument to `sorted`, `min`
+and `max` must run synchronously. The analyzer flags a direct LCL arrow in
+these positions. Use a comprehension for an LCL predicate. A host function
+with the same name uses its own declaration.
+
 Operators on host types use their declared signatures. For instance,
 declaring a method `__and__(self, other: Self) -> Self` on a dependency
 type allows `prices & positions` when both operands have that type.

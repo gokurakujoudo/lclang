@@ -49,6 +49,9 @@
 
 ### Expression evaluation and formatting
 
+- The analyzer now reports `AsyncIterator[T]` for an LCL generator expression.
+  It flags asynchronous inputs to synchronous consumers such as `sum`. Use
+  `iter.collect` or a comprehension to collect those values first.
 - The built-in `filter` predicate and the `key` argument to `sorted`, `min`
   and `max` now raise `LCL132197` for asynchronous callbacks. Use a
   comprehension such as `[x for x in values if x > 0]` for an LCL predicate.
