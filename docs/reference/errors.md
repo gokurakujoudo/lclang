@@ -5,6 +5,9 @@ records, code tables, and rendering helpers live in `lclang.error`. Each builtin
 code has a specific meaning; argument names, source paths, and task names belong
 in the diagnostic message and context.
 
+For an editor, [translate the primary and related locations](analysis.md#apply-an-edit-to-the-right-revision)
+using the source index of each location's own document.
+
 `LclError.verbose_failure_id` is None until an enabled verbose logger first
 observes the failure. The process-local identifier survives propagation,
 diagnostic copies, group derivation and cached returns. Error rendering includes
@@ -91,6 +94,7 @@ retain their native propagation behavior.
 | `code` | Builtin identifier or application code |
 | `message` | Description of the detected failure |
 | `span` | Source range, with its retained source snapshot when available |
+| `related_locations` | Tuple of other ranges that explain the error, such as an opening bracket |
 | `variable_stack` | Active definition names, from the request to the failure |
 | `evaluation_context` | Detached definition, LCL/Python call and using-target frames with values already read |
 | `config_stack` | Loading route, including source introductions and their ranges |
@@ -137,6 +141,75 @@ families provide corresponding application boundaries.
 `LclAttributeError` also inherits `AttributeError`. Missing attributes therefore
 work with `hasattr` and `getattr(obj, name, default)`. Frozen data uses
 `LclFrozenAttributeError`, which also preserves `FrozenInstanceError`.
+
+## Related locations and editor diagnostics
+
+If a closing delimiter does not match, the parser keeps its usual exception,
+code and primary span. The first related location points to the opening
+delimiter and names the expected closer. At the end of an unfinished expression,
+the primary span can be empty. Inside an f-string it can cover the enclosing
+literal. The related range still selects the opening character.
+
+If input ends immediately after `f"{` or after whitespace in that field,
+the scanner reports an empty expression (`LCL114493`). An unfinished conversion
+such as `f"{day!` reports `LCL114471`. Both ranges end at the source boundary
+and refer back to the nearest open `{`. A closed empty field such as `f"{}"`
+has no missing delimiter.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.config import parse_config
+from lclang.error import AnalysisDiagnostic, LclConfigSyntaxError, TextEdit
+
+try:
+    parse_config("values: [\n    1,\n    2,\n    3\n)")
+except LclConfigSyntaxError as error:
+    assert error.code == "LCL121414"
+    assert error.span is not None
+    assert (error.span.start.line, error.span.start.column) == (5, 1)
+    (opening,) = error.related_locations
+    assert (opening.span.start.line, opening.span.start.column) == (1, 9)
+    diagnostic = AnalysisDiagnostic(
+        error.code, "error", error.message, error.span,
+        document_id=7,
+        related_locations=error.related_locations,
+        fixes=(TextEdit(error.span, "]", document_id=7),),
+    )
+    assert diagnostic.span is not None and diagnostic.span.snapshot is None
+    assert diagnostic.fixes[0].replacement == "]"
+else:
+    raise AssertionError("expected a closing bracket")
+```
+
+The host can use the two locations to highlight `)` and `[` together. It decides
+whether to offer or apply the replacement. Constructing a record never edits a
+file. The three frozen records in `lclang.error` use the following fields.
+
+| Record | Required arguments | Optional keyword arguments |
+| --- | --- | --- |
+| `RelatedLocation` | `span`, `message` | `document_id` |
+| `TextEdit` | `span`, `replacement` (empty text deletes the range) | `document_id` |
+| `AnalysisDiagnostic` | `code`, `severity`, `message`, `span` (can be `None`) | `document_id`, `related_locations`, `expected_type`, `actual_type`, `suggestions`, `fixes` |
+
+Use `error`, `warning` or `information` for severity. A document ID is an
+integer supplied by the host. It defaults to `None`, as do the two type
+descriptions, which take display text. Related locations, suggestion strings
+and edits each form a tuple and default to `()`. Invalid fields raise
+`LclValidationError`.
+
+These records keep coordinates and origins but drop source snapshots, including
+those in proposed edits. Use display-safe text for messages, suggestions and
+replacements. Keep credentials and runtime values out of those fields. Exception
+rendering shows related coordinates once across a chain of wrappers, omits
+related source excerpts and hides related messages under masking.
+Use plain text, tuples and source coordinates for detached records. They
+reject container subclasses and malformed origins that could retain extra
+host data. A `StrEnum` error code becomes a plain string.
+
+Strict parsing still accepts a source name supplied as a string subclass,
+including a `StrEnum`. The primary range keeps the caller's origin. Related
+locations use a plain name. When the parser cannot safely copy an origin,
+it leaves the related range out and preserves the original syntax error.
 
 ## Multiple failures and control signals
 
@@ -281,6 +354,36 @@ Error in evaluating answer [LCL233311: unknown variable: lost]
 
 Supply the intended host binding, add its definition, or correct its spelling.
 Use a fallback only when absence is part of the application's contract.
+
+## Invalid field type
+
+The host sees `LCL881251` while registering a [field rule](configuration.md#type-names-in-field-rules)
+if the annotation contains a type name the schema cannot resolve.
+For a container, pass the Python annotation itself.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.config import ConfigSchema, analyze_config
+from lclang.error import LclValidationError
+
+schema = ConfigSchema()
+try:
+    schema.define_field("tasks.*.codes", "list[int]")
+except LclValidationError as error:
+    assert error.code == "LCL881251"
+else:
+    raise AssertionError("An annotation expression in a string must be rejected")
+
+assert schema.get_field("tasks.nav.codes") is None
+schema.define_field("tasks.*.codes", list[int])
+assert not analyze_config("tasks.nav.codes: [0, 1]", schema=schema).diagnostics
+issue, = analyze_config('tasks.nav.codes: [0, "1"]', schema=schema).diagnostics
+assert issue.code == "LCL341191"
+```
+
+The failed registration leaves the path available for another attempt.
+Once the rule is in place, `LCL341191` identifies a bad value in the
+author's configuration. The host can highlight the quoted `"1"`.
 
 ## Configuration read failure
 
@@ -661,6 +764,22 @@ inspect common failures.
 | `LCL141192` | Language → Printer → Print expressions → Input type → Other input type → unsupported ast node | Unsupported AST node: the supplied value. | Call `internal_render` with `required input=None` for the required unsupported ast node: the supplied value. | Supply the declared input type. | LclValidationError |
 | `LCL141193` | Language → Printer → Print expressions → Input type → Other input type → call contains an unsupported argument node | Call contains an unsupported argument node. | Call `internal_argument` with `required input=None` for the required call contains an unsupported argument node. | Supply the declared input type. | LclValidationError |
 | `LCL141890` | Language → Printer → Print expressions → External operation → Native boundary failure → No further refinement | A native operation failed after entering this boundary. | A supplied value or implementation raises during `render_atom`. | Inspect the native cause and the operation note. | LclErrorGroup (grouped failures) / LclEvaluationError |
+| `LCL151311` | Language → Static analysis → Resolve symbols → Name or attribute resolution → Unbound name → unknown symbol | A name has no visible declaration. | Analyze `missing + 1` without declaring `missing`. | Declare the name in the document or host catalog. | AnalysisDiagnostic (error) |
+| `LCL151321` | Language → Static analysis → Resolve symbols → Name or attribute resolution → Missing member → unknown member | A known receiver has no such member. | Misspell a declared enum member. | Choose a declared member or add its type. | AnalysisDiagnostic (error) |
+| `LCL152161` | Language → Static analysis → Check calls → Input type → Callable type → not callable | The target type has no call signature. | Analyze `3()`. | Use a function or another declared callable. | AnalysisDiagnostic (error) |
+| `LCL152191` | Language → Static analysis → Check calls → Input type → Argument compatibility → argument type mismatch | A supplied value does not match the parameter type. | Pass text to a parameter declared as a date. | Pass the declared type or correct the signature. | AnalysisDiagnostic (error or warning) |
+| `LCL152192` | Language → Static analysis → Check calls → Input type → Argument compatibility → no matching overload | No overload accepts the arguments. | Pass text to `abs`. | Choose an overload with compatible parameters. | AnalysisDiagnostic (error) |
+| `LCL152271` | Language → Static analysis → Check calls → Input value → Required argument → missing argument | A required parameter has no corresponding input. | Analyze `len()`. | Supply the required argument. | AnalysisDiagnostic (error) |
+| `LCL152441` | Language → Static analysis → Check calls → Syntax → Argument binding → argument binding conflict | More than one argument binds the same parameter. | Supply one parameter by position and again by name. | Remove the duplicate binding. | AnalysisDiagnostic (error) |
+| `LCL152442` | Language → Static analysis → Check calls → Syntax → Argument binding → unexpected argument | An extra argument has no parameter. | Analyze `len([], 1)`. | Remove the extra argument or check the keyword name. | AnalysisDiagnostic (error) |
+| `LCL153191` | Language → Static analysis → Analyze operators → Input type → Unsupported operand type → unsupported operands | An operator cannot combine the supplied types. | Analyze `1 + 'x'`. | Provide compatible operands. | AnalysisDiagnostic (error) |
+| `LCL153192` | Language → Static analysis → Analyze operators → Input type → Unsupported operand type → invalid index type | The receiver does not support the given index. | Analyze `[1]['x']`. | Check the container and index types. | AnalysisDiagnostic (error) |
+| `LCL154391` | Language → Static analysis → Infer expression types → Name or attribute resolution → Insufficient type evidence → unknown type | The available evidence does not establish a type. | Enable unknown type reporting for an opaque binding. | Provide a declaration or a more specific annotation. | AnalysisDiagnostic (information) |
+| `LCL154591` | Language → Static analysis → Infer expression types → Work limit → Type inference budget → inference limit | A local type kept changing or grew too large. | Analyze `f: x -> [f(x)]`. | Simplify the recursive expression or supply a host signature. | AnalysisDiagnostic (warning) |
+| `LCL155891` | Language → Static analysis → Read Python annotations → External operation → Annotation or signature lookup → annotation unavailable | A Python annotation or callable signature is unavailable. | Register a callable with no inspectable signature. | Supply an explicit signature or member declaration. | AnalysisDiagnostic (warning) |
+| `LCL156151` | Language → Static analysis → Validate analysis input → Input type → Document kind → wrong document kind | The analysis entry point expects a different syntax tree. | Pass configuration syntax to expression analysis. | Select the entry point for the document. | LclValidationError |
+| `LCL156191` | Language → Static analysis → Validate analysis input → Input type → Analysis input → invalid analysis argument | A caller supplied an invalid analysis option or input. | Pass an integer as an analysis flag. | Use an AnalysisOptions instance with Boolean fields and frozen host types. | LclValidationError |
+| `LCL156241` | Language → Static analysis → Validate analysis input → Input value → Conflicting values → conflicting document metadata | The supplied metadata conflicts with a parsed document. | Analyze a syntax snapshot with a different revision. | Reuse its stored origin and revision or parse the new text. | LclValidationError |
 
 ### 2: Runtime
 
@@ -843,6 +962,13 @@ inspect common failures.
 | `LCL334272` | Configuration → Configuration composition → Model → Input value → Required structure → config declarations must share their document origin | Config declarations must share their document origin. | Call `ConfigDocument` when `any((item.span.origin != self.origin for item in declarations))` is true. | Correct the invalid value or declaration. | LclValidationError |
 | `LCL334291` | Configuration → Configuration composition → Model → Input value → Other invalid value → config import alias cannot be reserved | Config import alias cannot be reserved. | Call `ConfigImport` when `self.alias.startswith('__')` is true. | Correct the invalid value or declaration. | LclValidationError |
 | `LCL334890` | Configuration → Configuration composition → Model → External operation → Native boundary failure → No further refinement | A native operation failed after entering this boundary. | A supplied value or implementation raises during `ConfigDefinition`. | Inspect the native cause and the operation note. | LclErrorGroup (grouped failures) / LclValidationError |
+| `LCL341191` | Configuration → Static analysis → Check configuration fields → Input type → Other input type → field type mismatch | The effective definition has a type the field does not accept. | Assign a string to a field that requires an integer. | Check the expected type and correct the final definition. | AnalysisDiagnostic (error) |
+| `LCL341241` | Configuration → Static analysis → Check configuration fields → Input value → Conflicting values → field rule conflict | Two rules with the same specificity can match one field. | Register both `tasks.*.argv` and `tasks.nav.*`. | Remove the overlap or use an exact path for the exception. | LclValidationError |
+| `LCL341251` | Configuration → Static analysis → Check configuration fields → Input value → Invalid spelling or format → invalid field pattern | A path or rule has an invalid segment. | Register `tasks.na*.argv`. | Use a complete identifier or one `*` per segment. Look up fields by concrete path. | LclValidationError |
+| `LCL342241` | Configuration → Static analysis → Resolve source snapshots → Input value → Conflicting values → duplicate document | The same path has conflicting registrations. | Provide two source revisions at one path. | Use a fresh source catalog for the new revision. | LclValidationError |
+| `LCL342242` | Configuration → Static analysis → Resolve source snapshots → Input value → Conflicting values → stale import mapping | The site is invalid or a mapping belongs to an older source revision. | Construct an `ImportSite` with a negative offset or change a mapped document's revision. | Map the site returned for the current revision. | LclValidationError or AnalysisDiagnostic (information) |
+| `LCL342381` | Configuration → Static analysis → Resolve source snapshots → Name or attribute resolution → Target constraint → unresolved target | No source is available to resolve a directive. | Analyze a file containing a `using` directive without its target. | Keep names from that source unresolved until the host supplies the source. | AnalysisDiagnostic (information) |
+| `LCL342382` | Configuration → Static analysis → Resolve source snapshots → Name or attribute resolution → Target constraint → source context required | A relative path or a file identifier needs a base path. | Analyze a relative import in a pathless document. | Supply the path of the introducing document. | AnalysisDiagnostic (information) |
 
 ### 4: CLI
 
@@ -1207,6 +1333,10 @@ inspect common failures.
 | `LCL811223` | Core → Source positions → Source → Input value → Range violation → source offset cannot be negative | Source offset cannot be negative. | Call `SourcePosition` when `self.offset < 0` is true. | Correct the invalid value or declaration. | LclValidationError |
 | `LCL811291` | Core → Source positions → Source → Input value → Other invalid value → source span end cannot precede its start | Source span end cannot precede its start. | Call `SourceSpan` when `self.end.offset < self.start.offset` is true. | Correct the invalid value or declaration. | LclValidationError |
 | `LCL811890` | Core → Source positions → Source → External operation → Native boundary failure → No further refinement | A native operation failed after entering this boundary. | A supplied value or implementation raises during `SourceOrigin`. | Inspect the native cause and the operation note. | LclErrorGroup (grouped failures) / LclValidationError |
+| `LCL812221` | Core → Source positions → Coordinate conversion → Input value → Range violation → position out of range | A coordinate falls outside the text or line. | `SourceIndex("a").get_position_at(2)`. | Use a position from the start of the text through its end. | LclValidationError |
+| `LCL812222` | Core → Source positions → Coordinate conversion → Input value → Range violation → split utf16 pair | A UTF-16 position splits a surrogate pair. | `SourceIndex("😀").convert_from_utf16(Utf16Position(0, 1))`. | Move to the start or end of the character. | LclValidationError |
+| `LCL812223` | Core → Source positions → Coordinate conversion → Input value → Range violation → split crlf | An offset splits a CRLF newline. | `SourceIndex("\r\n").get_position_at(1)`. | Use the end of this line or the start of the next. | LclValidationError |
+| `LCL812241` | Core → Source positions → Coordinate conversion → Input value → Conflicting values → inconsistent position | The line and column point to a different offset. | `SourceIndex("x").get_offset_at(SourcePosition(1, 1, 1))`. | Recompute the position from the same text. | LclValidationError |
 | `LCL821211` | Core → AST values → Atoms → Input value → Empty value → ast name identifier cannot be empty | AST name identifier cannot be empty. | Use an empty required value in `LclName`. | Correct the invalid value or declaration. | LclValidationError |
 | `LCL821890` | Core → AST values → Atoms → External operation → Native boundary failure → No further refinement | A native operation failed after entering this boundary. | A supplied value or implementation raises during `LclConstant`. | Inspect the native cause and the operation note. | LclErrorGroup (grouped failures) / LclValidationError |
 | `LCL822211` | Core → AST values → Call arguments → Input value → Empty value → keyword argument name cannot be empty | Keyword argument name cannot be empty. | Use an empty required value in `LclKeywordArgument`. | Correct the invalid value or declaration. | LclValidationError |
@@ -1237,6 +1367,7 @@ inspect common failures.
 | `LCL831113` | Core → Diagnostic records → Error context → Input type → Text type → evaluation context requires a sourcespan and boolean mask | Evaluation context requires a SourceSpan and Boolean mask. | Call `EvaluationContextFrame` with `self.span=None` for the required evaluation context requires a sourcespan and boolean mask. | Supply the declared input type. | LclValidationError |
 | `LCL831131` | Core → Diagnostic records → Error context → Input type → Sequence type → argument must be a tuple of value records | The supplied value must be a tuple of the supplied value records. | Call `validate_record_tuple` with `value=None` for the required the supplied value must be a tuple of the supplied value records. | Supply the declared input type. | LclValidationError |
 | `LCL831141` | Core → Diagnostic records → Error context → Input type → Numeric or boolean type → diagnostic value requires a sourcespan and boolean mask | Diagnostic value requires a SourceSpan and Boolean mask. | Call `DiagnosticValue` with `self.span=None` for the required diagnostic value requires a sourcespan and boolean mask. | Supply the declared input type. | LclValidationError |
+| `LCL831142` | Core → Diagnostic records → Error context → Input type → Numeric or boolean type → document id type | A diagnostic document ID has the wrong type. | Pass `document_id=True` to `TextEdit`. | Use an integer other than a Boolean, or `None`. | LclValidationError |
 | `LCL831181` | Core → Diagnostic records → Error context → Input type → Annotation or source type → config load declaration span must be a sourcespan or none | Config load declaration span must be a SourceSpan or None. | Call `ConfigLoadFrame` with `self.declaration_span=None` for the required config load declaration span must be a sourcespan or none. | Supply the declared input type. | LclValidationError |
 | `LCL831191` | Core → Diagnostic records → Error context → Input type → Other input type → config load origin must be a sourceorigin | Config load origin must be a SourceOrigin. | Call `ConfigLoadFrame` with `self.origin=None` for the required config load origin must be a sourceorigin. | Supply the declared input type. | LclValidationError |
 | `LCL831192` | Core → Diagnostic records → Error context → Input type → Other input type → callable definition type | Diagnostic callable metadata has an unsupported type. | Pass `callable_definition=1` to `DiagnosticValue`. | Pass PythonCallableDefinition or None. | LclValidationError |
@@ -1244,6 +1375,7 @@ inspect common failures.
 | `LCL831212` | Core → Diagnostic records → Error context → Input value → Empty value → callable definition text | Callable definition text is empty or not text. | Call `PythonCallableDefinition('', 'app.py', 1)`. | Provide nonempty qualified-name and filename text. | LclValidationError |
 | `LCL831221` | Core → Diagnostic records → Error context → Input value → Range violation → callable definition line | Callable definition line is not a positive integer. | Call `PythonCallableDefinition('callback', 'app.py', 0)`. | Use a positive integer line; Boolean values are invalid. | LclValidationError |
 | `LCL831251` | Core → Diagnostic records → Error context → Input value → Invalid spelling or format → evaluation context name or kind is invalid | Evaluation context name or kind is invalid. | Call `EvaluationContextFrame` when `not self.name or self.kind not in {'definition', 'function', 'target'}` is true. | Correct the invalid value or declaration. | LclValidationError |
+| `LCL831252` | Core → Diagnostic records → Error context → Input value → Invalid spelling or format → diagnostic severity | The severity is unsupported. | Call `AnalysisDiagnostic("APP", "info", "Check this call", None)`. | Use `error`, `warning` or `information`. | LclValidationError |
 | `LCL831890` | Core → Diagnostic records → Error context → External operation → Native boundary failure → No further refinement | A native operation failed after entering this boundary. | A supplied value or implementation raises during `DiagnosticValue`. | Inspect the native cause and the operation note. | LclErrorGroup (grouped failures) / LclValidationError |
 | `LCL841111` | Core → Binding names → Scopes → Input type → Text type → binding name must be a string | Binding name must be a string. | Call `validate_qualified_name` with `name=None` for the required binding name must be a string. | Supply the declared input type. | LclValidationError |
 | `LCL841221` | Core → Binding names → Scopes → Input value → Range violation → scoped binding prefix conflict | Scoped binding conflict between the supplied value and the supplied value. | Supply the conflicting declarations to `validate_real_conflicts`. | Correct the invalid value or declaration. | LclValidationError |
@@ -1271,6 +1403,10 @@ inspect common failures.
 | `LCL861391` | Core → Records → Records → Record attributes → Operation-specific failure → lclrecord is immutable | LclRecord is immutable. | In `LclRecord.__setattr__`, trigger: lclrecord is immutable. | Supply the name or correct the lookup. | LclAttributeError |
 | `LCL861392` | Core → Records → Records → Record attributes → Operation-specific failure → Implementation record attribute unavailable | A hidden implementation attribute was requested. | `LclRecord.__getattribute__` encounters this condition. | Supply the name or correct the lookup. | LclAttributeError |
 | `LCL861890` | Core → Records → Records → External operation → Native boundary failure → No further refinement | A native operation failed after entering this boundary. | A supplied value or implementation raises during `LclRecord`. | Inspect the native cause and the operation note. | LclAttributeError / LclErrorGroup (grouped failures) / LclValidationError |
+| `LCL881241` | Core → Static types → Declare host types → Input value → Conflicting values → type declaration conflict | Two declarations share one name, or different Python classes claim one type identifier. | Register the same variable twice in a `TypeEnvironment`. | Combine overloads or use distinct type identifiers for unrelated classes. | LclValidationError |
+| `LCL881251` | Core → Static types → Declare host types → Input value → Invalid spelling or format → invalid type descriptor | A declaration has invalid fields or refers to a missing or incompatible type. | Freeze a reference to an undeclared instance type. | Check the fields and register the matching declaration before freezing. | LclValidationError |
+| `LCL881271` | Core → Static types → Declare host types → Input value → Required structure → invalid signature | A callable has an invalid parameter list or lacks a signature. | Repeat a parameter name in a `CallableSignature`. | Give each parameter a unique name in call order. | LclValidationError |
+| `LCL882311` | Core → Static types → Query analysis documents → Name or attribute resolution → Document lookup → unknown document | A query refers to an unknown document instance. | Use document 1 for a standalone expression. | Choose an identifier from the analysis documents. | LclValidationError |
 
 ### 9: Standard library
 

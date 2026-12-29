@@ -318,8 +318,8 @@ fixed-point `recursive` helper and manifest APIs for a reviewed standard preset.
 ## Use calendars in ordinary async code
 
 Calendars live under `lclang.utils.calendar` and do not depend on parsing LCL.
-This example turns a weekend report date into the next weekday and then moves
-one further business day.
+For a single adjustment, pass the report date directly to `shift_bd`.
+Use a mapping when you need to chain several rules.
 
 <!-- lclang-doc-exec -->
 ```python
@@ -334,6 +334,7 @@ async def main() -> None:
     settlement_day = report_day.shift_n_days(1, ALL_WEEKDAYS)
 
     saturday = date(2024, 1, 6)
+    assert await ALL_WEEKDAYS.shift_bd(saturday, 1) == date(2024, 1, 8)
     assert await report_day.map_date(saturday) == date(2024, 1, 8)
     assert await settlement_day.map_date(saturday) == date(2024, 1, 9)
 
@@ -341,8 +342,9 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-The first mapping adjusts Saturday to Monday. The chained shift begins from
-that mapped value and reaches Tuesday. For calendar algebra, sparse policies,
+The direct shift counts from Saturday and reaches Monday. The first mapping
+also adjusts Saturday to Monday. The chained shift counts from that Monday
+and reaches Tuesday. For calendar algebra, sparse policies,
 strict JSON loading, and managed caches, continue with the
 [business-day calendar chapter](11-business-day-calendars.md).
 

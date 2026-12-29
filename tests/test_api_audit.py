@@ -14,12 +14,14 @@ import lclang.cli
 import lclang.config
 import lclang.error
 import lclang.lang
+import lclang.lang.analysis
 import lclang.lang.ast
 import lclang.lang.common
 import lclang.lang.engine
 import lclang.lang.runtime
 import lclang.lang.runtime.frame
 import lclang.lang.stdlib
+import lclang.lang.types
 import lclang.logger
 import lclang.utils
 import lclang.workflow
@@ -28,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_MODULES = (
     lclang,
     lclang.lang,
+    lclang.lang.analysis,
     lclang.error,
     lclang.lang.ast,
     lclang.lang.common,
@@ -39,6 +42,7 @@ PUBLIC_MODULES = (
     lclang.workflow,
     lclang.utils,
     lclang.lang.stdlib,
+    lclang.lang.types,
     lclang.logger,
 )
 API_NAMESPACE = {

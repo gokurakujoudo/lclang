@@ -63,6 +63,49 @@ limit; out-of-range dates or an exhausted search raise
 `DateOperationOutOfScopeException`. See the
 [calendar reference](../reference/calendar.md) for contracts and errors.
 
+## Shift one date in Python and LCL
+
+A report arrives on Saturday, December 19, 2026. Its previous processing
+day was Friday. Both the first eligible day on or after Saturday and the
+first business day strictly after Saturday fall on Monday.
+
+<!-- lclang-doc-exec -->
+```python
+import asyncio
+from datetime import date
+
+from lclang.lang import define_frame, define_module
+from lclang.utils.calendar import ALL_WEEKDAYS
+
+
+async def main() -> None:
+    saturday = date(2026, 12, 19)
+    friday = date(2026, 12, 18)
+    monday = date(2026, 12, 21)
+    rules = define_module(
+        "report",
+        {"processing_day": "calendars.ALL_WEEKDAYS.shift_bd(arrival, offset)"},
+    )
+    for count, expected in [(-1, friday), (0, monday), (1, monday)]:
+        assert await ALL_WEEKDAYS.shift_bd(saturday, count) == expected
+        mapping = ALL_WEEKDAYS.shift_n_days(count)
+        assert await mapping.map_date(saturday) == expected
+        async with define_frame(
+            rules, preset={"arrival": saturday, "offset": count}
+        ) as frame:
+            assert await frame.get("processing_day") == expected
+    assert await ALL_WEEKDAYS.shift_bd(friday, 0) == friday
+    assert await ALL_WEEKDAYS.shift_bd(friday, 1) == monday
+
+
+asyncio.run(main())
+```
+
+Use zero to keep a business day or roll a closed day forward. Use one
+when the result must come after the input. The difference shows up on
+Friday. Each Frame supplies a fresh offset, and LCL waits for the
+calendar operation before returning the result.
+
 ## Choose how to supply your calendar
 
 Each strategy implements the same calendar interface, but derives the other

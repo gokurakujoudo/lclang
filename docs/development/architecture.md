@@ -13,6 +13,8 @@ src/lclang/
   lang/            preferred parsing and Module/Frame construction APIs
     common/        identifiers, source locations, records, grammar version and markers
     ast/           immutable node families and visitor contracts
+    types/         host declarations, signatures and frozen snapshots
+    analysis/      lexical scopes, binding selection and reference locations
     engine/
       lexer/       tokens, string scanning and f-string scanning
       parser/      Pratt core, displays, comprehensions and special forms
@@ -21,8 +23,9 @@ src/lclang/
     runtime/       Modules, Presets and construction factories
       frame/       lookup, evaluation, cache lifecycle and inspection
       dependency/  static/dynamic analytics and qualified Frame graphs
-    stdlib/        manifests, namespaces, calendar adapter and async helpers
+    stdlib/        manifests, namespaces, static signatures, calendar adapter and async helpers
   config/          logical lines, includes, origins and loading
+    analysis/      declaration history, type inference and field schemas
   logger/          configuration, process scope, queue writer, sinks and rotation
   cli/             typed contexts, parsing, routing, runners and built-ins
   workflow/        task trees, execution, CLI and status
@@ -70,11 +73,13 @@ tests/
   lang/            public language facade contracts
     common/        identifiers, source locations, records and grammar-version contracts
     ast/           node, visitor and round-trip contracts
+    types/         type descriptions, registration and snapshot isolation
+    analysis/      local visibility, shadowing and source references
     engine/        lexer/parser/printer/evaluator behaviour
     runtime/       module and preset behaviour
       frame/       cache, concurrency, lifecycle and inspection behaviour
       dependency/  static/dynamic and qualified graph behaviour
-    stdlib/        manifest and async-helper behaviour
+    stdlib/        manifest, static type and async-helper behaviour
   config/          text, include, origin and diagnostic behaviour
   logger/          configuration, ownership, output, timers and failure isolation
   cli/             argv, routing, stream and exit-code behaviour

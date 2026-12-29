@@ -7,11 +7,27 @@ from pathlib import Path
 import pytest
 
 from lclang.config import load_config
+from lclang.lang import define_frame, define_module
 from lclang.lang.common.identifiers import FrameId
 from lclang.utils.calendar import BDCalendar, BDCalendarMapping, DayType
 
 # Static LCL policies used by calendar integration tests.
 FIXTURES = Path(__file__).with_name("fixtures")
+
+
+@pytest.mark.asyncio
+async def test_lcl_awaits_business_day_shifts_before_using_the_date() -> None:
+    """A host date can feed a shift and its result can feed another LCL call."""
+    module = define_module(
+        "settlement",
+        {
+            "trade_day": "calendars.ALL_WEEKDAYS.shift_bd(as_of_date, n=-2)",
+            "trade_id": "to_ymd(trade_day)",
+        },
+    )
+    async with define_frame(module, preset={"as_of_date": date(2024, 1, 9)}) as frame:
+        assert await frame.get("trade_id") == "20240105"
+        assert await frame.get("trade_day") == date(2024, 1, 5)
 
 
 @pytest.mark.asyncio

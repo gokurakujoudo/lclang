@@ -61,6 +61,7 @@ def build_failure_tree(
     from lclang.error.codes.e0_general_error_code import GeneralErrorCode
     from lclang.error.diagnostic_tree import build_evaluation_tree, build_loading_tree
     from lclang.error.native_wrap import is_ordinary_failure
+    from lclang.error.related_location_rendering import render_related_locations
     from lclang.error.source_excerpt import render_source_excerpt, render_source_location
     from lclang.utils.binding_mask import MASKED_VALUE
     from lclang.utils.value_representation import safe_repr
@@ -106,6 +107,7 @@ def build_failure_tree(
             children.append(
                 ("Source: " + render_source_location(error.span) + "\n" + "\n".join(excerpt), ())
             )
+        children.extend(render_related_locations(error, masked=masked))
         identity_text = "" if key is None else f" (failure {key})"
         operation = " in " + action if action else ""
         heading = f"Error{operation} [{error.code}: {reason}]{identity_text}"

@@ -125,7 +125,7 @@ def test_owned_state_uses_declared_fields_instead_of_instance_dictionaries() -> 
     assert failures == []
 
 
-@pytest.mark.parametrize("package", ["utils", "lang/common", "lang/ast"])
+@pytest.mark.parametrize("package", ["utils", "lang/common", "lang/ast", "lang/types"])
 def test_shared_packages_do_not_depend_on_language_execution_or_application_adapters(
     package: str,
 ) -> None:
@@ -175,5 +175,6 @@ def test_behavioral_packages_follow_the_production_subsystems() -> None:
         "lang/engine",
         "lang/runtime",
         "lang/stdlib",
+        "lang/types",
     ]:
         assert list((ROOT / "tests" / current).rglob("test_*.py")), current

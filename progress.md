@@ -11,8 +11,30 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
 
 ## Language
 
+- Python annotation import for trusted functions, classes, namespaces and
+  enums, with explicit member and signature overrides.
+- Manual host type declarations, overloads, operators and immutable type snapshots
+  in `lclang.lang.types`.
+- Static expression analysis in `lclang.lang.analysis` with source queries,
+  lexical references and structured type diagnostics.
+- Cursor queries on expression and configuration results return expected
+  types, call signatures and completion edits for each document instance.
+- Static checks for bound methods, overloads, enum arguments, generic
+  return types and host operators.
+- Arrow function inference across forward references, aliases and calls.
+  The analyzer checks defaults and bounds recursive type growth without
+  executing the function.
+- Versioned JSON metadata for editors through `export_type_metadata()`, with
+  named references for recursive types and filtering for masked bindings.
+
 - Unicode lexer with source spans, comments, literals, bytes, raw strings, and
   semantic f-strings.
+- `SourceIndex` converts between Unicode offsets, LCL positions and zero-based
+  UTF-16 editor positions on the original text.
+- `find_definition_at()` and `find_references_of()` resolve local names, members
+  and configuration overrides within a revision, including repeated imports.
+- `parse_expression_tolerant` returns editor syntax, diagnostic ranges and
+  cursor context for incomplete expressions without evaluating them.
 - Immutable AST, versioned parser, structured syntax diagnostics, and
   precedence-aware canonical source rendering.
 - Arithmetic, comparisons, boolean short-circuiting, conditionals, null
@@ -54,6 +76,16 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
 
 ## Configuration
 
+- `parse_config_tolerant` keeps declaration boundaries, field prefixes and
+  syntax diagnostics available while editing a draft.
+- `analyze_config` infers field types across forward references and overrides,
+  applies exact and wildcard `ConfigSchema` rules and records unresolved directives.
+- `ConfigSources` supplies unsaved files for static imports and includes, with
+  separate source locations for each introduction and no filesystem reads.
+- `ConfigSources.map_target` resolves dynamic paths by source revision, offset
+  and parent introductions without evaluating configuration expressions.
+- Navigation inside dynamic paths follows the declarations visible at each
+  directive, including earlier imports and includes.
 - UTF-8 `.lclcfg` documents with version declarations, definitions, comments,
   source origins, and sticky masked-key declarations.
 - Multiline definitions with automatic continuation inside delimiters and
@@ -84,6 +116,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
 - Multiline English diagnostics with complete file and evaluation routes,
   immutable source excerpts, and protected snapshots of already-read values.
   Failure caches preserve their first scene; rendering never evaluates or reads files.
+- Related locations for mismatched or missing delimiters, including f-string
+  fields. Immutable analysis diagnostics and suggested edits omit source snapshots.
 - Application-controlled verbose logger scopes with Boolean switches, structured
   DEBUG records and readable execution context. Stable failure identifiers link
   first-scene summaries, cached returns and complete exception diagnostics.
@@ -124,6 +158,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
   at declared workflow variable or field-projection boundaries.
 
 - Manifest-driven read-only namespaces and immutable standard presets.
+- `lclang.lang.stdlib.get_standard_types()` describes the default bindings,
+  namespace members, calendar operations and utility signatures without evaluation.
 - Caller-owned, thread-safe Snowflake ID generation through `lclang.utils` and
   the canonical LCL `SnowflakeGenerator` builtin, with explicit worker IDs and
   fail-fast clock rollback, sequence exhaustion, and timestamp bounds.
@@ -136,7 +172,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
 - Configurable log-line timestamps: server local time with numeric offsets by
   default, or explicit UTC, shared by Python, Frame and CLI configuration.
 - Async three-state business-day calendars with canonical composition, bounded
-  mappings, strict JSON loading, and dependency-aware cache retirement.
+  mappings, direct date shifts with `BDCalendar.shift_bd(d, n)`, strict JSON
+  loading, and dependency-aware cache retirement.
 - Validated tree workflows with typed dataclass mappings, named variables,
   subtree-scoped context resources, parent-first depth-first execution, explicit
   publication, reverse cleanup, static rendering, and complete status trees.

@@ -2,11 +2,120 @@
 
 ## Unreleased
 
+### Configuration editing
+
+- `ConfigSchema.define_field()` now checks the type names `"int"`, `"str"`,
+  `"bool"`, `"float"` and `"bytes"`. Other unresolved field references raise
+  `LCL881251`. Pass a resolved Python type or an explicit unknown descriptor
+  if you previously relied on an unresolved name disabling the check.
+
+- Use `find_definition_at()` and `find_references_of()` on expression or
+  configuration analysis results to follow the selected binding across
+  scopes and imported files. Hosts can use the call and argument ranges
+  to link a string to a business record.
+- `lclang.config.parse_config_tolerant()` reports errors across a draft,
+  keeps later definitions available and identifies the field under the cursor.
+  Strict parsing and loading retain their existing continuation rules.
+- Tutorial 19 follows a task from an unfinished dependency and a mistyped
+  priority through editor checks to its first run in a Frame.
+- `lclang.config.analyze_config()` checks the final value of each field
+  against a host-defined `ConfigSchema`. It resolves forward references and
+  reports mismatches at the original source locations without running the draft.
+- The [multi-file example](docs/reference/configuration.md#follow-a-definition-across-files)
+  shows how to navigate repeated imports and interpret each directive's status.
+- Pass `ConfigSources` to analyze file introductions from in-memory revisions.
+  Each occurrence has its own document ID, even under repeated aliases.
+- `ConfigSources.map_target()` lets the host select a dynamic target for
+  each occurrence. Editing the document or a parent and updating its
+  revision leaves the old selection inactive.
+- Follow definitions and references inside complete `using` and `import`
+  paths, including optional paths. Each path sees the definitions in
+  scope at that directive, even if a later line overrides them.
+
+### Expression editing
+
+- An empty argument in a draft call no longer redirects member references
+  to unrelated variables with the same name. Keyword labels stay out of
+  name lookup during recovery.
+
+- Use `get_context_at()`, `get_signature_at()` and `get_completions_at()`
+  on expression and configuration analysis results. Editors can suggest
+  members, keywords and configuration fields while a call is still open.
+- `lclang.lang.parse_expression_tolerant()` keeps the syntax and source
+  ranges of unfinished expressions. Query the cursor for the active member,
+  call, keyword or replacement range. Strict parsing remains available for
+  execution.
+
+### Related locations and editor diagnostics
+
+- The editor guide demonstrates UTF-16 range conversion, stale edit
+  detection and updated diagnostics after applying a completion.
+
+- Syntax errors can point back to the opening delimiter when a closer is
+  missing or mismatched. `lclang.error` now exports `RelatedLocation`,
+  `AnalysisDiagnostic` and `TextEdit` for reporting issues and proposing edits
+  without retaining the source text.
+- An f-string ending at an empty field or a conversion marker now reports
+  `LCL114493` or `LCL114471` with a source range. The scanner previously read
+  past the input and reported `LCL111890`.
+
+### Host type declarations
+
+- The installation guide now checks which analysis APIs are available.
+  The reference compares the inputs for dependency and type analysis.
+
+- Inspect expression types and references with `analyze_expression()` in
+  `lclang.lang.analysis`. Type queries use the exact source revision.
+- Check arguments against host signatures and overloads. The analyzer
+  respects enum identity and declared operator results.
+- Analysis distinguishes the `calendars.DayType` class from its members.
+  Python annotations for the built-in `DayType` now use `calendars.DayType`
+  in type metadata. Update any lookup that used the short name for this enum.
+- A type environment now rejects unrelated Python classes that claim the
+  same type identifier with `LCL881241`. Use separate environments or
+  declare the types manually with distinct names.
+- Infer parameter and return types for LCL arrow functions from declared
+  signatures, defaults and calls, including calls before a definition.
+  Recursive types that exceed the inference budget produce warning `LCL154591`.
+
+- Use trusted Python annotations to declare host types and overloaded
+  functions. Explicit signatures and members take precedence.
+- The analyzer now checks the instance argument when you call a Python
+  instance method through its class. Completions and signature help show
+  that argument for `Reference.require` and omit it for `prices.require`.
+  Both call forms use the instance's generic type arguments. The JSON
+  catalog keeps masked types private when only the hidden receiver refers to them.
+- Declare host variables, classes, enums, callable signatures and operators in
+  `lclang.lang.types`. Freeze the declarations for reuse without runtime values.
+- Share a frozen type catalog with an editor using `export_type_metadata()`.
+  The versioned JSON data omits masked bindings and source locations.
+- The host type and analysis guides show how to publish an enum value,
+  select a method overload and combine task dependencies with `&`.
+
 ### Features
 
+- The field picker example shows how to publish type and schema metadata
+  together and keep runtime defaults out of the editor.
+
+- `SourceIndex` and `Utf16Position` in `lclang.lang` convert between source
+  offsets, LCL line and column numbers, and UTF-16 editor coordinates.
+- An internal index now links names to declarations in a parsed expression or
+  a single configuration file. It tracks local scopes and overridden definitions
+  without evaluating the code or opening other files.
+- Inspect the types and call signatures of default LCL bindings with
+  `lclang.lang.stdlib.get_standard_types()` and extend them with host declarations.
+- Registering a variable of type `BDCalendar` preserves the standard
+  calendar methods, argument checks and editor completions. Explicit host
+  declarations still take precedence. A different Python class with the
+  same name gets a separate identifier such as `host.BDCalendar`.
 - In `.lclcfg` files, expressions now continue automatically inside open
   delimiters and after operators. You can add a trailing comment on each line.
   Existing backslash continuations still work. Use one style per definition.
+- Use `BDCalendar.shift_bd(d, n)` to move a date by a signed number of business
+  days in Python or LCL. A zero shift keeps a business day or advances to the
+  next one.
+- The calendar tutorials compare weekend shifts in Python and LCL and explain
+  how a one-step shift differs from a chain of mappings.
 
 ## 1.1.4 - 2026-12-17
 

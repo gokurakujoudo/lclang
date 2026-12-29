@@ -1,13 +1,14 @@
 """Configuration-aware expression token adaptation and parsing.
 
 Defines ``parse_config_expression``, ``adapt_magic_tokens``, ``replace_magic_nodes``,
-``replace_magic_value``.
+``replace_magic_value``, ``scan_config_tokens``.
 """
 
 from dataclasses import fields, replace
 from pathlib import Path
 from typing import cast
 
+from lclang.config.logical_line import CONFIG_LINE_BREAKS, ConfigSourceIndex, mask_config_markers
 from lclang.error import ConfigurationErrorCode, LclConfigError, LclSyntaxError
 from lclang.error.configuration_exception import LclConfigSyntaxError
 from lclang.error.operation_guard import guard_failure
@@ -15,8 +16,30 @@ from lclang.error.verbose_failure import trace_verbose_failure
 from lclang.lang.ast import LclAstNode, LclConstant, LclName
 from lclang.lang.common.source_location import SourceOrigin, SourcePosition, SourceSnapshot
 from lclang.lang.engine.lexer import Token, TokenKind, scan_tokens
+from lclang.lang.engine.lexer.source_tokens import SourceTokens, scan_source_tokens
 from lclang.lang.engine.parser.parse_tracing import trace_parse_result
 from lclang.lang.engine.parser.pratt_parser import parse_tokens
+
+
+def scan_config_tokens(text: str, *, origin: SourceOrigin, revision: str = "") -> SourceTokens:
+    """Retain names, layout and unexpanded file magic from a configuration document.
+
+    :param text: Complete original configuration source.
+    :param origin: Physical or synthetic source identity.
+    :param revision: Host-supplied document revision.
+    :returns: Source tokens with physical spans before expression adaptation.
+    :raises LclSyntaxError: If the source contains an invalid token.
+    :raises LclConfigSyntaxError: If a continuation is empty or changes style.
+    """
+    masked, comments = mask_config_markers(text, origin)
+    return scan_source_tokens(
+        masked,
+        origin=origin,
+        revision=revision,
+        source=ConfigSourceIndex(text),
+        comment_offsets=tuple(comments),
+        line_breaks=CONFIG_LINE_BREAKS,
+    )
 
 
 @guard_failure(
@@ -29,6 +52,7 @@ def parse_config_expression(
     start: SourcePosition,
     snapshot: SourceSnapshot | None = None,
     trace_result: bool = True,
+    defer_magic: bool = False,
 ) -> LclAstNode:
     """Parse an expression with eager file-magic substitution.
 
@@ -37,6 +61,7 @@ def parse_config_expression(
     :param start: Position of the expression text's first character.
     :param snapshot: Optional original physical source owning the expression.
     :param trace_result: Whether to print the ordinary parse event for this expression.
+    :param defer_magic: Preserve file identifiers in pathless editor targets.
     :returns: Immutable semantic AST containing no file-magic references.
     :raises LclConfigSyntaxError: If syntax is invalid or magic lacks a path.
 
@@ -45,16 +70,21 @@ def parse_config_expression(
     """
     try:
         tokens = scan_tokens(text, origin=origin, start=start, snapshot=snapshot)
-        adapted = adapt_magic_tokens(tokens, origin.path)
+        adapted = tokens if defer_magic else adapt_magic_tokens(tokens, origin.path)
         parsed = parse_tokens(adapted)
-        result = replace_magic_nodes(parsed, origin.path)
+        result = parsed if defer_magic else replace_magic_nodes(parsed, origin.path)
     except LclConfigSyntaxError as error:
         trace_verbose_failure(
             error, "configuration expression", phase="parsing configuration source", stage="parse"
         )
         raise
     except LclSyntaxError as error:
-        converted = LclConfigSyntaxError(error.message, span=error.span, code=error.code)
+        converted = LclConfigSyntaxError(
+            error.message,
+            span=error.span,
+            code=error.code,
+            related_locations=error.related_locations,
+        )
         converted.verbose_failure_id = error.verbose_failure_id
         trace_verbose_failure(
             converted,

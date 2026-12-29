@@ -54,7 +54,12 @@ def parse_version(line: LogicalLine, leading: int, origin: SourceOrigin) -> int:
             scan_tokens(value_text, origin=origin, start=start, snapshot=line.span.snapshot)
         )
     except LclSyntaxError as error:
-        raise LclConfigVersionError(error.message, span=error.span, code=error.code) from error
+        raise LclConfigVersionError(
+            error.message,
+            span=error.span,
+            code=error.code,
+            related_locations=error.related_locations,
+        ) from error
     if len(tokens) != 2 or tokens[0].kind is not TokenKind.INTEGER:
         raise LclConfigVersionError(
             "version metadata requires one integer",
@@ -78,6 +83,7 @@ def parse_using(
     origin: SourceOrigin,
     *,
     keyword: str = "using",
+    defer_magic: bool = False,
 ) -> ConfigUsing:
     """Parse one required or optional literal or f-string using declaration.
 
@@ -87,6 +93,7 @@ def parse_using(
     :param origin: Owning source origin.
     :returns: Immutable using declaration.
     :param keyword: File-introduction keyword used for syntax and diagnostics.
+    :param defer_magic: Leave pathless editor file identifiers for static resolution.
     :raises LclConfigSyntaxError: If target syntax or suffix is invalid.
 
     .. note::
@@ -103,7 +110,12 @@ def parse_using(
     target_text = line.text[keyword_end:]
     start = advance_position(line.start, line.text[:keyword_end])
     expression = parse_config_expression(
-        target_text, origin=origin, start=start, snapshot=line.span.snapshot, trace_result=False
+        target_text,
+        origin=origin,
+        start=start,
+        snapshot=line.span.snapshot,
+        trace_result=False,
+        defer_magic=defer_magic,
     )
     if isinstance(expression, LclConstant) and isinstance(expression.value, str):
         target = expression.value

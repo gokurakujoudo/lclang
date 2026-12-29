@@ -6,15 +6,8 @@ Defines ``starts_definition``, ``continues_expression`` and the delimiter and op
 from lclang.error import LclSyntaxError, LclValidationError
 from lclang.lang.common.binding_names import validate_qualified_name
 from lclang.lang.engine.lexer import TokenKind, scan_tokens
+from lclang.lang.engine.lexer.token import CLOSERS
 from lclang.utils.binding_mask import split_masked_name
-
-# These unitless LCL token kinds pair open delimiters with their expected closers.
-# A mismatch ends the scan so the expression parser can diagnose that closer.
-CLOSERS = {
-    TokenKind.LPAREN: TokenKind.RPAREN,
-    TokenKind.LBRACKET: TokenKind.RBRACKET,
-    TokenKind.LBRACE: TokenKind.RBRACE,
-}
 
 # Unitless V1 operator spellings require a following operand, name or function body.
 # The tuple also lets ordinary scalar definitions bypass the extra lexical scan.

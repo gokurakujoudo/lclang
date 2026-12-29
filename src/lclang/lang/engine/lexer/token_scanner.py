@@ -1,11 +1,11 @@
 """Source-aware scanning for the core LCL token vocabulary.
 
-Defines ``InternalScanner``, ``scan_tokens``.
+Defines ``InternalScanner``, ``scan_tokens`` and ``RECOVERY_LIMIT``.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from lclang.error import InternalLiteralScanError, LanguageErrorCode, LclSyntaxError
 from lclang.error.exception_base import LclValidationError
@@ -19,7 +19,11 @@ from lclang.lang.common.source_location import (
 )
 from lclang.lang.engine.lexer.literal_scanner import scan_literal
 from lclang.lang.engine.lexer.source_character import ASCII_DIGITS
-from lclang.lang.engine.lexer.token import Token, TokenKind
+from lclang.lang.engine.lexer.token import Token, TokenKind, build_opening_locations
+
+# Maximum repairs per expression. A small fixed budget keeps a malformed
+# paste from triggering a diagnostic or a fresh scan for every character.
+RECOVERY_LIMIT = 32
 
 # Unitless token tables follow the language grammar; longest-token recognition and explicit
 # starters disambiguate operators and literals.
@@ -71,6 +75,10 @@ class InternalScanner:
     :param line: Current one-based source line.
     :param column: Current one-based source column.
     :param tokens: Tokens emitted in source order.
+    :param snapshot: Original document shared by all emitted ranges.
+    :param comments: Optional destination for ranges of comments outside literals.
+    :param newlines: Optional destination for every physical line break.
+    :param line_breaks: Single characters that terminate a line in this document.
 
     .. note::
        The scanner owns token accumulation and source position updates for one
@@ -84,6 +92,10 @@ class InternalScanner:
     line: int = 1
     column: int = 1
     tokens: list[Token] = field(default_factory=list[Token])
+    snapshot: SourceSnapshot | None = None
+    comments: list[SourceSpan] | None = None
+    newlines: list[SourceSpan] | None = None
+    line_breaks: str = "\r\n"
 
     @guard_failure(LclSyntaxError, LanguageErrorCode.E11_TOKEN_SCANNING_NATIVE_FAILURE)
     def scan(self) -> list[Token]:
@@ -102,18 +114,30 @@ class InternalScanner:
                 literal = scan_literal(self.text, self.offset)
             except InternalLiteralScanError as error:
                 start = self.internal_position()
-                self.internal_advance_to(max(error.end, self.offset + 1))
+                end = max(error.end, self.offset + 1)
+                if error.opening_offset is not None:
+                    self.internal_advance_to(error.opening_offset)
+                    opening = self.internal_position()
+                    kind = TokenKind(self.text[self.offset])
+                    self.internal_advance()
+                    error.related_locations = build_opening_locations(
+                        kind, self.internal_span(opening)
+                    )
+                self.internal_advance_to(end)
                 raise LclSyntaxError(
-                    error.message, span=self.internal_span(start), code=error.code
+                    error.message,
+                    span=self.internal_span(start),
+                    code=error.code,
+                    related_locations=error.related_locations,
                 ) from error
             if literal is not None:
                 start = self.internal_position()
                 self.internal_advance_to(literal.end)
                 self.internal_emit(literal.kind, literal.lexeme, start, literal.value)
+            elif character in self.line_breaks:
+                self.internal_scan_newline()
             elif character in " \t\f":
                 self.internal_advance()
-            elif character in "\r\n":
-                self.internal_scan_newline()
             elif character == "#":
                 self.internal_scan_comment()
             elif character.isidentifier():
@@ -123,6 +147,29 @@ class InternalScanner:
         position = self.internal_position()
         self.tokens.append(Token(TokenKind.EOF, "", self.internal_span(position)))
         return self.tokens
+
+    def scan_recovering(self, errors: list[LclSyntaxError]) -> list[Token]:
+        """Resume the same strict scanner after a rejected lexical unit.
+
+        :param errors: Destination for failures in encounter order.
+        :returns: Remaining legal tokens and the final EOF sentinel.
+
+        The scanner normally consumes a failed unit before raising. A native
+        conversion failure may occur before any advance, so it needs a
+        guaranteed step. The last error absorbs the rest of a damaged paste.
+        """
+        while True:
+            try:
+                return self.scan()
+            except LclSyntaxError as error:
+                if error.span is None:
+                    start = self.internal_position()
+                    self.internal_advance_to(self.offset + 1)
+                    error.span = self.internal_span(start)
+                errors.append(error)
+                if len(errors) >= RECOVERY_LIMIT:
+                    self.internal_advance_to(len(self.text))
+                    error.span = self.internal_span(error.span.start)
 
     def internal_scan_identifier(self) -> None:
         """Consume an identifier and emit its keyword or identifier token.
@@ -184,13 +231,16 @@ class InternalScanner:
            The terminating newline is left for :meth:`_scan_newline` so it
            still produces a source-aware NEWLINE token.
         """
-        while self.offset < len(self.text) and self.text[self.offset] not in "\r\n":
+        start = self.internal_position()
+        while self.offset < len(self.text) and self.text[self.offset] not in self.line_breaks:
             self.internal_advance()
+        if self.comments is not None:
+            self.comments.append(self.internal_span(start))
 
-    def internal_scan_newline(self) -> None:
-        """Consume one newline sequence and emit a NEWLINE token.
+    def internal_scan_newline(self, *, inside_literal: bool = False) -> None:
+        """Record one physical line break and emit a token outside literals.
 
-        :returns: ``None``.
+        :param inside_literal: Whether the newline belongs to an enclosing token.
 
         .. note::
            CRLF advances by two code points but increments the logical line
@@ -204,7 +254,10 @@ class InternalScanner:
             self.offset += 1
         self.line += 1
         self.column = 1
-        self.internal_emit(TokenKind.NEWLINE, self.text[start_offset : self.offset], start)
+        if self.newlines is not None:
+            self.newlines.append(self.internal_span(start))
+        if not inside_literal:
+            self.internal_emit(TokenKind.NEWLINE, self.text[start_offset : self.offset], start)
 
     def internal_advance(self) -> None:
         """Advance one ordinary source code point and its column.
@@ -229,14 +282,8 @@ class InternalScanner:
            one and increment the logical line exactly once.
         """
         while self.offset < end:
-            if self.text[self.offset : self.offset + 2] == "\r\n":
-                self.offset += 2
-                self.line += 1
-                self.column = 1
-            elif self.text[self.offset] in "\r\n":
-                self.offset += 1
-                self.line += 1
-                self.column = 1
+            if self.text[self.offset] in self.line_breaks:
+                self.internal_scan_newline(inside_literal=True)
             else:
                 self.internal_advance()
 
@@ -260,7 +307,7 @@ class InternalScanner:
         .. note::
            The scanner uses the same origin for every span in one source.
         """
-        return SourceSpan(self.origin, start, self.internal_position())
+        return SourceSpan(self.origin, start, self.internal_position(), snapshot=self.snapshot)
 
     def internal_emit(
         self,
@@ -307,18 +354,11 @@ def scan_tokens(
     selected_origin = origin or SourceOrigin(SourceName("<string>"))
     selected_start = start or SourcePosition(1, 1, 0)
     selected_snapshot = snapshot or SourceSnapshot(text, selected_start)
-    try:
-        tokens = InternalScanner(
-            text,
-            selected_origin,
-            base_offset=selected_start.offset,
-            line=selected_start.line,
-            column=selected_start.column,
-        ).scan()
-    except LclSyntaxError as error:
-        if error.span is not None:
-            error.span = replace(error.span, snapshot=selected_snapshot)
-        raise
-    return [
-        replace(token, span=replace(token.span, snapshot=selected_snapshot)) for token in tokens
-    ]
+    return InternalScanner(
+        text,
+        selected_origin,
+        base_offset=selected_start.offset,
+        line=selected_start.line,
+        column=selected_start.column,
+        snapshot=selected_snapshot,
+    ).scan()

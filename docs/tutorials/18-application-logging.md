@@ -648,4 +648,4 @@ durable storage. Runtime sink failures are isolated and reported to
 a completed drain. The [logger reference](../reference/logger.md) defines the
 remaining rotation, recovery and shutdown contracts.
 
-[Previous: Configuration composition](17-configuration-composition.md) | [Return to the series introduction](README.md)
+[Previous: Configuration composition](17-configuration-composition.md) | [Return to the series introduction](README.md) | [Next: Check a task before running it](19-config-analysis.md)

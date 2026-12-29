@@ -56,6 +56,12 @@ to supply its own values and callables:
 - Evaluate only the dependency path needed for the requested output.
 - Share concurrent work and cache value or failure snapshots predictably.
 - Inspect definitions, owners, cache states, lookup paths, and dependencies.
+- Map parser positions to UTF-16 editor coordinates with
+  [`SourceIndex`](docs/reference/language.md#source-positions-in-editors).
+- Inspect [unfinished expressions](docs/reference/language.md#editing-unfinished-expressions)
+  and find the active call or member at an editor cursor.
+- Check [configuration drafts](docs/reference/configuration.md#editing-incomplete-configuration)
+  and keep working on later definitions after a syntax error.
 - Diagnose failures with specific six-digit codes, retained causes and source
   snapshots; catch the shared `LclError` family in `lclang.error`.
 - Handle combined execution and cleanup failures with Python's exception-group
@@ -74,6 +80,9 @@ and other trusted configuration that has real relationships between values.
 ```console
 python -m pip install lclang
 ```
+
+This README follows the source tree. To try an unreleased feature, follow
+the [checkout and import checks](docs/installation.md#check-for-the-analysis-apis).
 
 For upgrades from 1.0.16, follow the [1.1.0 migration steps](CHANGELOG.md#upgrade-from-1016)
 for imports, error handling and logging changes.
@@ -298,10 +307,32 @@ or groups with `#` comments. Qualified leaves infer their prefixes, so explicit
 `FRAME_PROXY` declarations remain supported but are not recommended for an
 ordinary file layout.
 
+### Static analysis and editor support
+
+For type checking before evaluation, start with
+[`analyze_expression()`](docs/reference/analysis.md). It accepts a
+[frozen host type catalog](docs/reference/host-types.md) and reports
+inferred types at the original source locations.
+On both expression and configuration results, editors can
+[request completions and signatures](docs/reference/analysis.md#complete-an-unfinished-call)
+even when the call is incomplete.
+For a configuration draft, use
+[`analyze_config()`](docs/reference/configuration.md#check-field-types-before-loading)
+with a `ConfigSchema` to check the final value of each field. Supply
+[`ConfigSources`](docs/reference/configuration.md#analyze-a-set-of-source-files)
+to include unsaved revisions of other files. For paths that depend on business
+data, [select a target](docs/reference/configuration.md#select-a-dynamic-target)
+for each import or include.
+
+The [configuration editor example](docs/reference/analysis.md#connect-a-configuration-editor)
+shows how to inspect an unfinished call. To
+[follow a definition across files](docs/reference/configuration.md#follow-a-definition-across-files),
+use the document ID of the occurrence under the cursor. The example imports
+one file twice and traces each reference back to its own definition.
+
 ### Dependency analysis and runtime inspection
 
-lclang can explain calculated configuration instead of treating it as a black
-box.
+Use the dependency graph to plan evaluation and the trace to inspect a run.
 
 - Static analysis classifies eager, conditional, and deferred references.
 - Module and Frame graphs support filtered queries and deterministic
@@ -354,6 +385,9 @@ These properties let the same policy work naturally in an async service without
 making simple synchronous scripts cumbersome.
 
 ### Reviewed standard namespaces
+
+Use [`get_standard_types()`](docs/reference/utilities.md#standard-type-declarations)
+to inspect builtin signatures and extend the default type catalog with host names.
 
 Canonical Frames include familiar pure builtins plus small, read-only
 namespaces assembled from reviewed manifests:
@@ -493,7 +527,10 @@ and scheduling policy.
 | Definitions from a config file | `load_config()` and `config.to_frame()` | reuse the Config; close each Frame |
 | Many runs with the same policy | `FrameFactory` or `Config.frame_factory()` | each created Frame is caller-owned |
 | A typed multi-step operation | `define_workflow()` then `await workflow.execute()` | caller owns the shared execution Frame |
-| Syntax printing or analysis | `parse_expression()` and analysis APIs | no evaluation state is created |
+| Print a complete expression | `parse_expression()`, then `to_source()` | keep the strict syntax tree |
+| Identify possible input dependencies | `analyze_dependencies(parse_expression(text))` | inspect names without running the expression |
+| Check types before evaluation | [`analyze_expression()`](docs/reference/analysis.md) or [`analyze_config()`](docs/reference/configuration.md#check-field-types-before-loading) | pass text or the matching editor result and reuse a frozen type snapshot |
+| Inspect unfinished syntax | `parse_expression_tolerant()` or `parse_config_tolerant()` | use positions from that revision and reparse finished text for execution |
 
 For optional lookup, `await frame.get(name, fallback=value)` returns the
 fallback only when the name is absent from the complete Frame hierarchy. It
