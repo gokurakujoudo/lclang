@@ -267,38 +267,84 @@ declaration makes `prices` visible. If the host also exposes the class
 itself, use `define_binding` with a `TypeBinding` of kind `class` and a
 `TypeDescriptor` of kind `class`.
 
+## Publish an enum value
+
 `define_enum` and `define_namespace` register both a declaration and a
-visible name. Members belong to the declaration, so two enums can both
-have a member called `SUCCESS`.
+visible name. Two enums can both have a member called `SUCCESS`. Here
+`TaskState.SUCCESS` describes one outcome. `StateGroup.SUCCESS` names
+a group of outcomes. A function that expects a single state rejects
+the group, even though both members have the same name.
+
+Suppose older configurations pass the string `"Success"`. To flag those
+calls as warnings during a migration, publish that value on the member
+and pass `AnalysisOptions(strict_enums=False)` to the analyzer.
 
 <!-- lclang-doc-exec -->
 ```python
-from lclang.lang.types import MemberSpec, TypeDescriptor, TypeEnvironment
+from lclang.lang.analysis import AnalysisOptions, analyze_expression
+from lclang.lang.types import (
+    CallableSignature,
+    MemberSpec,
+    ParameterSpec,
+    TypeDescriptor,
+    TypeEnvironment,
+)
 
 environment = TypeEnvironment()
 state = TypeDescriptor("enum", name="TaskState")
 group = TypeDescriptor("enum", name="StateGroup")
 environment.define_enum(
     "TaskState",
-    members=(MemberSpec("SUCCESS", state, kind="enum_member", public_value="Success"),),
+    members=(MemberSpec("SUCCESS", state, kind="enum_member"),),
 )
 environment.define_enum(
     "StateGroup",
-    members=(MemberSpec("SUCCESS", group, kind="enum_member", public_value="SuccessGroup"),),
+    members=(MemberSpec("SUCCESS", group, kind="enum_member"),),
 )
 states = TypeDescriptor("generic", name="list", args=(state,))
 environment.define_variable("required", TypeDescriptor("union", args=(state, group, states)))
+accepts = CallableSignature([ParameterSpec("state", state)], TypeDescriptor("named", name="bool"))
+environment.define_function("accepts", signatures=[accepts])
 
+original = environment.freeze()
+environment.define_member(
+    "TaskState", MemberSpec("SUCCESS", state, kind="enum_member", public_value="Success")
+)
 snapshot = environment.freeze()
+assert original.declarations["TaskState"].members[0].public_value is None
 assert snapshot.declarations["TaskState"].members[0].type == state
 assert snapshot.declarations["StateGroup"].members[0].type == group
+assert snapshot.declarations["TaskState"].members[0].public_value == "Success"
+assert snapshot.declarations["StateGroup"].members[0].public_value is None
 assert snapshot.bindings["required"].type.args[2].args == (state,)
+assert not analyze_expression("accepts(TaskState.SUCCESS)", environment=snapshot).diagnostics
+
+strict = AnalysisOptions()
+relaxed = AnalysisOptions(strict_enums=False)
+for catalog, options, argument, severity in [
+    (snapshot, strict, "StateGroup.SUCCESS", "error"),
+    (snapshot, strict, '"Success"', "error"),
+    (original, relaxed, '"Success"', "error"),
+    (snapshot, relaxed, '"Success"', "warning"),
+    (snapshot, relaxed, '"Other"', "error"),
+]:
+    result = analyze_expression(f"accepts({argument})", environment=catalog, options=options)
+    issue, = result.diagnostics
+    assert issue.code == "LCL152191" and issue.severity == severity
 ```
 
 The three alternatives for `required` describe one task state, one state
 group or a list of task states. Each member's type must name its own enum.
 For example, supplying the `TaskState` member to `define_enum("StateGroup", ...)`
 raises `LclValidationError` even though both enums use the name `SUCCESS`.
+
+`define_member` replaces only `TaskState.SUCCESS` in the new snapshot.
+The original snapshot still treats `"Success"` as an error in relaxed
+mode. Publishing the value lets the analyzer recognize the exact string.
+It also includes that value in exported metadata. A warning leaves the
+runtime argument as a string, so migrate the call to `TaskState.SUCCESS`
+before relying on enum behavior. To accept both a single state and a
+group, [give each one its own overload](analysis.md#combine-task-dependencies).
 
 ## Build descriptors
 

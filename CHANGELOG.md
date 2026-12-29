@@ -86,6 +86,8 @@
   `lclang.lang.types`. Freeze the declarations for reuse without runtime values.
 - Share a frozen type catalog with an editor using `export_type_metadata()`.
   The versioned JSON data omits masked bindings and source locations.
+- The host type and analysis guides show how to publish an enum value,
+  select a method overload and combine task dependencies with `&`.
 
 ### Features
 
