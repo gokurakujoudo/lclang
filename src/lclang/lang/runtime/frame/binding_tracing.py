@@ -20,7 +20,8 @@ from lclang.lang.engine.evaluator.display_capture import (
     ACTIVE_DISPLAY_CAPTURE,
     render_display_value,
 )
-from lclang.lang.runtime.frame.binding_lookup import is_name_masked
+from lclang.lang.runtime.frame.binding_lookup import BindingSelection, is_name_masked
+from lclang.lang.runtime.frame.cache_lifecycle import CachedFailure, CachedValue
 from lclang.utils.value_representation import safe_repr
 
 if TYPE_CHECKING:
@@ -37,22 +38,27 @@ SOURCE_LABELS = {
 }
 
 
-def describe_binding_execution(owner: Frame | None, name: str, kind: str | None) -> str:
-    """Describe the selection's current state without evaluating or changing it.
+def describe_binding_execution(selected: BindingSelection, name: str) -> str:
+    """Describe committed and pending work without evaluating the binding.
 
-    :param owner: Already-selected owner, or None for a missing lookup.
-    :param name: Actual selected binding name.
-    :param kind: Existing lookup classification.
+    :param selected: Resolution already performed by the caller.
+    :param name: Name used in that resolution.
     :returns: Short execution-source description.
     """
+    owner = selected.owner
     if owner is None:
         return "missing binding"
-    if kind != "host" and name in owner._results:
-        return "cached value"
-    if kind != "host" and name in owner._failures:
-        return "cached failure"
-    if kind != "host" and name in owner.module.definitions:
-        return "shared evaluation" if name in owner._inflight else "new evaluation"
+    if selected.get_definition(name) is not None:
+        entry = owner._cache.lookup(name)
+        if isinstance(entry, CachedValue):
+            return "cached value"
+        if isinstance(entry, CachedFailure):
+            return "cached failure"
+        return (
+            "shared evaluation"
+            if owner._cache.tasks.find_task(name) is not None
+            else "new evaluation"
+        )
     return "native input" if owner.native_values else "external input"
 
 

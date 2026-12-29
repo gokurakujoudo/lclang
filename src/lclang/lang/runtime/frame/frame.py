@@ -5,7 +5,6 @@ Defines ``Frame``.
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Iterable, Mapping
 from types import MappingProxyType, TracebackType
 from typing import Self
@@ -28,19 +27,18 @@ from lclang.lang.runtime.frame.binding_evaluation import (
     resolve_name,
 )
 from lclang.lang.runtime.frame.binding_lookup import (
-    find_frame,
     hierarchy_binding_names,
     is_name_masked,
     select_binding,
+    select_named_binding,
     validate_frame_hierarchy,
 )
 from lclang.lang.runtime.frame.binding_masking import scope_binding_mask, scope_owner_observers
-from lclang.lang.runtime.frame.cache_lifecycle import InternalFrameLifecycle
-from lclang.lang.runtime.frame.dependency_snapshot import (
-    InternalFrameDependencies,
-    dependency_snapshot,
+from lclang.lang.runtime.frame.cache_lifecycle import FrameCache
+from lclang.lang.runtime.frame.dependency_tracker import (
+    DependencyTracker,
+    get_dependency_snapshot,
 )
-from lclang.lang.runtime.frame.evaluation_flight import internal_refresh_definition
 from lclang.lang.runtime.frame.evaluation_limit import EvaluationLimits
 from lclang.lang.runtime.frame.fallback_marker import NO_FALLBACK
 from lclang.lang.runtime.frame.host_binding import update_host_bindings
@@ -138,19 +136,9 @@ class Frame:
         self.limits = EvaluationLimits() if limits is None else limits
         self.native_values = native_values
         self._default_frame: Frame | None = None
-        self._results: dict[str, object] = {}
-        self._failures: dict[str, Exception] = {}
-        self._inflight: dict[str, asyncio.Task[object]] = {}
-        self._refreshes: dict[str, asyncio.Task[object]] = {}
         validate_frame_hierarchy(self)
-        self._dependencies = InternalFrameDependencies(module, hierarchy_binding_names(self))
-        self._lifecycle = InternalFrameLifecycle(
-            self._results,
-            self._failures,
-            self._inflight,
-            self._refreshes,
-            self._dependencies.clear,
-        )
+        self._dependencies = DependencyTracker(module, hierarchy_binding_names(self))
+        self._cache = FrameCache()
         if parent is not None:
             parent._children.add(self)
 
@@ -167,7 +155,7 @@ class Frame:
         .. note::
            Cached dependants and the previous snapshot are never invalidated.
         """
-        self._lifecycle.ensure_open(None)
+        self._cache.ensure_open(None)
         if not name:
             raise LclValidationError(
                 "variable name cannot be empty",
@@ -179,24 +167,22 @@ class Frame:
             raise LclNameError(
                 f"unknown variable: {name}", code=RuntimeErrorCode.E31_UNKNOWN_VARIABLE
             )
-        owner._lifecycle.ensure_open(None)
+        owner._cache.ensure_open(None)
         if selected.kind == "proxy":
             raise LclEvaluationError(
                 f"Frame proxy cannot be recalculated: {name}",
                 code=RuntimeErrorCode.E31_FRAME_PROXY_CANNOT_BE_RECALCULATED,
             )
-        if selected.kind == "host" or name not in owner.module.definitions:
+        if selected.get_definition(name) is None:
             raise LclEvaluationError(
                 f"host binding cannot be recalculated: {name}",
                 code=RuntimeErrorCode.E31_HOST_BINDING_CANNOT_BE_RECALCULATED,
             )
         with scope_binding_mask(is_name_masked(self, name)), scope_owner_observers(owner, name):
-            return await internal_refresh_definition(
+            return await owner._cache.tasks.refresh(
                 name,
-                owner._inflight,
-                owner._refreshes,
                 owner.evaluate_definition,
-                lambda: owner._lifecycle.ensure_open(None),
+                lambda: owner._cache.ensure_open(None),
             )
 
     @guard_failure(LclEvaluationError, RuntimeErrorCode.E31_FRAME_CONSTRUCTION_NATIVE_FAILURE)
@@ -253,7 +239,7 @@ class Frame:
         .. note::
            Presence inspection never evaluates or caches a definition or value.
         """
-        return find_frame(self, name) is not None
+        return select_named_binding(self, name).owner is not None
 
     @guard_failure(LclEvaluationError, RuntimeErrorCode.E31_FRAME_CONSTRUCTION_NATIVE_FAILURE)
     def is_masked(self, name: str) -> bool:
@@ -281,14 +267,7 @@ class Frame:
         .. note::
            A nearer host value masks an ancestor definition with the same name.
         """
-        owner = find_frame(self, name)
-        if owner is None:
-            return None
-        return (
-            None
-            if select_binding(self, name).kind == "host"
-            else owner.module.definitions.get(name)
-        )
+        return select_named_binding(self, name).get_definition(name)
 
     @guard_async_failure(LclEvaluationError, RuntimeErrorCode.E31_FRAME_CONSTRUCTION_NATIVE_FAILURE)
     async def __aenter__(self) -> Self:
@@ -332,7 +311,7 @@ class Frame:
         .. note::
            Requests are rejected while closing even though this remains false.
         """
-        return self._lifecycle.closed
+        return self._cache.closed
 
     @guard_async_failure(LclEvaluationError, RuntimeErrorCode.E31_FRAME_CONSTRUCTION_NATIVE_FAILURE)
     async def close(self) -> None:
@@ -345,7 +324,7 @@ class Frame:
         .. note::
            Cancelling one caller does not cancel the owned close Task.
         """
-        await self._lifecycle.close()
+        await self._cache.close()
 
     @guard_async_failure(LclEvaluationError, RuntimeErrorCode.E31_FRAME_CONSTRUCTION_NATIVE_FAILURE)
     async def get(self, name: str, fallback: object = NO_FALLBACK) -> object:
@@ -467,4 +446,4 @@ class Frame:
         .. note::
            Parent definitions are inspected in their owning parent Frame.
         """
-        return dependency_snapshot(self, name)
+        return get_dependency_snapshot(self, name)

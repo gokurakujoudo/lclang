@@ -27,17 +27,12 @@ from lclang.utils.binding_mask import normalize_masked_mapping
 
 @guard_failure(LclEvaluationError, RuntimeErrorCode.E38_HOST_BINDING_PUBLICATION_NATIVE_FAILURE)
 def update_host_bindings(frame: Frame, values: dict[str, object]) -> None:
-    """Copy host bindings into an open Frame.
+    """Validate all affected scopes before changing host values and masks.
 
-    :param frame: Concrete Frame providing the operation state.
-    :param values: String-keyed host bindings applied right-biased.
-    :returns: ``None`` after the atomic mapping update.
-    :raises LclValidationError: If *values* is not a string-keyed dictionary.
-    :raises LclValidationError: If a host-binding name is empty.
-    :raises LclClosedFrameError: If Frame closing has begun.
-
-    .. note::
-       Validation and detachment finish before any owned state is changed.
+    :param frame: Owner whose children share the changed lookup path.
+    :param values: Caller mapping to normalize and detach.
+    :raises LclValidationError: If names or affected scopes conflict.
+    :raises LclClosedFrameError: If the owner has started closing.
     """
     if not isinstance(values, dict):
         raise LclValidationError(
@@ -56,7 +51,7 @@ def update_host_bindings(frame: Frame, values: dict[str, object]) -> None:
             code=RuntimeErrorCode.E38_HOST_BINDING_NAME_CANNOT_BE_EMPTY,
         )
     validate_binding_names(updates)
-    frame._lifecycle.ensure_open(None)
+    frame._cache.ensure_open(None)
     prospective = dict(cast(dict[str, object], frame.values))
     prospective.update(updates)
     affected = validate_mixin_tree(frame, prospective)

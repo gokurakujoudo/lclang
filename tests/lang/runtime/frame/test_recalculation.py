@@ -150,3 +150,47 @@ async def test_recalculation_rejects_invalid_or_non_definition_names() -> None:
         await frame.recalculate("host")
     with pytest.raises(LclNameError):
         await frame.recalculate("missing")
+
+
+@pytest.mark.asyncio
+async def test_refresh_waits_for_a_reader_retry_after_initial_cancellation() -> None:
+    """A retry can register before the refresh waiting on the cancelled task resumes."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    retry_started = asyncio.Event()
+    retry_release = asyncio.Event()
+    readers: list[asyncio.Task[object]] = []
+    calls: list[str] = []
+
+    async def read() -> int:
+        attempt = len(calls) + 1
+        if attempt == 1:
+            calls.append("initial")
+            started.set()
+            await release.wait()
+            readers.append(asyncio.create_task(frame.get("n"), eager_start=False))
+            raise asyncio.CancelledError
+        if attempt == 2:
+            calls.append("retry")
+            retry_started.set()
+            await retry_release.wait()
+            calls.append("published")
+            return 2
+        calls.append("refresh")
+        return 3
+
+    async with _frame({"n": "read()"}, read=read) as frame:
+        initial = asyncio.create_task(frame.get("n"))
+        await started.wait()
+        refresh = asyncio.create_task(frame.recalculate("n"))
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await initial
+        await retry_started.wait()
+        await asyncio.sleep(0)
+        retry_release.set()
+        assert await readers[0] == 2
+        assert await refresh == 3
+        assert calls == ["initial", "retry", "published", "refresh"]
+        assert await frame.get("n") == 3

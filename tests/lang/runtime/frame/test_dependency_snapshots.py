@@ -1,4 +1,4 @@
-"""Tests mirroring :mod:`lclang.lang.runtime.frame.dependency_snapshot`."""
+"""Tests mirroring :mod:`lclang.lang.runtime.frame.dependency_tracker`."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
