@@ -43,13 +43,7 @@ async def valid_action(
     args: Pair,
     status_mgr: wf.ExecutionStatusManager,
 ) -> Pair:
-    """Return the supplied mapping.
-
-    :param context: Current task context.
-    :param args: Materialized arguments.
-    :param status_mgr: Current status manager.
-    :returns: Supplied pair.
-    """
+    """Echo the argument record to isolate signature checks from action behavior."""
     del context, status_mgr
     return args
 
@@ -60,13 +54,7 @@ async def valid_context(
     args: Pair,
     status_mgr: wf.ExecutionStatusManager,
 ) -> AsyncGenerator[Pair]:
-    """Yield the supplied mapping.
-
-    :param context: Current task context.
-    :param args: Materialized arguments.
-    :param status_mgr: Current status manager.
-    :returns: Iterator yielding the pair.
-    """
+    """Yield the same pair that the action accepts."""
     del context, status_mgr
     yield args
 
@@ -80,13 +68,7 @@ class CallableContext:
         args: Pair,
         status_mgr: wf.ExecutionStatusManager,
     ) -> AbstractAsyncContextManager[Pair]:
-        """Return the normal context fixture.
-
-        :param context: Current task context.
-        :param args: Mapping arguments.
-        :param status_mgr: Context status manager.
-        :returns: Async context-manager scope.
-        """
+        """Expose the factory annotations on a callable object."""
         return valid_context(context, args, status_mgr)
 
 

@@ -60,11 +60,14 @@ class Frame:
     :param parent: Optional ancestor used after local definitions and bindings.
     :param limits: Optional resource ceilings, or stable defaults when omitted.
     :param native_values: Whether local host bindings are canonical lclang values.
+    :param masked_names: Additional binding names to redact, including inherited names.
     :raises LclValidationError: If an optional identifier or native flag has the wrong type.
     :raises LclValidationError: If *frame_id* or any host binding name is empty.
 
     .. note::
-       Parent-owned definitions always evaluate and cache in their parent Frame.
+       Tasks can share a Frame within one event loop. Each definition runs and
+       caches its result in the Frame that declares it. Closing a child leaves
+       its parent open.
     """
 
     def __init__(
@@ -290,8 +293,11 @@ class Frame:
         :param error: Exception raised by the scope, when present.
         :param traceback: Traceback associated with *error*, when present.
         :returns: ``None`` so an exception from the scope is never suppressed.
-        :raises LclEvaluationError: If an owned resource cleanup fails.
-        :raises BaseException: If cleanup itself raises a direct base exception.
+        :raises LclError: If an owned resource fails to close.
+        :raises LclErrorGroup: If the body and cleanup both raise ordinary exceptions
+            or several resources fail to close.
+        :raises BaseException: If a control signal interrupts the body or cleanup.
+            Cancellation retains a concurrent cleanup error as its cause.
         """
         try:
             await self.close()
@@ -318,11 +324,15 @@ class Frame:
         """Cancel owned work and release cached resources exactly once.
 
         :returns: ``None`` after the shared close outcome settles.
-        :raises LclEvaluationError: If an owned resource cleanup fails.
-        :raises BaseException: If cleanup itself raises a direct base exception.
+        :raises LclError: If an owned resource fails to close.
+        :raises LclErrorGroup: If several resources raise ordinary exceptions.
+        :raises BaseException: If cleanup raises a control signal such as cancellation.
 
         .. note::
-           Cancelling one caller does not cancel the owned close Task.
+           Cleanup closes each distinct cached object once, including values
+           replaced by recalculation. Two names for the same object share that
+           close. A host binding alone does not transfer ownership. Callers share
+           one close task and its outcome, even if a caller stops waiting.
         """
         await self._cache.close()
 
@@ -334,11 +344,14 @@ class Frame:
         :param fallback: Value returned unchanged when *name* is absent.
         :returns: Cached or newly evaluated value, or the explicit fallback.
         :raises LclValidationError: If *name* is empty.
+        :raises LclClosedFrameError: If closing has begun.
         :raises LclNameError: If no binding exists and fallback is ``NO_FALLBACK``.
         :raises Exception: If definition evaluation fails.
 
         .. note::
-           Successful values and ordinary failure instances are cached by name.
+           Concurrent reads share one evaluation per name. Cancelling a reader
+           leaves that evaluation running for the other readers. The Frame caches
+           successful values and ordinary failure instances by name.
            A fallback is neither resolved nor cached and never replaces a
            failure from an existing definition.
         """

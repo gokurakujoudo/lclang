@@ -79,10 +79,10 @@ class TypeSnapshot:
 
     :param declarations: Type definitions by stable identifier.
     :param bindings: Visible host names by qualified spelling.
-    :param diagnostics: Warnings computed from visible registrations.
     :param _origins: Private weak references for checking derived registrations.
     :param _inferred: Names declared only by annotations, including inherited references.
     :param _unavailable: Registration names with unavailable Python annotations.
+    :ivar diagnostics: Warnings computed from visible registrations.
     :raises LclValidationError: If either table is invalid.
     """
 

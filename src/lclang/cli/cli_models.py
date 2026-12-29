@@ -29,12 +29,13 @@ from lclang.utils.binding_mask import normalize_masked_mapping, split_masked_nam
 class ParameterDoc:
     """Describe one Frame-resolved command parameter for help and presence checks.
 
-    :param name: Valid LCL binding name.
+    :param name: Qualified LCL name. A trailing ``!`` marks the parameter as masked.
     :param value_type: Display-only type annotation.
-    :param required: Whether execution requires a binding to exist.
-    :param description: Human-readable help text.
+    :param required: Check that the binding exists before calling the handler.
+    :param description: Help text. Runs of whitespace collapse to a single space.
     :param default: Literal default, where ``None`` means no default.
-    :param masked: Whether lclang-owned presentation hides this parameter.
+    :param masked: Hide the value in help and diagnostics. A name ending in ``!``
+        stays masked even when this flag is false.
     """
 
     name: str
@@ -49,8 +50,9 @@ class ParameterDoc:
         """Validate and normalize declaration metadata.
 
         :returns: ``None``.
-        :raises LclValidationError: If required is not Boolean or description is not text.
-        :raises LclValidationError: If name is not an LCL qualified name.
+        :raises LclValidationError: If *required* or *masked* is not a Boolean.
+        :raises LclValidationError: If *description* is not text or the name left after
+            removing the optional ``!`` is not a qualified LCL name.
         """
         name, marked = split_masked_name(self.name)
         object.__setattr__(self, "name", require_lcl_qualified_name(name, "parameter name"))
@@ -109,7 +111,7 @@ class CliParams:
     :param masked_names: Immutable normalized override names to redact.
     :param script_path: Exact Python script token, or the direct-command fallback.
     :param raw_argv: Optional exact full invocation tokens before parsing.
-    :param override_positions: Parser-owned value offsets. Construction by hand or
+    :ivar override_positions: Parser-owned value offsets. Construction by hand or
         replacement of any field discards these offsets.
     """
 

@@ -94,6 +94,21 @@ syntax to a call that uses the result. These files live in `lang/analysis/`.
 4. `assignability.py` locates incompatible expressions. `call_checking.py`
    reports the selected issue at that source range.
 
+## Docstring checks
+
+Write production docstrings in English using reStructuredText. Put each
+contract field on its own line. Indent the next line if the description
+continues. Use `:param name:` for arguments and `:ivar name:` for computed
+attributes such as dataclass fields declared with `field(init=False)`.
+Explain the result with `:returns:` and each intentional failure with
+`:raises ExceptionType:`. Different conditions can raise the same exception.
+
+`python -m scripts.check_project` checks for missing, empty and duplicate
+fields. It also flags parameter names that the signature rules out. For
+subclasses with inherited constructors, the checker leaves inherited names
+to review. Tests verify the behavior behind the text, including who closes
+a resource and what happens if a caller cancels a request.
+
 ## Test packages
 
 Tests mirror subsystem ownership:

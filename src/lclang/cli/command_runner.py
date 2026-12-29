@@ -13,7 +13,6 @@ from lclang.cli.argv_adapter import split_argv
 from lclang.cli.cli_models import CliConfig, CliResultStatus
 from lclang.cli.command_definition import Command
 from lclang.cli.command_entrance import CliEntrance
-from lclang.cli.command_execution import execute_command
 from lclang.cli.command_routing import RouteAction, route_command
 from lclang.cli.help_rendering import render_command_help, render_group_help, render_usage_error
 from lclang.cli.option_parser import help_requested, parse_cli_params
@@ -51,14 +50,16 @@ async def run_command(command: Command, args: Sequence[str] | None = None) -> in
             print(render_command_help(parts.script_label, command, (command.name,)), end="")
             return 0
         params = parse_cli_params(parts, (command.name,), tokens)
+        from lclang.cli.command_execution import execute_command
+
         return await execute_command(command, params, CliConfig())
     except Exception as error:
         if not is_ordinary_failure(error):
             raise
-        error = wrap_failure(error, LclCliError, CliErrorCode.E52_COMMAND_RUNNER_NATIVE_FAILURE)
+        failure = wrap_failure(error, LclCliError, CliErrorCode.E52_COMMAND_RUNNER_NATIVE_FAILURE)
         label = script_label_from_args(args)
         help_text = render_command_help(label, command, (command.name,))
-        print(render_usage_error(str(error), help_text), file=sys.stderr, end="")
+        print(render_usage_error(str(failure), help_text), file=sys.stderr, end="")
         return int(CliResultStatus.EXCEPTION)
 
 
@@ -114,6 +115,8 @@ async def run_entrance(
             print(render_command_help(label, command, route.path), end="")
             return 0
         params = parse_cli_params(parts, route.path, route.remaining)
+        from lclang.cli.command_execution import execute_command
+
         return await execute_command(command, params, entrance.cli_config)
     except RouteFailure as error:
         label = label or script_label_from_args(args)
@@ -123,8 +126,8 @@ async def run_entrance(
     except Exception as error:
         if not is_ordinary_failure(error):
             raise
-        error = wrap_failure(error, LclCliError, CliErrorCode.E52_COMMAND_RUNNER_NATIVE_FAILURE)
+        failure = wrap_failure(error, LclCliError, CliErrorCode.E52_COMMAND_RUNNER_NATIVE_FAILURE)
         label = label or script_label_from_args(args)
         help_text = render_group_help(label, entrance.command_group, (), True)
-        print(render_usage_error(str(error), help_text), file=sys.stderr, end="")
+        print(render_usage_error(str(failure), help_text), file=sys.stderr, end="")
         return int(CliResultStatus.EXCEPTION)
