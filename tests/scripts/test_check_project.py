@@ -1,16 +1,68 @@
 """Behavioral contracts for production source policies."""
 
 import ast
+import tokenize
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import pytest
 
+from scripts import check_errors, check_project
 from scripts.check_project import check_source, effective_source_lines
 
 
 def failures(source: str) -> list[str]:
     """Check an in-memory declaration without creating files."""
     return check_source(source, Path("example.py"))
+
+
+def test_combined_audit_reads_one_snapshot_and_keeps_rule_order(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Report policy, registry and error findings in order, then see edits on the next run."""
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        package = root / "src" / "lclang"
+        package.mkdir(parents=True)
+        first = package / "a.py"
+        last = package / "z.py"
+        first.write_text('"""First."""\nLIMIT = 1\nraise ValueError()\n', encoding="utf-8")
+        last.write_text('"""Last."""\nassert False\nMODE = 1\n', encoding="utf-8")
+        with (
+            patch.object(check_project, "ROOT", root),
+            patch.object(check_errors, "check_error_registry", return_value=["registry error"]),
+            patch.object(Path, "read_text", autospec=True, side_effect=Path.read_text) as read,
+            patch.object(ast, "parse", wraps=ast.parse) as parse,
+            patch.object(tokenize, "generate_tokens", wraps=tokenize.generate_tokens) as tokens,
+        ):
+            assert check_project.main() == 1
+            assert capsys.readouterr().out.splitlines() == [
+                f"{first}:2: constant LIMIT lacks explanation",
+                f"{last}:3: constant MODE lacks explanation",
+                "registry error",
+                f"{first}:3: native proactive failure ValueError must use an LCL error",
+                f"{last}:2: ordinary assertions must raise an encoded LCL failure",
+            ]
+            assert read.call_count == parse.call_count == tokens.call_count == 2
+
+        for path in (first, last):
+            path.write_text('"""Clean."""\n', encoding="utf-8")
+        with patch.object(check_project, "ROOT", root):
+            assert check_project.main() == 0
+            assert capsys.readouterr().out == ""
+
+        first.write_text("def broken(\n", encoding="utf-8")
+        with (
+            patch.object(check_project, "ROOT", root),
+            patch.object(check_errors, "check_error_registry") as registry,
+            pytest.raises(SyntaxError) as raised,
+        ):
+            check_project.main()
+        assert raised.value.filename == str(first)
+        assert raised.value.lineno == 1
+        registry.assert_not_called()
+        assert capsys.readouterr().out == ""
 
 
 @pytest.mark.parametrize("count", [199, 200, 201])

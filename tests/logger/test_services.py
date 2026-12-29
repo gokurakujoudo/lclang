@@ -2,7 +2,6 @@
 
 import asyncio
 import io
-import os
 import signal
 import socket
 import subprocess
@@ -19,6 +18,7 @@ import uvicorn
 
 from tests.documentation.examples import ROOT, execute_example, marked_blocks
 from tests.logger.service_app import app
+from tests.support.process_execution import build_source_environment
 
 
 def assert_lifecycle(directory: str) -> None:
@@ -92,11 +92,8 @@ def test_gunicorn_worker_after_fork() -> None:
             marker="<!-- lclang-gunicorn-exec -->",
         )[0]
         (Path(directory) / "logging_worker.py").write_text(source, encoding="utf-8")
-        env = {
-            **os.environ,
-            "PYTHONPATH": os.pathsep.join((str(Path("src").resolve()), directory)),
-            "LOGGER_DIRECTORY": directory,
-        }
+        env = build_source_environment(extra_paths=[Path(directory)])
+        env["LOGGER_DIRECTORY"] = directory
         child = subprocess.Popen(
             [
                 sys.executable,
@@ -113,6 +110,7 @@ def test_gunicorn_worker_after_fork() -> None:
                 "-",
             ],
             pass_fds=(listener.fileno(),),
+            cwd=ROOT,
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

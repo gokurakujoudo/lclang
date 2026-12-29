@@ -50,11 +50,38 @@ def test_execution_verifies_streams_exit_status_and_generated_file() -> None:
     case = DocumentCase(
         "observable", "chapter", {}, source, "done\n", "detail\n", 3, {"result.txt": "saved\n"}
     )
-    execute_file_case(case, ROOT)
+    execute_file_case(case)
     with pytest.raises(AssertionError, match="expected[\\s\\S]*-old[\\s\\S]*\\+new"):
         assert_output_matches("new\n", "old\n", "chapter:case: stdout")
     assert (
         normalize_workspace(str(ROOT / "config.lclcfg"), ROOT, {"config.lclcfg"}) == "config.lclcfg"
+    )
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "utf-8"])
+def test_file_case_keeps_unicode_and_control_characters(
+    encoding: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only platform line endings change when a reader's terminal uses another encoding."""
+    monkeypatch.setenv("PYTHONIOENCODING", encoding)
+    source = (
+        "from pathlib import Path\nimport sys\n"
+        'text = Path("input.txt").read_text(encoding="utf-8")\n'
+        'print("└─", text)\nprint("错误\\r详情 ", file=sys.stderr)\n'
+        'Path("result.txt").write_text(text + "\\r值\\n", encoding="utf-8")\n'
+        "raise SystemExit(3)\n"
+    )
+    execute_file_case(
+        DocumentCase(
+            "unicode",
+            "chapter",
+            {"input.txt": "café ✓"},
+            source,
+            stdout="└─ café ✓\n",
+            stderr="错误\r详情 \n",
+            exit_status=3,
+            expected_files={"result.txt": "café ✓\r值\n"},
+        )
     )
 
 

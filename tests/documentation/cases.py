@@ -2,12 +2,12 @@
 
 import os
 import re
-import subprocess
-import sys
 from dataclasses import dataclass, field
 from difflib import unified_diff
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
+
+from tests.support.process_execution import run_source_python
 
 CASE_PATTERN = re.compile(
     r"<!-- lclang-doc-case: ([a-z0-9-]+)(?: exit=([0-9]+))? -->\s*\n(.*?)<!-- /lclang-doc-case -->",
@@ -109,7 +109,7 @@ def normalize_workspace(text: str, root: Path, names: set[str]) -> str:
     return text
 
 
-def execute_file_case(case: DocumentCase, repository: Path) -> None:
+def execute_file_case(case: DocumentCase) -> None:
     """Materialize exact Markdown fixtures and verify outputs from an isolated process."""
     with TemporaryDirectory(prefix="lclang-doc-case-") as directory:
         root = Path(directory)
@@ -117,19 +117,7 @@ def execute_file_case(case: DocumentCase, repository: Path) -> None:
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(source, encoding="utf-8", newline="")
-        environment = dict(os.environ)
-        environment["PYTHONPATH"] = os.pathsep.join(
-            [str(repository / "src"), environment.get("PYTHONPATH", "")]
-        )
-        result = subprocess.run(
-            [sys.executable, "-c", case.source],
-            cwd=root,
-            env=environment,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
+        result = run_source_python(["-c", case.source], cwd=root)
         names = set(case.files) | set(case.expected_files)
         assert (
             result.returncode == case.exit_status
@@ -146,7 +134,7 @@ def execute_file_case(case: DocumentCase, repository: Path) -> None:
         )
         for name, expected in case.expected_files.items():
             assert_output_matches(
-                (root / name).read_text(encoding="utf-8"),
+                (root / name).read_text(encoding="utf-8", newline="").replace(os.linesep, "\n"),
                 expected,
                 f"{case.filename}:{case.name}: {name}",
             )

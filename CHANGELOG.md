@@ -147,6 +147,14 @@
 - The calendar tutorials compare weekend shifts in Python and LCL and explain
   how a one-step shift differs from a chain of mappings.
 
+### Development checks
+
+- The local gate checks staged and unstaged changes for whitespace errors.
+  CI also checks the committed changes in each push or pull request.
+- Pull requests now run Windows examples, CLI and logging tests alongside
+  the full Linux checks. The calendar and settlement tutorials specify UTF-8
+  for both ends of each subprocess pipe.
+
 ## 1.1.4 - 2026-12-17
 
 ### Changed

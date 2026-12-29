@@ -1,9 +1,8 @@
 """Python utilities work without loading any LCL language implementation."""
 
 import os
-import subprocess
-import sys
-from pathlib import Path
+
+from tests.support.process_execution import run_source_python
 
 
 def test_utilities_and_their_failures_do_not_load_language() -> None:
@@ -59,18 +58,8 @@ asyncio.run(main())
 assert not any(name == "lclang.lang" or name.startswith("lclang.lang.") for name in sys.modules)
 print("independent utilities passed")
 """
-    root = Path(__file__).resolve().parents[2]
     environment = dict(os.environ)
-    environment["PYTHONPATH"] = str(root / "src")
     environment.pop("LCLANG_DOES_NOT_EXIST_IN_THIS_TEST", None)
-    result = subprocess.run(
-        [sys.executable, "-S", "-c", source],
-        cwd=root,
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
+    result = run_source_python(["-S", "-c", source], env=environment)
     assert result.returncode == 0, result.stderr
     assert result.stdout == "independent utilities passed\n"

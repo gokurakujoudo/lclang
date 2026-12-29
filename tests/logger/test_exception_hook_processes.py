@@ -1,12 +1,11 @@
 """Python itself invokes installed hooks for uncaught application failures."""
 
-import os
-import subprocess
-import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
+
+from tests.support.process_execution import run_source_python
 
 SCRIPT = """import asyncio
 import sys
@@ -51,14 +50,7 @@ def test_actual_uncaught_failures_use_selected_python_frame_policy(mode: str, st
     with TemporaryDirectory() as directory:
         source = Path(directory) / "application.py"
         source.write_text(SCRIPT, encoding="utf-8")
-        result = subprocess.run(
-            [sys.executable, "-B", str(source), mode, style],
-            env={**os.environ, "PYTHONPATH": str(Path("src").resolve())},
-            text=True,
-            capture_output=True,
-            check=False,
-            timeout=30,
-        )
+        result = run_source_python(["-B", str(source), mode, style], cwd=directory)
     assert result.returncode == (1 if mode == "main" else 0)
     assert result.stdout == ""
     assert "division by zero" in result.stderr

@@ -24,4 +24,4 @@ def test_document_file_case(case: DocumentCase) -> None:
         and any(alias.name == "lclang" or alias.name.startswith("lclang.") for alias in node.names)
         for node in ast.walk(tree)
     ), "use explicit lclang symbol imports"
-    execute_file_case(case, ROOT)
+    execute_file_case(case)

@@ -1,10 +1,7 @@
 """Workflow summaries at the CLI resource, logging and process boundaries."""
 
 import asyncio
-import os
 import re
-import subprocess
-import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
@@ -23,6 +20,7 @@ from lclang.workflow import (
     define_task,
     define_workflow,
 )
+from tests.support.process_execution import run_source_python
 from tests.workflow.call_support import Value, make_child
 from tests.workflow.summary_command import make_command
 
@@ -35,9 +33,8 @@ def test_summary_matches_process_exit(status: str, code: int, dryrun: bool) -> N
     """The root and the last task can disagree in either execution mode."""
     script = Path(__file__).with_name("summary_command.py")
     with TemporaryDirectory() as directory:
-        completed = subprocess.run(
+        completed = run_source_python(
             [
-                sys.executable,
                 str(script),
                 "admin",
                 "settle",
@@ -49,16 +46,7 @@ def test_summary_matches_process_exit(status: str, code: int, dryrun: bool) -> N
                 directory,
                 *(["--dryrun"] if dryrun else []),
             ],
-            env={
-                **os.environ,
-                "PYTHONPATH": str(script.parents[2] / "src"),
-                "PYTHONIOENCODING": "utf-8",
-            },
             cwd=directory,
-            capture_output=True,
-            encoding="utf-8",
-            timeout=30,
-            check=False,
         )
         assert completed.returncode == code, completed.stderr
         assert completed.stdout == ""
