@@ -1,6 +1,6 @@
 """Low-precedence comparison, Boolean, coalescing, and conditional parsing.
 
-Defines ``InternalLogicalParser``, ``parse_logical``.
+Defines ``InternalLogicalParser``.
 """
 
 from __future__ import annotations
@@ -238,28 +238,3 @@ class InternalLogicalParser:
                 return ComparisonOperator.IS_NOT
             return ComparisonOperator.IS
         return None
-
-
-@guard_failure(LclSyntaxError, LanguageErrorCode.E21_EXPRESSION_PARSING_NATIVE_FAILURE)
-def parse_logical(
-    stream: TokenStream,
-    parse_arithmetic: Callable[[], LclAstNode],
-    *,
-    allow_conditional: bool = True,
-) -> LclAstNode:
-    """Parse the complete low-precedence expression layer.
-
-    :param stream: Token stream positioned at the first operand.
-    :param parse_arithmetic: Callback parsing one tighter arithmetic expression.
-    :param allow_conditional: Parse trailing ``if``/``else`` syntax when true.
-    :returns: Comparison, Boolean, coalescing, conditional, or unchanged operand.
-    :raises LclSyntaxError: If an operator lacks its required operand or branch.
-
-    .. note::
-       The callback must stop before all logical-layer token kinds.
-    """
-    return InternalLogicalParser(
-        stream,
-        parse_arithmetic,
-        allow_conditional=allow_conditional,
-    ).parse()

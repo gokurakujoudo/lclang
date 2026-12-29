@@ -1,6 +1,6 @@
 """Delimiter-specific parsing for collection displays and grouping.
 
-Defines ``InternalDisplayParser``, ``parse_display``.
+Defines ``InternalDisplayParser``.
 """
 
 from __future__ import annotations
@@ -295,23 +295,3 @@ class InternalDisplayParser:
             self.opening.span,
             self.parse_nonconditional,
         )
-
-
-@guard_failure(LclSyntaxError, LanguageErrorCode.E22_DISPLAY_PARSING_NATIVE_FAILURE)
-def parse_display(
-    stream: TokenStream,
-    parse_nested: Callable[[], LclAstNode],
-    parse_nonconditional: Callable[[], LclAstNode],
-) -> LclAstNode:
-    """Parse one parenthesized or collection display.
-
-    :param stream: Token stream positioned at ``(``, ``[``, or ``{``.
-    :param parse_nested: Callback parsing one nested expression.
-    :param parse_nonconditional: Callback parsing clause iterables and filters.
-    :returns: Grouped expression or explicit collection-display node.
-    :raises LclSyntaxError: If delimiters, entries, or unpacking are invalid.
-
-    .. note::
-       Comprehension clauses are parsed after display boundaries are identified.
-    """
-    return InternalDisplayParser(stream, parse_nested, parse_nonconditional).parse()

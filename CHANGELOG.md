@@ -53,6 +53,9 @@
   and `max` now raise `LCL132197` for asynchronous callbacks. Use a
   comprehension such as `[x for x in values if x > 0]` for an LCL predicate.
   You can still collect the results of `map` with `iter.collect`.
+- Parsing and printing now use the same precedence and associativity rules.
+  Editor queries distinguish a complete expression from a single usable
+  fragment recovered after a syntax error.
 - `to_source()` preserves tuple keys in subscriptions, separates numeric
   literals from attribute names and keeps braces inside formatted fields.
   It also preserves grouping in defaults, comprehensions and nested control

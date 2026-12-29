@@ -15,35 +15,38 @@ from lclang.lang.common.binding_declaration import get_override_marker, is_frame
 from lclang.lang.common.language_version import LCL_V1, LanguageVersion
 from lclang.lang.common.source_location import SourceOrigin, merge_source_spans
 from lclang.lang.engine.lexer import Token, TokenKind, scan_tokens
+from lclang.lang.engine.operator_precedence import (
+    BINARY_PRECEDENCE,
+    RIGHT_ASSOCIATIVE,
+    UNARY_PRECEDENCE,
+)
 from lclang.lang.engine.parser.atom_parser import parse_atom
-from lclang.lang.engine.parser.control_form_parser import parse_control_form
+from lclang.lang.engine.parser.control_form_parser import InternalControlFormParser
 from lclang.lang.engine.parser.delimiter_matching import attach_opening_location
-from lclang.lang.engine.parser.function_error_parser import parse_form
-from lclang.lang.engine.parser.logical_parser import parse_logical
+from lclang.lang.engine.parser.function_error_parser import InternalFormParser
+from lclang.lang.engine.parser.logical_parser import InternalLogicalParser
 from lclang.lang.engine.parser.parse_tracing import trace_parse_result
-from lclang.lang.engine.parser.primary_parser import parse_primaries
+from lclang.lang.engine.parser.primary_parser import InternalPrimaryParser
 from lclang.lang.engine.parser.token_stream import TokenStream
 from lclang.lang.engine.printer import to_source
 
-# Unitless binding powers follow Python-style operator precedence; relative ranks and
-# associativity govern Pratt parsing.
-_BINARY: dict[TokenKind, tuple[BinaryOperator, int, int]] = {
-    TokenKind.PIPE: (BinaryOperator.BIT_OR, 10, 11),
-    TokenKind.CARET: (BinaryOperator.BIT_XOR, 20, 21),
-    TokenKind.AMPERSAND: (BinaryOperator.BIT_AND, 30, 31),
-    TokenKind.LEFT_SHIFT: (BinaryOperator.LEFT_SHIFT, 40, 41),
-    TokenKind.RIGHT_SHIFT: (BinaryOperator.RIGHT_SHIFT, 40, 41),
-    TokenKind.PLUS: (BinaryOperator.ADD, 50, 51),
-    TokenKind.MINUS: (BinaryOperator.SUBTRACT, 50, 51),
-    TokenKind.STAR: (BinaryOperator.MULTIPLY, 60, 61),
-    TokenKind.AT: (BinaryOperator.MATRIX_MULTIPLY, 60, 61),
-    TokenKind.SLASH: (BinaryOperator.TRUE_DIVIDE, 60, 61),
-    TokenKind.DOUBLE_SLASH: (BinaryOperator.FLOOR_DIVIDE, 60, 61),
-    TokenKind.PERCENT: (BinaryOperator.MODULO, 60, 61),
-    TokenKind.DOUBLE_STAR: (BinaryOperator.POWER, 80, 80),
+# Map unitless lexer tokens to the LCL arithmetic operators. The token position
+# distinguishes prefix signs from the same spellings used between operands.
+_BINARY = {
+    TokenKind.PIPE: BinaryOperator.BIT_OR,
+    TokenKind.CARET: BinaryOperator.BIT_XOR,
+    TokenKind.AMPERSAND: BinaryOperator.BIT_AND,
+    TokenKind.LEFT_SHIFT: BinaryOperator.LEFT_SHIFT,
+    TokenKind.RIGHT_SHIFT: BinaryOperator.RIGHT_SHIFT,
+    TokenKind.PLUS: BinaryOperator.ADD,
+    TokenKind.MINUS: BinaryOperator.SUBTRACT,
+    TokenKind.STAR: BinaryOperator.MULTIPLY,
+    TokenKind.AT: BinaryOperator.MATRIX_MULTIPLY,
+    TokenKind.SLASH: BinaryOperator.TRUE_DIVIDE,
+    TokenKind.DOUBLE_SLASH: BinaryOperator.FLOOR_DIVIDE,
+    TokenKind.PERCENT: BinaryOperator.MODULO,
+    TokenKind.DOUBLE_STAR: BinaryOperator.POWER,
 }
-# Unitless binding powers follow Python-style operator precedence; relative ranks and
-# associativity govern Pratt parsing.
 _UNARY = {
     TokenKind.PLUS: UnaryOperator.POSITIVE,
     TokenKind.MINUS: UnaryOperator.NEGATIVE,
@@ -83,11 +86,11 @@ class InternalPrattParser:
            Top-level commas are handled after complete-expression parsing so
            each tuple element may contain any supported form.
         """
-        node = self.internal_parse_complete()
+        node = self.parse_complete()
         if self.stream.match(TokenKind.COMMA) is not None:
             elements = [node]
             while self.stream.current.kind is not TokenKind.EOF:
-                elements.append(self.internal_parse_complete())
+                elements.append(self.parse_complete())
                 if self.stream.match(TokenKind.COMMA) is None:
                     break
             node = LclTuple(
@@ -102,7 +105,7 @@ class InternalPrattParser:
             )
         return node
 
-    def internal_parse_complete(self) -> LclAstNode:
+    def parse_complete(self) -> LclAstNode:
         """Parse control forms, ordinary forms, or logical expressions.
 
         :returns: Complete-expression AST node at the current stream position.
@@ -111,23 +114,25 @@ class InternalPrattParser:
            Control and function-like forms are tried before logical parsing so
            their keywords remain available to the dedicated form parsers.
         """
-        control = parse_control_form(
+        control = InternalControlFormParser(
             self.stream,
-            self.internal_parse_complete,
-            self.internal_parse_nonconditional,
-        )
+            self.parse_complete,
+            self.parse_nonconditional,
+        ).parse()
         if control is not None:
             return control
-        form = parse_form(
+        form = InternalFormParser(
             self.stream,
-            self.internal_parse_complete,
-            self.internal_parse_nonconditional,
-        )
+            self.parse_complete,
+            self.parse_nonconditional,
+        ).parse()
         if form is not None:
             return form
-        return parse_logical(self.stream, lambda: self.internal_parse_bp(0))
+        return InternalLogicalParser(
+            self.stream, self.parse_arithmetic, allow_conditional=True
+        ).parse()
 
-    def internal_parse_nonconditional(self) -> LclAstNode:
+    def parse_nonconditional(self) -> LclAstNode:
         """Parse a logical expression while excluding conditional syntax.
 
         :returns: Nonconditional logical or arithmetic AST node.
@@ -136,13 +141,13 @@ class InternalPrattParser:
            This boundary is used by defaults, matchers, and comprehension
            clauses that must leave a trailing conditional token to their owner.
         """
-        return parse_logical(
+        return InternalLogicalParser(
             self.stream,
-            lambda: self.internal_parse_bp(0),
+            self.parse_arithmetic,
             allow_conditional=False,
-        )
+        ).parse()
 
-    def internal_parse_bp(self, minimum: int) -> LclAstNode:
+    def parse_arithmetic(self, minimum: int = 0) -> LclAstNode:
         """Parse unary and binary expressions at a binding-power threshold.
 
         :param minimum: Lowest left binding power accepted at this recursion
@@ -157,7 +162,7 @@ class InternalPrattParser:
         left: LclAstNode
         if token.kind in _UNARY:
             self.stream.advance()
-            operand = self.internal_parse_bp(70)
+            operand = self.parse_arithmetic(UNARY_PRECEDENCE)
             left = LclUnary(
                 operator=_UNARY[token.kind],
                 operand=operand,
@@ -166,16 +171,18 @@ class InternalPrattParser:
         else:
             left = parse_atom(
                 self.stream,
-                self.internal_parse_complete,
-                self.internal_parse_nonconditional,
+                self.parse_complete,
+                self.parse_nonconditional,
             )
-            left = parse_primaries(self.stream, left, self.internal_parse_complete)
+            left = InternalPrimaryParser(self.stream, self.parse_complete).parse(left)
         while self.stream.current.kind in _BINARY:
-            operator, left_bp, right_bp = _BINARY[self.stream.current.kind]
+            operator = _BINARY[self.stream.current.kind]
+            left_bp = BINARY_PRECEDENCE[operator]
             if left_bp < minimum:
                 break
             self.stream.advance()
-            right = self.internal_parse_bp(right_bp)
+            right_bp = left_bp if operator in RIGHT_ASSOCIATIVE else left_bp + 1
+            right = self.parse_arithmetic(right_bp)
             left = LclBinary(
                 left=left,
                 operator=operator,
