@@ -7,8 +7,8 @@ from collections.abc import Awaitable, Callable, Set
 from datetime import date
 from typing import final
 
-from lclang.error import LclError, LclUtilityError, UtilityErrorCode
-from lclang.error.calendar_exception import CalendarLogicException, wrap_calendar_failure
+from lclang.error import LclUtilityError, UtilityErrorCode
+from lclang.error.calendar_exception import CalendarLogicException, wrap_calendar_operation
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_async_failure, guard_constructor, guard_failure
 from lclang.utils.calendar.calendar_date_operation import (
@@ -76,16 +76,11 @@ class CallableBDCalendar(FunctionalBDCalendar):
         except CALENDAR_ERRORS:
             raise
         except Exception as error:
-            failure = wrap_calendar_failure(
+            failure = wrap_calendar_operation(
                 error,
-                CalendarLogicException(
-                    self.calendar_id,
-                    code=(
-                        error.code
-                        if isinstance(error, LclError)
-                        else UtilityErrorCode.E15_CALENDAR_CALLBACK_FAILURE
-                    ),
-                ),
+                self.calendar_id,
+                CalendarLogicException,
+                UtilityErrorCode.E15_CALENDAR_CALLBACK_FAILURE,
             )
             raise failure from failure.__cause__
 
@@ -110,16 +105,11 @@ class CallableBDCalendar(FunctionalBDCalendar):
         except CALENDAR_ERRORS:
             raise
         except Exception as error:
-            failure = wrap_calendar_failure(
+            failure = wrap_calendar_operation(
                 error,
-                CalendarLogicException(
-                    self.calendar_id,
-                    code=(
-                        error.code
-                        if isinstance(error, LclError)
-                        else UtilityErrorCode.E15_CALENDAR_CALLBACK_FAILURE
-                    ),
-                ),
+                self.calendar_id,
+                CalendarLogicException,
+                UtilityErrorCode.E15_CALENDAR_CALLBACK_FAILURE,
             )
             raise failure from failure.__cause__
 

@@ -10,11 +10,12 @@ from collections.abc import Iterable, Mapping, Set
 from types import MappingProxyType
 from typing import final
 
-from lclang.error import LclError, LclUtilityError, UtilityErrorCode
+from lclang.error import LclUtilityError, UtilityErrorCode
 from lclang.error.calendar_exception import (
     CalendarCannotLoadException,
     CalendarLogicException,
     wrap_calendar_failure,
+    wrap_calendar_operation,
 )
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_async_failure, guard_constructor, guard_failure
@@ -161,16 +162,11 @@ class BDCalendarManager:
                 try:
                     dependencies = await calendar.get_dependency_ids()
                 except Exception as error:
-                    failure = wrap_calendar_failure(
+                    failure = wrap_calendar_operation(
                         error,
-                        CalendarLogicException(
-                            calendar.calendar_id,
-                            code=(
-                                error.code
-                                if isinstance(error, LclError)
-                                else UtilityErrorCode.E12_RETIRE_CALENDAR_FAILURE
-                            ),
-                        ),
+                        calendar.calendar_id,
+                        CalendarLogicException,
+                        UtilityErrorCode.E12_RETIRE_CALENDAR_FAILURE,
                     )
                     raise failure from failure.__cause__
                 for dependency in dependencies:
@@ -209,16 +205,11 @@ async def load_from_sources(
         except CALENDAR_ERRORS:
             raise
         except Exception as error:
-            failure = wrap_calendar_failure(
+            failure = wrap_calendar_operation(
                 error,
-                CalendarCannotLoadException(
-                    calendar_id,
-                    code=(
-                        error.code
-                        if isinstance(error, LclError)
-                        else UtilityErrorCode.E12_LOAD_CALENDAR_FAILURE
-                    ),
-                ),
+                calendar_id,
+                CalendarCannotLoadException,
+                UtilityErrorCode.E12_LOAD_CALENDAR_FAILURE,
             )
             raise failure from failure.__cause__
         if calendar is None:

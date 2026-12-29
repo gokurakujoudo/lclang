@@ -12,11 +12,16 @@ caches, dependency sets, and canonical compositions use that ID. Configuration
 collections are detached and read-only. Classification and mapping caches are
 mutable implementation snapshots exposed through read-only views.
 
-`get_day_type(d)` classifies a date. `next_bd(d)` and `prev_bd(d)` are strict;
-`this_or_next_bd(d)` and `this_or_prev_bd(d)` retain `d` when it is already a
-business day. Functional and year-batch traversal searches at most
-`MAX_BUSINESS_DAY_GAP_DAYS` (1,000) days. `gen_year(year)` accepts years 1
-through 9999 and may omit undefined dates.
+`get_day_type(d)` classifies a date. `next_bd(d)` starts on the following day
+and `prev_bd(d)` starts on the preceding day. `this_or_next_bd(d)` and
+`this_or_prev_bd(d)` retain `d` when it is already a business day.
+
+Functional and year-batch calendars check up to `MAX_BUSINESS_DAY_GAP_DAYS`
+(1,000) days in the chosen direction. A business day exactly 1,000 days away
+counts. If the search reaches the limit or the end of the date range without
+a match, it raises `DateOperationOutOfScopeException`. Functional calendars
+reuse individual classifications. Year-batch calendars reuse loaded years.
+`gen_year(year)` accepts years 1 through 9999 and may omit undefined dates.
 
 - `DateOperationOutOfScopeException` retains `source_date` and `source_calendar`.
 - `CalendarCannotLoadException` retains the requested `calendar_id`.
@@ -24,8 +29,17 @@ through 9999 and may omit undefined dates.
   original traceback.
 - `UnappliedCalendarOperationException` reports a mapping without a source.
 
-These are ordinary Python exceptions. Through LCL, the evaluator wraps them in
-its normal source-aware `LclEvaluationError`.
+If a callback raises an LCL error, the calendar keeps its code, including
+application-defined codes. For an ordinary native failure, the code identifies
+the operation that failed. Inspect `__cause__` for the original exception.
+An ordinary exception group keeps its member order and nesting. Each calendar
+adds its context to the group once.
+
+Cancellation and iterator termination pass through the calendar boundary.
+For example, if a classifier raises `StopAsyncIteration`, the caller receives
+the same exception and the next lookup can retry that date. A group containing
+an iterator signal also passes through intact. Python converts `StopIteration`
+escaping a coroutine to `RuntimeError` under its normal coroutine rules.
 
 ## Storage strategies
 

@@ -8,11 +8,12 @@ from bisect import bisect_left
 from collections.abc import Sequence
 from datetime import date
 
-from lclang.error import LclError, LclUtilityError, UtilityErrorCode
+from lclang.error import LclUtilityError, UtilityErrorCode
 from lclang.error.calendar_exception import (
     CalendarLogicException,
     DateOperationOutOfScopeException,
     wrap_calendar_failure,
+    wrap_calendar_operation,
 )
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_async_failure, guard_constructor, guard_failure
@@ -99,16 +100,11 @@ class ForwardStepBDCalendar(BDCalendar):
             except CALENDAR_ERRORS:
                 raise
             except Exception as error:
-                failure = wrap_calendar_failure(
+                failure = wrap_calendar_operation(
                     error,
-                    CalendarLogicException(
-                        self.calendar_id,
-                        code=(
-                            error.code
-                            if isinstance(error, LclError)
-                            else UtilityErrorCode.E17_DATE_GENERATOR_FAILURE
-                        ),
-                    ),
+                    self.calendar_id,
+                    CalendarLogicException,
+                    UtilityErrorCode.E17_DATE_GENERATOR_FAILURE,
                 )
                 raise failure from failure.__cause__
             if not isinstance(following, date) or following <= previous:
