@@ -2,6 +2,7 @@
 
 import asyncio
 import runpy
+import shlex
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -387,4 +388,60 @@ def test_module_help_version_and_real_subprocess_are_deterministic(
         assert builtin_process.returncode == 0
         assert builtin_process.stdout == f"{render_builtin_docs()}\n"
         assert builtin_process.stderr == ""
+        assert list(root.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("arguments", "usage", "status"),
+    [
+        (["--help"], "<command>", 0),
+        (["eval_lcl", "-h"], "eval_lcl", 0),
+        (["missing"], "<command>", 2),
+        (["eval_lcl", "--bad-option"], "<command>", 2),
+        (["--version"], "", 0),
+    ],
+)
+def test_module_usage(
+    arguments: list[str],
+    usage: str,
+    status: int,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Module help and usage errors name the invocation, keeping version compatibility."""
+    monkeypatch.setattr(sys, "argv", ["__main__.py", *arguments])
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_module("lclang.cli.__main__", run_name="__main__")
+    assert stopped.value.code == status
+    out, err = capsys.readouterr()
+    if not usage:
+        assert (out, err) == (f"__main__.py {__version__}\n", "")
+    else:
+        assert f"Usage: python -m lclang.cli {usage}" in (err if status else out)
+        assert not (out if status else err)
+        if arguments == ["--help"]:
+            assert out.endswith('  python -m lclang.cli eval_lcl -o RESULT "LCL[6 * 7]"\n')
+
+
+def test_embedded_label(capsys: pytest.CaptureFixture[str]) -> None:
+    """Embedding the builtins in a script retains its actual filename."""
+    for name in ("orders.py", "__main__.py"):
+        assert asyncio.run(LCLANG_CLI_ENTRANCE.run(["python", name, "-h"])) == 0
+        assert capsys.readouterr().out.startswith(f"Usage: {name} <command>")
+
+
+def test_copy_and_run_the_example_from_module_help() -> None:
+    """The example printed by the actual module executes with its displayed arguments."""
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        help_process = run_source_python(["-m", "lclang.cli", "--help"], cwd=root)
+        assert help_process.returncode == 0 and not help_process.stderr
+        example = help_process.stdout.split("Example:\n", 1)[1].strip()
+        executable, *arguments = shlex.split(example)
+        assert executable == "python"
+        result = run_source_python(arguments, cwd=root)
+        assert (result.returncode, result.stdout, result.stderr) == (0, "42\n", "")
+        invalid = run_source_python(["-m", "lclang.cli", "unknown"], cwd=root)
+        assert invalid.returncode == 2 and not invalid.stdout
+        assert "Usage: python -m lclang.cli <command>" in invalid.stderr
         assert list(root.iterdir()) == []
