@@ -34,11 +34,10 @@ from lclang.lang.analysis.analysis_options import (
     get_standard_catalog,
     resolve_options,
 )
-from lclang.lang.analysis.analysis_result import attach_queries
 from lclang.lang.analysis.expression_analysis import collect_declarations
 from lclang.lang.analysis.fragment_scopes import infer_fragments
 from lclang.lang.analysis.inference_state import InferenceState
-from lclang.lang.analysis.query_index import FieldHint, freeze_query_index
+from lclang.lang.analysis.query_index import FieldHint, QuerySettings
 from lclang.lang.engine.parser.tolerant_parse_result import TolerantParseResult, get_source_tokens
 from lclang.lang.types import TypeSnapshot
 
@@ -184,7 +183,6 @@ def analyze_config(
         for fragment in get_config_fragments(scope.document.syntax):
             state.masked = join_path(scope.prefix, fragment.name) in index.masked_names
             infer_fragments(state, fragment.fragments, index.iterations)
-    result = build_config_result(tuple(graph.documents), state, imports)
     fields = (
         tuple(
             FieldHint(f.pattern, f.type, f.description, f.allowed_values, f.default_display)
@@ -193,19 +191,13 @@ def analyze_config(
         if schema
         else ()
     )
-    queries = tuple(
-        freeze_query_index(
-            state.scope,
-            pending.get_visible_types(owner, state),
-            state.declarations,
-            state.expressions,
-            state.expected_types,
-            state.calls,
-            document_id=owner,
+    settings = (
+        QuerySettings(
+            symbols=pending.get_visible_types(owner, state),
             fields=fields,
             alias=scope.prefix,
             bindings={**state.scope.bindings, **index.local_bindings[owner]},
         )
         for owner, scope in enumerate(scopes)
     )
-    return attach_queries(result, queries)
+    return build_config_result(tuple(graph.documents), state, imports, settings)

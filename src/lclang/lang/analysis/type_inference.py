@@ -134,6 +134,8 @@ def infer_node(state: InferenceState, node: LclAstNode) -> TypeDescriptor | None
     if isinstance(node, (LclDict, LclDictComprehension)):
         return infer_dictionary(node, read)
     if isinstance(node, LclRecordDisplay):
+        if not state.masked:
+            state.records.define_fields(node, state.document_id, read, state.symbols)
         return make_named("LclRecord")
     if isinstance(node, (LclListComprehension, LclSetComprehension, LclGenerator)):
         kind = (
@@ -145,19 +147,29 @@ def infer_node(state: InferenceState, node: LclAstNode) -> TypeDescriptor | None
     if isinstance(node, LclCompare):
         return make_named("bool")
     if isinstance(node, LclBoolean):
+        state.records.combine(node, node.values, read)
         return make_union(map(read, node.values))
     if isinstance(node, LclCoalesce):
+        sources = (
+            (node.left, node.right) if NONE in get_alternatives(read(node.left)) else (node.left,)
+        )
+        state.records.combine(node, sources, read)
         return infer_coalescing(read(node.left), read(node.right))
     if isinstance(node, LclConditional):
+        state.records.combine(node, (node.when_true, node.when_false), read)
         return make_union((read(node.when_true), read(node.when_false)))
     if isinstance(node, (LclUnary, LclBinary)):
         return infer_operation(state, node)
     if isinstance(node, LclAssert):
+        state.records.combine(node, (node.condition,), read)
         return read(node.condition)
     if isinstance(node, LclWith):
+        state.records.combine(node, (node.body,), read)
         return read(node.body)
     if isinstance(node, LclTry):
-        return make_union((read(node.body), *(read(handler.body) for handler in node.handlers)))
+        outcomes = (node.body, *(handler.body for handler in node.handlers))
+        state.records.combine(node, outcomes, read)
+        return make_union(map(read, outcomes))
     if isinstance(node, LclFunction):
         check_defaults(state, node)
         return read(node)

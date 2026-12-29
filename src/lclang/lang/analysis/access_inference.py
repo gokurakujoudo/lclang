@@ -3,12 +3,14 @@
 Defines ``infer_access``, ``infer_member``, ``infer_subscription``.
 """
 
+from dataclasses import replace
+
 from lclang.error import LanguageErrorCode
 from lclang.lang.analysis.container_inference import infer_index
 from lclang.lang.analysis.inference_state import InferenceState
 from lclang.lang.analysis.member_resolution import expand_literals, resolve_member
 from lclang.lang.analysis.operator_inference import SEQUENCES, get_builtin_name
-from lclang.lang.analysis.symbols import Reference
+from lclang.lang.analysis.symbols import Reference, Symbol
 from lclang.lang.analysis.type_compatibility import NONE, UNKNOWN, make_union
 from lclang.lang.ast import (
     LclAttribute,
@@ -36,6 +38,8 @@ def infer_access(
         return UNKNOWN
     symbol = state.scope.resolve_node(node)
     if symbol is not None:
+        if symbol.symbol_id in state.records.bindings:
+            state.records.follow(node, (symbol,))
         return state.symbols[symbol.symbol_id].type
     if isinstance(node, LclSubscript) and state.scope.get_reference(node) is None:
         return infer_subscription(state, node)
@@ -62,22 +66,33 @@ def infer_member(
     :param ref: Physical member name.
     :returns: Combined result of known alternatives.
     """
-    if isinstance(node.value, LclRecordDisplay):
+    fields = state.records.expressions.get(id(node.value))
+    if state.masked and isinstance(node.value, LclRecordDisplay):
+        # Check a private display in place without publishing its field symbols.
         for field in node.value.fields:
             if field.name == node.name:
                 return state.read(field.value)
-        state.report(
-            LanguageErrorCode.E51_UNKNOWN_MEMBER,
-            ref.span,
-            f"The record has no field '{ref.name}'.",
-            actual=state.read(node.value),
-        )
-        return UNKNOWN
+        fields = dict[str, tuple[Symbol, ...]]()
     values: list[TypeDescriptor] = []
     members: dict[str, MemberSpec] = {}
     for receiver in expand_literals(state.read(node.value)):
         if receiver == NONE and isinstance(node, LclSafeAttribute):
             values.append(NONE)
+            continue
+        if fields is not None and receiver.name == "LclRecord":
+            options = fields.get(node.name)
+            if options is None:
+                state.report(
+                    LanguageErrorCode.E51_UNKNOWN_MEMBER,
+                    ref.span,
+                    f"The record has no field '{ref.name}'.",
+                    actual=receiver,
+                )
+                return UNKNOWN
+            if len(options) == 1:
+                state.references[id(node)] = replace(ref, symbol_id=options[0].symbol_id)
+            state.records.follow(node, options)
+            values.extend(field.type for field in options)
             continue
         result, member = resolve_member(receiver, ref.name, state.declarations)
         if result is None:

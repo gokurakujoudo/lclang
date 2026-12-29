@@ -45,6 +45,12 @@
 
 ### Configuration editing
 
+- Editors can now complete and navigate record fields through a binding
+  or alias. When a choice can produce different records, completion lists
+  only fields shared by the alternatives.
+- Repeated `get_type_at` queries use an index for the selected document.
+  The smallest enclosing expression still wins.
+
 - Python host functions now supply signature help from their docstrings.
   Editors and exported metadata include the opening prose, `:param name:`
   fields and `:return:` or `:returns:` text. Review this text before sharing

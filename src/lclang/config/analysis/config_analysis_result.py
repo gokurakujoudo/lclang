@@ -3,12 +3,15 @@
 Defines ``ConfigAnalysisResult`` and ``build_config_result``.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from functools import partial
 
 from lclang.config.analysis.import_resolution import ImportResolution
 from lclang.lang.analysis.analysis_document import AnalysisDocument
-from lclang.lang.analysis.analysis_result import AnalysisResult
+from lclang.lang.analysis.analysis_result import AnalysisResult, freeze_result
 from lclang.lang.analysis.inference_state import InferenceState
+from lclang.lang.analysis.query_index import QuerySettings
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,12 +33,14 @@ def build_config_result(
     documents: tuple[AnalysisDocument, ...],
     state: InferenceState,
     imports: tuple[ImportResolution, ...],
+    settings: Iterable[QuerySettings],
 ) -> ConfigAnalysisResult:
     """Combine the shared expression results with directive outcomes.
 
     :param documents: Input documents in expansion order.
     :param state: Completed inference over all occurrences.
     :param imports: Outcomes in source order.
+    :param settings: Query options for each expanded document.
     :returns: Independent configuration analysis evidence.
     """
     diagnostics = [
@@ -54,20 +59,10 @@ def build_config_result(
     diagnostics.sort(
         key=lambda item: (item.document_id or 0, item.span.start.offset if item.span else -1)
     )
-    return ConfigAnalysisResult(
+    return freeze_result(
+        partial(ConfigAnalysisResult, imports=imports),
         documents,
-        tuple(state.symbols),
-        tuple(
-            sorted(
-                state.expressions.values(),
-                key=lambda item: (item.document_id, item.span.start.offset, -item.span.end.offset),
-            )
-        ),
-        tuple(
-            sorted(
-                state.references.values(), key=lambda ref: (ref.document_id, ref.span.start.offset)
-            )
-        ),
+        state,
         tuple(diagnostics),
-        imports,
+        settings,
     )
