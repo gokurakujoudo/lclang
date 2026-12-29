@@ -47,6 +47,17 @@
   paths, including optional paths. Each path sees the definitions in
   scope at that directive, even if a later line overrides them.
 
+### Expression evaluation and formatting
+
+- The built-in `filter` predicate and the `key` argument to `sorted`, `min`
+  and `max` now raise `LCL132197` for asynchronous callbacks. Use a
+  comprehension such as `[x for x in values if x > 0]` for an LCL predicate.
+  You can still collect the results of `map` with `iter.collect`.
+- `to_source()` preserves tuple keys in subscriptions, separates numeric
+  literals from attribute names and keeps braces inside formatted fields.
+  It also preserves grouping in defaults, comprehensions and nested control
+  expressions. Overflowing floats print as numeric literals.
+
 ### Expression editing
 
 - An empty argument in a draft call no longer redirects member references

@@ -16,6 +16,11 @@ from lclang.lang.engine.printer import to_source
         ("items[1:stop:2]", "items[1:stop:2]"),
         ("items[:stop:]", "items[:stop]"),
         ("items[1]", "items[1]"),
+        ("items[(1,)]", "items[1,]"),
+        ("items[()]", "items[()]"),
+        ("items[(*keys,)]", "items[(*keys,)]"),
+        ("(1).real", "(1).real"),
+        ("(1)?.real", "1?.real"),
         ("items[1,2]", "items[1, 2]"),
         (
             "function(1,*items,key=2,**options)",
