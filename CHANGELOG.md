@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Frame and command diagnostics
+
+- When a child Frame masks an inherited name, verbose lookups now honor
+  that mask before formatting the parent's value. Independent reads through
+  the parent still use its own policy.
+- An application command named `eval_lcl` or `parse_lcl` now follows the
+  same override rules as other application commands. Only the built-in
+  handlers interpret a valueless `-o FORCE` as a request to parse a marked
+  `RESULT` strictly.
+
 ### Configuration editing
 
 - Python host functions now supply signature help from their docstrings.

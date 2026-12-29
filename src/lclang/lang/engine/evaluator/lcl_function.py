@@ -27,6 +27,7 @@ from lclang.lang.engine.evaluator.function_arguments import (
     resolve_default,
 )
 from lclang.lang.engine.evaluator.name_resolver import Resolver, ScopedResolver
+from lclang.lang.engine.evaluator.python_call_evaluation import is_read_value_masked
 from lclang.lang.engine.printer import to_source
 
 # Active closure identities used for same-task recursion rejection.
@@ -108,7 +109,7 @@ class LclFunctionValue:
             )
             with (
                 scope,
-                internal_masked_scope(self.masked),
+                internal_masked_scope(self.masked or is_read_value_masked(self)),
                 scope_verbose_evaluation(self.definition_name or "<function>"),
                 scope_display_expression(
                     self.definition_name or "<function>", self.body, call=True

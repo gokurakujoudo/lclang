@@ -46,6 +46,7 @@ from lclang.lang.runtime.frame.binding_lookup import (
     is_name_masked,
     select_binding,
 )
+from lclang.lang.runtime.frame.binding_masking import scope_binding_mask, scope_owner_observers
 from lclang.lang.runtime.frame.binding_tracing import (
     describe_binding_execution,
     render_binding_payload,
@@ -189,7 +190,7 @@ async def read_selected_binding(
         if display_enabled and owner is not None and selected.kind != "host"
         else None
     )
-    masked = is_name_masked(requester, name) if display_enabled else False
+    masked = is_name_masked(requester, name)
     with (
         scope_verbose_request(
             name,
@@ -199,6 +200,7 @@ async def read_selected_binding(
             execution,
         ),
         scope_display_request(name, node, execution, masked=masked) as display,
+        scope_binding_mask(masked),
     ):
         result = await read_binding_result(requester, name, span, selected)
         with ignore_verbose_failure(required=ACTIVE_DISPLAY_CAPTURE.get() is not None):
@@ -224,7 +226,7 @@ async def read_selected_binding(
             "native input": "native",
             "external input": "external",
         }.get(execution, "unknown")
-        record_value_read(name, result, span, masked=is_name_masked(requester, name), source=source)
+        record_value_read(name, result, span, masked=masked, source=source)
     return result
 
 
@@ -280,7 +282,8 @@ async def read_binding_result(
         task = frame._inflight.get(name)
         source = "shared-lcl-evaluation" if task is not None else "lcl-evaluated"
         if task is None:
-            task = asyncio.create_task(owner.evaluate_definition(name))
+            with scope_owner_observers(owner, name):
+                task = asyncio.create_task(owner.evaluate_definition(name))
             frame._inflight[name] = task
         try:
             result = await asyncio.shield(task)

@@ -192,12 +192,15 @@ configuration should omit it because qualified leaves infer their prefixes.
 `SUCCESS`, `FAILURE`, and `EXCEPTION` map to exit statuses `0`, `1`, and `2`.
 Help, version, invalid arguments, logging, and the built-in `builtins`,
 `parse_lcl`, and `eval_lcl` commands use the same deterministic routing model.
-Both expression commands document an optional `FORCE` Boolean override. Exact
-valueless `-o FORCE` requires an exact `RESULT=LCL[...]` value to contain valid
-LCL; syntax failures return status `2` with the structured parse error, complete
-RESULT token, and an underline at the failing span. Unwrapped RESULT values,
-non-RESULT overrides, and assigned FORCE values retain permissive literal
-fallback. A masked `RESULT!` redacts the diagnostic excerpt.
+
+Try `-o RESULT "LCL[1 +]" -o FORCE` with either built-in expression command.
+The command exits with status `2` and underlines the syntax error in
+`RESULT=LCL[1 +]`. If you mask the value with `RESULT!`, the diagnostic
+shows only `RESULT=*masked*` for that argument.
+
+Only a bare `-o FORCE` turns on this check. It applies only to `RESULT` values
+wrapped in `LCL[...]`. If you write your own handler named `eval_lcl` or
+`parse_lcl`, it still receives the malformed expression as literal text.
 
 CLI overrides are also available while a configuration loader evaluates a
 dynamic `using f"..."` target. The same override is reused in the final Frame,

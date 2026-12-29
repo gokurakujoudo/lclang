@@ -100,10 +100,20 @@ Ordinary CLI values are strings; numeric, Boolean and collection overrides use
 including in Workflow commands where valid logger keys bypass business-input
 validation. See the [logger reference](logger.md) for the complete sink contract.
 
-Built-in commands use this same routing model. Exact valueless `-o FORCE` makes
-a marked `RESULT=LCL[...]` parse strictly; ordinary override parsing remains
-permissive. Invalid marked logger overrides fail when their effective field is
-validated.
+The built-in `parse_lcl` and `eval_lcl` handlers check the syntax of
+`-o RESULT "LCL[...]"` when you pass `-o FORCE` without a value. This rule
+follows the handler even if you rename the command or nest it in a group.
+Application handlers named `parse_lcl` or `eval_lcl` keep the usual fallback
+to literal text.
+
+If a parameter declaration, entrance binding, command preset, configuration
+file or CLI override masks `RESULT`, the syntax diagnostic shows
+`RESULT=*masked*` and omits the source text. A masked parameter declaration
+applies even when it has no default. The original syntax error remains
+available to Python code as the cause of the usage error.
+
+Invalid marked logger overrides fail when the CLI validates the effective
+field.
 
 Dry-run remains an explicit handler decision, so the framework never pretends
 to know whether an application-specific side effect is safe.

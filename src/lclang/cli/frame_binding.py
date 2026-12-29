@@ -96,7 +96,7 @@ async def build_binding(command: Command, params: CliParams, cli_config: CliConf
     :param params: Parsed immutable invocation parameters.
     :param cli_config: Framework defaults.
     :returns: Owned binding with top runtime Frame.
-    :raises LclCliUsageError: If a required parameter has no effective binding.
+    :raises LclCliUsageError: If a required parameter is missing or a forced RESULT is invalid.
     :raises Exception: If config loading, construction, or required checks fail.
     """
     frames: list[Frame] = []
@@ -173,17 +173,13 @@ async def build_binding(command: Command, params: CliParams, cli_config: CliConf
             masked_names=combined.masked_names | params.masked_names,
         )
         frames.append(config)
-        strict_result = command.name in {"parse_lcl", "eval_lcl"} and (
-            params.overrides.get("FORCE") is True
-        )
-        if strict_result:
-            require_forced_result(params, preliminary_definitions, config)
         runtime = config.derive(
             Module(RUNTIME_MODULE_NAME, {}),
             masked_names=get_parameter_masks(command.parameter_docs, config),
         )
         frames.append(runtime)
         stack = FrameStack(tuple(frames))
+        require_forced_result(command.handler, params, preliminary_definitions, runtime)
         missing = [
             item.name
             for item in command.parameter_docs

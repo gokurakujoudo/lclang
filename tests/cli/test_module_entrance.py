@@ -214,7 +214,7 @@ def test_force_redacts_masked_result_and_ignores_other_markers(
     assert asyncio.run(LCLANG_CLI_ENTRANCE.run(masked)) == 2
     error = capsys.readouterr().err
     assert "RESULT=*masked*" in error
-    assert masked_value not in error
+    assert "secret" not in error
 
     other = [
         *MODULE_ARGV,
