@@ -72,6 +72,13 @@
   call, keyword or replacement range. Strict parsing remains available for
   execution.
 
+### Expression evaluation
+
+- LCL `except` handlers let iterator termination and mixed control groups
+  propagate while `finally` still runs. A child task can call the same LCL
+  function as its parent without triggering a recursion error. Re-entry
+  within one task still raises `LCL137921`.
+
 ### Concurrent evaluation and calendar loading
 
 - Concurrent Frame requests and calendar loads now report circular waits.

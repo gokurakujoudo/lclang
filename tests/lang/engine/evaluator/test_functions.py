@@ -153,5 +153,6 @@ async def test_same_task_direct_recursion_is_rejected() -> None:
     function = await interpret_expression(parse_expression("() -> self()"), values)
     values["self"] = function
     call = cast(Callable[..., Awaitable[object]], function)
-    with pytest.raises(LclEvaluationError, match="recursion"):
+    with pytest.raises(LclEvaluationError, match="recursion") as caught:
         await call()
+    assert caught.value.code == "LCL137921"
