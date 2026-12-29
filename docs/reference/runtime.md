@@ -215,6 +215,12 @@ diagnostics; failure capture redacts first, applies the existing 200-character
 single-value budget, and tolerates failed representations. The records retain
 no Frame, resolver, AST, or host object. Rendering performs no lookup, evaluation,
 or file access. Cached failures retain their first scene and exception identity.
+Each definition saves the traceback at the point where evaluation failed.
+Reading the failure again restores that traceback before raising the exception.
+Earlier readers' call stacks do not accumulate. Concurrent readers share one
+exception, so its outer traceback frames can reflect the latest reader. Capture
+the traceback in your handler if you need to keep that particular call path.
+Recalculation publishes a fresh result or failure.
 A child that masks an otherwise visible failure receives a masked copy so a
 direct parent lookup can still report the original error. Recalculation creates
 a new scene. Concurrent evaluations have independent read
@@ -303,7 +309,10 @@ snapshot. It never invalidates a dependant. A reader can still use the previous
 value during a refresh. A result or an ordinary failure replaces the snapshot
 and its dependency trace. Cancellation and iterator termination leave the
 previous snapshot intact. A refresh waiting for an initial read propagates
-iterator termination without starting a second evaluation.
+iterator termination without starting a second evaluation. If the initial
+task cancels itself and another reader retries first, a pending refresh waits
+for that retry to finish before it recalculates. The retry and refresh never
+evaluate the same definition concurrently.
 
 Concurrent refreshes share one pending task. Once it finishes, the next
 refresh starts a new evaluation. The Frame registers each task before the

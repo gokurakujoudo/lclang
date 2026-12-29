@@ -19,7 +19,6 @@ from lclang.error.operation_guard import guard_async_failure
 if TYPE_CHECKING:
     from lclang.lang.runtime.frame.frame import Frame
 
-import asyncio
 import inspect
 from typing import Any, cast
 
@@ -58,6 +57,7 @@ from lclang.lang.runtime.frame.binding_tracing import (
     trace_cached_failure_publication,
     trace_missing_binding,
 )
+from lclang.lang.runtime.frame.cache_lifecycle import CachedFailure, CachedValue
 from lclang.lang.runtime.frame.evaluation_flight import wait_for_definition
 from lclang.lang.runtime.frame.evaluation_limit import internal_budget_scope
 from lclang.lang.runtime.frame.fallback_marker import NO_FALLBACK
@@ -68,23 +68,18 @@ from lclang.utils.task_wait import track_task_owner
 
 @guard_async_failure(LclEvaluationError, RuntimeErrorCode.E33_BINDING_EVALUATION_NATIVE_FAILURE)
 async def get_value(requester: Frame, name: str, fallback: object = NO_FALLBACK) -> object:
-    """Resolve one local definition or host binding.
+    """Select once for :meth:`Frame.get` and trace a fallback only on a miss.
 
-    :param requester: Concrete Frame providing the operation state.
-    :param name: Non-empty variable name to resolve.
-    :param fallback: Value returned unchanged when *name* is absent.
-    :returns: Cached or newly evaluated value, or the explicit fallback.
+    :param requester: Origin of the lookup and its diagnostic mask.
+    :param name: Unvalidated public name.
+    :param fallback: Opaque payload or the no-fallback marker.
+    :returns: Selected result or untouched fallback.
     :raises LclValidationError: If *name* is empty.
-    :raises LclNameError: If no binding exists and fallback is ``NO_FALLBACK``.
-    :raises Exception: If definition evaluation fails.
-
-    .. note::
-       Successful values and ordinary failure instances are cached by name.
-       A fallback is neither resolved nor cached and never replaces a
-       failure from an existing definition.
+    :raises LclNameError: If a required binding is missing.
+    :raises Exception: If the selected binding fails.
     """
     frame = requester
-    frame._lifecycle.ensure_open(None)
+    frame._cache.ensure_open(None)
     if not name:
         raise LclValidationError(
             "variable name cannot be empty", code=RuntimeErrorCode.E33_VARIABLE_NAME_CANNOT_BE_EMPTY
@@ -100,20 +95,16 @@ async def get_value(requester: Frame, name: str, fallback: object = NO_FALLBACK)
 
 @guard_async_failure(LclEvaluationError, RuntimeErrorCode.E33_BINDING_EVALUATION_NATIVE_FAILURE)
 async def evaluate_expression(requester: Frame, expr: str) -> object:
-    """Evaluate one unnamed expression against this open Frame.
+    """Parse the root for :meth:`Frame.evaluate` outside the definition cache.
 
-    :param requester: Concrete Frame providing the operation state.
-    :param expr: Complete LCL source expression.
-    :returns: Fully resolved uncached result.
+    :param requester: Resolver that supplies named dependencies and limits.
+    :param expr: Full expression text.
+    :returns: Result from the temporary expression scope.
     :raises LclValidationError: If *expr* is not a string.
-    :raises LclClosedFrameError: If Frame closing has begun.
-
-    .. note::
-       Named dependencies retain ordinary Frame caching while the root
-       expression uses ``<expr>`` as its lexical ``lhs()`` owner.
+    :raises LclClosedFrameError: If closing has begun.
     """
     frame = requester
-    frame._lifecycle.ensure_open(None)
+    frame._cache.ensure_open(None)
     if not isinstance(expr, str):
         raise LclValidationError(
             "Frame expression must be a string",
@@ -126,20 +117,17 @@ async def evaluate_expression(requester: Frame, expr: str) -> object:
 
 @guard_async_failure(LclEvaluationError, RuntimeErrorCode.E33_BINDING_EVALUATION_NATIVE_FAILURE)
 async def resolve_name(requester: Frame, name: VarName, *, span: SourceSpan) -> object:
-    """Resolve a name for the language evaluator.
+    """Record a semantic read only after the resolver returns successfully.
 
-    :param requester: Concrete Frame providing the operation state.
-    :param name: Variable requested by a semantic name node.
-    :param span: Requesting source range for missing-name diagnostics.
-    :returns: Cached or newly evaluated value.
-    :raises LclNameError: If no definition or host binding exists.
-    :raises Exception: If definition evaluation fails.
-
-    .. note::
-       Local module definitions shadow host bindings with the same name.
+    :param requester: Frame supplying the effective mask.
+    :param name: Identifier from the name node.
+    :param span: Location of the reference in the requesting expression.
+    :returns: Value consumed by the interpreter.
+    :raises LclNameError: If lookup fails.
+    :raises Exception: If evaluation fails.
     """
     frame = requester
-    frame._lifecycle.ensure_open(span)
+    frame._cache.ensure_open(span)
     result = await requester.get_resolved(str(name), span)
     record_value_read(str(name), result, span, masked=is_name_masked(requester, str(name)))
     return result
@@ -147,20 +135,17 @@ async def resolve_name(requester: Frame, name: VarName, *, span: SourceSpan) -> 
 
 @guard_async_failure(LclEvaluationError, RuntimeErrorCode.E33_BINDING_EVALUATION_NATIVE_FAILURE)
 async def get_resolved(requester: Frame, name: str, span: SourceSpan | None) -> object:
-    """Resolve one validated name while retaining its diagnostic span.
+    """Carry the source location through selection and the shielded wait.
 
-    :param requester: Concrete Frame providing the operation state.
-    :param name: Non-empty variable name.
-    :param span: Optional requesting source range.
-    :returns: Cached, host-provided, or newly evaluated value.
-    :raises LclNameError: If hierarchy lookup cannot select the name.
-    :raises Exception: If the selected definition evaluation fails.
-
-    .. note::
-       Waiters shield a shared owner Task from caller cancellation.
+    :param requester: Starting scope for the interpreter.
+    :param name: Already validated name.
+    :param span: Request site, if known.
+    :returns: Value from the selected owner.
+    :raises LclNameError: If selection has no owner.
+    :raises Exception: If the binding fails.
     """
     frame = requester
-    frame._lifecycle.ensure_open(span)
+    frame._cache.ensure_open(span)
     return await read_selected_binding(requester, name, span, select_binding(requester, name))
 
 
@@ -182,13 +167,9 @@ async def read_selected_binding(
     :raises Exception: If evaluation or lifecycle validation fails.
     """
     owner = selected.owner
-    execution = describe_binding_execution(owner, name, selected.kind)
+    execution = describe_binding_execution(selected, name)
     display_enabled = is_verbose_enabled() or ACTIVE_DISPLAY_CAPTURE.get() is not None
-    node = (
-        owner.module.definitions.get(name)
-        if display_enabled and owner is not None and selected.kind != "host"
-        else None
-    )
+    node = selected.get_definition(name) if display_enabled else None
     masked = is_name_masked(requester, name)
     with (
         scope_verbose_request(
@@ -246,7 +227,7 @@ async def read_binding_result(
     :raises Exception: If the existing evaluation fails.
     """
     frame = requester
-    frame._lifecycle.ensure_open(span)
+    frame._cache.ensure_open(span)
     owner = selected.owner
     if owner is None:
         trace_missing_binding(frame, name)
@@ -267,21 +248,20 @@ async def read_binding_result(
             return BoundEnvironment(requester, tuple(name.split(".")), factory)
         return cast(Any, factory).bind(requester, tuple(name.split(".")))
     frame = owner
-    frame._lifecycle.ensure_open(span)
-    if selected.kind != "host" and name in frame._results:
-        result = frame._results[name]
-        trace_binding_value(frame, name, "cached", result)
-        return result
-    if selected.kind != "host" and name in frame._failures:
-        trace_binding_failure(frame._failures[name], name, frame=frame, cached=True)
-        raise frame._failures[name]
-    if selected.kind != "host" and name in frame.module.definitions:
-        task = frame._inflight.get(name)
+    frame._cache.ensure_open(span)
+    if selected.get_definition(name) is not None:
+        entry = frame._cache.lookup(name)
+        if isinstance(entry, CachedValue):
+            trace_binding_value(frame, name, "cached", entry.value)
+            return entry.value
+        if isinstance(entry, CachedFailure):
+            trace_binding_failure(entry.error, name, frame=frame, cached=True)
+            raise entry.error.with_traceback(entry.traceback)
+        task = frame._cache.tasks.find_task(name)
         source = "shared-lcl-evaluation" if task is not None else "lcl-evaluated"
         if task is None:
             with scope_owner_observers(owner, name):
-                task = asyncio.create_task(owner.evaluate_definition(name), eager_start=False)
-            frame._inflight[name] = task
+                task = frame._cache.tasks.start_task(name, owner.evaluate_definition, refresh=False)
         try:
             result = await wait_for_definition(task, name, span)
         except BaseException as error:
@@ -317,20 +297,18 @@ async def read_binding_result(
 
 @guard_async_failure(LclEvaluationError, RuntimeErrorCode.E33_BINDING_EVALUATION_NATIVE_FAILURE)
 async def evaluate_definition(requester: Frame, name: str) -> object:
-    """Evaluate and atomically publish one owned definition snapshot.
+    """Publish a local value or ordinary failure with its dependency trace.
 
-    :param requester: Concrete Frame providing the operation state.
-    :param name: Definition name owned by this Frame.
-    :returns: Newly evaluated value after cache and trace publication.
-    :raises Exception: If evaluation fails after publishing its failure.
-
-    .. note::
-       Flight cleanup occurs even for cancellation or base exceptions.
+    :param requester: Owning Frame chosen before creating the task.
+    :param name: Key in that owner's definition mapping.
+    :returns: Published value after releasing temporary host references.
+    :raises Exception: If interpretation fails. Cancellation leaves the prior
+        publication intact. The task registry removes the owner on exit.
     """
     frame = requester
     inputs: dict[int, object] = {}
     try:
-        trace, resolver = frame._dependencies.stage(name, cast(Resolver, requester))
+        evidence, resolver = frame._dependencies.stage(name, cast(Resolver, requester))
         try:
             with (
                 track_task_owner(name),
@@ -343,14 +321,11 @@ async def evaluate_definition(requester: Frame, name: str) -> object:
         except Exception as error:
             if not is_ordinary_failure(error):
                 raise
-            frame._lifecycle.commit_failure(name, error)
+            frame._cache.commit_failure(name, error, evidence)
             trace_cached_failure_publication(name, error, owner=str(frame.frame_id))
-            frame._dependencies.publish(name, trace)
             raise
         borrowed = id(result) in inputs or is_borrowed_result(frame, result)
-        frame._lifecycle.commit_result(name, result, borrowed=borrowed)
-        frame._dependencies.publish(name, trace)
+        frame._cache.commit_result(name, result, evidence, borrowed=borrowed)
         return result
     finally:
         inputs.clear()
-        frame._inflight.pop(name, None)

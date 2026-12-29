@@ -114,6 +114,17 @@
   `LCL114493` or `LCL114471` with a source range. The scanner previously read
   past the input and reported `LCL111890`.
 
+### Frame cache and binding selection
+
+- Reading a failed definition repeatedly keeps the original failure and
+  traceback without retaining an ever-growing chain of earlier callers.
+  Each binding keeps its own failure site, even when nested definitions
+  share an exception.
+- If an initial read cancels itself, a waiting refresh now lets a concurrent
+  retry finish before recalculating the definition.
+- Lookup, inspection, dependency queries and recalculation now use the same
+  binding selection. A definition query walks the hierarchy once.
+
 ### Frame resource ownership
 
 - A child Frame can cache a parent resource without closing it. Refreshing
