@@ -136,6 +136,9 @@
   and eager task factories.
 - Retiring or replacing a calendar prevents an older load from writing back
   into the cache. Existing waiters can still receive the old request's result.
+- Calendar callbacks that raise `StopAsyncIteration` now preserve iterator
+  termination. Ordinary callback failures still carry the calendar ID and
+  the original cause.
 
 ### Related locations and editor diagnostics
 

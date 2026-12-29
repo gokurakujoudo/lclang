@@ -61,6 +61,8 @@ async def test_manager_validation_cycles_failures_and_retirement() -> None:
     with pytest.raises(CalendarCannotLoadException) as mismatch:
         await mismatched.use_calendar(CalendarID("WANTED"))
     assert isinstance(mismatch.value.__cause__, LclValidationError)
+    assert mismatch.value.code == "LCL712891"
+    assert mismatch.value.__cause__.code == "LCL712292"
     assert await manager.retire_calendar(CalendarID("NONE"), ALL_WEEKDAYS) == set()
     assert manager.cached_calendars[CalendarID("NONE")] is ALL_WEEKDAYS
 

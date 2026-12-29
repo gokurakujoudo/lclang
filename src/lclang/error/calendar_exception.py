@@ -2,7 +2,7 @@
 
 Defines ``DateOperationOutOfScopeException``, ``CalendarCannotLoadException``,
 ``CalendarLogicException``, ``UnappliedCalendarOperationException``,
-``validate_calendar_error_id``, ``wrap_calendar_failure``.
+``validate_calendar_error_id``, ``wrap_calendar_operation``, ``wrap_calendar_failure``.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Self, cast
 from lclang.error.codes.e7_utility_error_code import UtilityErrorCode
 from lclang.error.exception_base import LclError, LclValidationError
 from lclang.error.exception_family import LclUtilityError
-from lclang.error.native_wrap import wrap_failure
+from lclang.error.native_wrap import is_ordinary_failure, wrap_failure
 
 if TYPE_CHECKING:
     from lclang.utils.calendar.business_calendar import BDCalendar
@@ -162,12 +162,36 @@ def validate_calendar_error_id(value: str) -> None:
         )
 
 
+def wrap_calendar_operation(
+    error: Exception,
+    calendar_id: CalendarID,
+    error_type: type[CalendarLogicException | CalendarCannotLoadException],
+    default_code: UtilityErrorCode,
+) -> LclError:
+    """Keep an existing diagnostic code or classify a native calendar failure.
+
+    :param error: Exception raised by the operation.
+    :param calendar_id: Calendar whose operation failed.
+    :param error_type: Calendar logic or loading failure for this boundary.
+    :param default_code: Operation code for an unclassified native failure.
+    :returns: Calendar failure or structured group with the original diagnostic context.
+    :raises StopIteration: If a synchronous iterator ended.
+    :raises StopAsyncIteration: If an asynchronous iterator ended.
+    :raises ExceptionGroup: If the original group contains iterator termination.
+    """
+    code = error.code if isinstance(error, LclError) else default_code
+    return wrap_calendar_failure(error, error_type(calendar_id, code=code))
+
+
 def wrap_calendar_failure(error: Exception, failure: LclUtilityError) -> LclError:
     """Retain grouped calendar failures or attach a cause to the calendar's failure.
 
     :param error: Original callback or calendar-operation failure.
     :param failure: Calendar exception retaining its ID and selected concrete code.
     :returns: Calendar failure or structured group preserving members and context.
+    :raises StopIteration: If a synchronous iterator ended.
+    :raises StopAsyncIteration: If an asynchronous iterator ended.
+    :raises ExceptionGroup: If the original group contains iterator termination.
     """
     if isinstance(error, ExceptionGroup):
         grouped = wrap_failure(
@@ -180,6 +204,8 @@ def wrap_calendar_failure(error: Exception, failure: LclUtilityError) -> LclErro
         if note not in getattr(grouped, "__notes__", ()):
             grouped.add_note(note)
         return grouped
+    if not is_ordinary_failure(error):
+        raise error
     failure.__cause__ = error
     failure.__traceback__ = error.__traceback__
     if not isinstance(error, LclError):

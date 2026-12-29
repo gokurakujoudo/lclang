@@ -6,8 +6,8 @@ Defines ``dependency_day_type``, ``direct_dependency_ids``.
 from collections.abc import Iterable, Set
 from datetime import date
 
-from lclang.error import LclError, LclUtilityError, UtilityErrorCode
-from lclang.error.calendar_exception import CalendarLogicException, wrap_calendar_failure
+from lclang.error import LclUtilityError, UtilityErrorCode
+from lclang.error.calendar_exception import CalendarLogicException, wrap_calendar_operation
 from lclang.error.operation_guard import guard_async_failure
 from lclang.utils.calendar.business_calendar import BDCalendar
 from lclang.utils.calendar.calendar_date_operation import CALENDAR_ERRORS, require_day_type
@@ -28,16 +28,11 @@ async def dependency_day_type(calendar: BDCalendar, d: date) -> DayType:
     except CALENDAR_ERRORS:
         raise
     except Exception as error:
-        failure = wrap_calendar_failure(
+        failure = wrap_calendar_operation(
             error,
-            CalendarLogicException(
-                calendar.calendar_id,
-                code=(
-                    error.code
-                    if isinstance(error, LclError)
-                    else UtilityErrorCode.E14_DEPENDENCY_DAY_TYPE_FAILURE
-                ),
-            ),
+            calendar.calendar_id,
+            CalendarLogicException,
+            UtilityErrorCode.E14_DEPENDENCY_DAY_TYPE_FAILURE,
         )
         raise failure from failure.__cause__
 
