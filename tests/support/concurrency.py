@@ -1,9 +1,26 @@
-"""Event-controlled concurrency probes shared by hardening stress tests."""
+"""Task scheduling and event-controlled probes for concurrent behavior tests."""
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+
+import pytest
+import pytest_asyncio
+
+
+@pytest_asyncio.fixture(params=[False, True], ids=["default", "eager"])
+async def task_factory(request: pytest.FixtureRequest) -> AsyncIterator[bool]:
+    """Run a test with each standard asyncio task factory and restore the host factory."""
+    loop = asyncio.get_running_loop()
+    original = loop.get_task_factory()
+    eager = bool(request.param)
+    loop.set_task_factory(asyncio.eager_task_factory if eager else None)
+    try:
+        yield eager
+    finally:
+        loop.set_task_factory(original)
 
 
 @dataclass(slots=True)

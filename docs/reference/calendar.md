@@ -150,11 +150,37 @@ The UTF-8 JSON object has exactly those arrays. Dates are unique strict strings
 and cannot overlap. Malformed, unsafe, or non-file matches raise
 `CalendarCannotLoadException`; absence lets the next loader try.
 
-`BDCalendarManager.use_calendar` shares one in-flight load per ID and event
-loop, shields waiter cancellation, caches only success, detects dependency
-cycles, and validates returned IDs. Calendar fallbacks are uncached; ID
-fallbacks recurse. `retire_calendar` removes a cached calendar and recursive
-dependants, optionally installing a replacement.
+### Concurrent loads and retirement
+
+`BDCalendarManager.use_calendar` shares a load among callers requesting the
+same ID on one event loop. Cancelling one caller leaves the load running for
+the others. The manager checks the returned ID and caches only successful
+loads. If a loader fails or declines the ID, the next request can try again,
+even when the event loop uses `asyncio.eager_task_factory`. A calendar passed
+as a fallback stays out of the cache. A fallback ID starts another lookup.
+
+`load_named_calendar(key)` bypasses the completed cache and starts or joins
+a load for that ID. While this refresh runs, `use_calendar(key)` can still
+return the previous cached calendar.
+
+Loaders can request other calendars through the manager. If two loaders
+start independently and each waits for the other, the manager raises
+`CalendarCannotLoadException`. The same check catches longer cycles.
+A loader also gets this error if it asks a child task to wait for the
+loader's own pending result. The check follows the load task, so another
+manager can load the same ID and a retired loader can request a fresh load.
+Independent loaders can still share a common dependency.
+
+`await manager.retire_calendar(key, replacement)` removes the cached calendar
+and its direct and indirect dependants. It returns the IDs it removed. If
+a dependency check pauses, the manager leaves any newer entries installed
+during that check in place.
+
+Retirement also takes effect while the first load is still running. Earlier
+callers can finish with the original result. Later callers get the
+replacement or start a fresh load if you omitted it. The old load cannot
+overwrite the new entry. Retiring a load with no cached entry returns an
+empty set.
 
 `use_calendar_manager(loaders)` appends a builtin loader last when needed.
 `use_file_system_hardcoded_calendar_loader(path)` accepts `Path` or text.

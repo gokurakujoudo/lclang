@@ -182,9 +182,12 @@ returned unchanged and is not cached. `None` is a valid fallback. The exported
 Fallbacks do not replace failures raised while evaluating an existing
 definition.
 
-Concurrent callers in one event loop share one owner task. Waiter cancellation
-is isolated. Circular dependency paths raise a structured error before an owner
-can deadlock. Parent definitions always run in their defining Frame.
+Concurrent callers in one event loop share one owner task. Cancelling one
+caller leaves that task running for the others. If two or more evaluations
+start independently and then wait on each other, the lookup that closes the
+cycle raises `LclCircularDependencyError` with the dependency path. The same
+check applies to refreshes. Parent definitions always run in their defining
+Frame.
 
 Structured errors raised while evaluating Frame definitions expose
 `variable_stack`, an immutable direct-to-failing owner tuple. Multiline
@@ -296,9 +299,15 @@ Mixin validation includes every open descendant that borrows the updated
 Frame. A conflicting update is rejected before any value changes.
 
 `await frame.recalculate(name)` atomically replaces only the named definition's
-snapshot; it never invalidates a dependant. Old values remain readable during
-refresh. Ordinary success/failure replaces value/failure and dependency trace;
-owner cancellation preserves the prior snapshots.
+snapshot. It never invalidates a dependant. A reader can still use the previous
+value during a refresh. A result or an ordinary failure replaces the snapshot
+and its dependency trace. Cancellation and iterator termination leave the
+previous snapshot intact. A refresh waiting for an initial read propagates
+iterator termination without starting a second evaluation.
+
+Concurrent refreshes share one pending task. Once it finishes, the next
+refresh starts a new evaluation. The Frame registers each task before the
+task starts, even when the event loop uses `asyncio.eager_task_factory`.
 
 ## Dependency snapshots
 

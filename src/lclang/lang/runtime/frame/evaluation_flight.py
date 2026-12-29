@@ -1,67 +1,38 @@
-"""Task-local dependency paths for Frame evaluation flights.
+"""Pending waits and dependency paths for Frame evaluations.
 
-Defines ``internal_check_cycle``, ``internal_enter_flight``, ``internal_leave_flight``,
-``internal_refresh_definition``, ``internal_run_refresh``.
+Defines ``wait_for_definition``, ``internal_refresh_definition``, ``internal_run_refresh``.
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from contextvars import ContextVar, Token
 
 from lclang.error import LclCircularDependencyError, RuntimeErrorCode
+from lclang.error.native_wrap import is_ordinary_failure
 from lclang.lang.common.source_location import SourceSpan
-
-type FlightKey = tuple[int, str]
-type FlightPath = tuple[FlightKey, ...]
-
-# Task-local active evaluation paths start empty; entries identify Frame/name pairs to detect
-# cycles without mixing concurrent tasks.
-_ACTIVE_FLIGHTS: ContextVar[FlightPath] = ContextVar(
-    "lclang_active_frame_flights",
-    default=(),
-)
+from lclang.utils.task_wait import track_task_wait
 
 
-def internal_check_cycle(owner: object, name: str, span: SourceSpan | None) -> None:
-    """Reject re-entry of one owner/name pair in the active task path.
+async def wait_for_definition(
+    task: asyncio.Task[object], name: str, span: SourceSpan | None = None
+) -> object:
+    """Reject re-entry and concurrent wait cycles before joining a shared task.
 
-    :param owner: Frame owning the requested definition.
+    :param task: Owner of the initial evaluation or refresh.
     :param name: Definition requested by evaluation.
     :param span: Optional source span of the requesting name.
-    :raises LclCircularDependencyError: If the pair already appears in the path.
+    :returns: The result of the shielded evaluation.
+    :raises LclCircularDependencyError: If the wait would close a dependency cycle.
     """
-    path = _ACTIVE_FLIGHTS.get()
-    key = (id(owner), name)
-    if key not in path:
-        return
-    start = path.index(key)
-    names = [entry_name for _, entry_name in path[start:]]
-    names.append(name)
-    message = f"circular dependency: {' -> '.join(names)}"
-    raise LclCircularDependencyError(
-        message, span=span, code=RuntimeErrorCode.E33_CHECK_CYCLE_FAILURE
-    )
-
-
-def internal_enter_flight(owner: object, name: str) -> Token[FlightPath]:
-    """Append one owner/name pair to task-local flight state.
-
-    :param owner: Frame owning the definition.
-    :param name: Definition beginning evaluation.
-    :returns: Context token used to restore the prior path.
-    """
-    path = _ACTIVE_FLIGHTS.get()
-    return _ACTIVE_FLIGHTS.set((*path, (id(owner), name)))
-
-
-def internal_leave_flight(token: Token[FlightPath]) -> None:
-    """Restore task-local flight state after evaluation.
-
-    :param token: Token returned by :func:`_enter_flight`.
-    """
-    _ACTIVE_FLIGHTS.reset(token)
+    with track_task_wait(task, name) as cycle:
+        if cycle:
+            raise LclCircularDependencyError(
+                f"circular dependency: {' -> '.join(cycle)}",
+                span=span,
+                code=RuntimeErrorCode.E33_CHECK_CYCLE_FAILURE,
+            )
+        return await asyncio.shield(task)
 
 
 async def internal_refresh_definition(
@@ -85,19 +56,24 @@ async def internal_refresh_definition(
         initial = inflight.get(name)
         if initial is not None:
             try:
-                await asyncio.shield(initial)
+                await wait_for_definition(initial, name)
+            except LclCircularDependencyError:
+                raise
             except asyncio.CancelledError:
                 if not initial.cancelled():
                     raise
-            except Exception:
-                pass
+            except Exception as error:
+                if not is_ordinary_failure(error):
+                    raise
         refresh = refreshes.get(name)
         if refresh is None:
             ensure_open()
-            refresh = asyncio.create_task(internal_run_refresh(name, refreshes, evaluate))
+            refresh = asyncio.create_task(
+                internal_run_refresh(name, refreshes, evaluate), eager_start=False
+            )
             inflight[name] = refresh
             refreshes[name] = refresh
-    return await asyncio.shield(refresh)
+    return await wait_for_definition(refresh, name)
 
 
 async def internal_run_refresh(
