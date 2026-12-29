@@ -20,7 +20,7 @@ from lclang.lang.types.declaration_validation import (
 from lclang.lang.types.python_annotations import AnnotationReader
 from lclang.lang.types.python_members import read_declaration
 from lclang.lang.types.python_signatures import read_function
-from lclang.lang.types.python_type_names import read_type_identifier
+from lclang.lang.types.python_type_names import check_class_origins
 from lclang.lang.types.type_declaration import MemberSpec, TypeBinding, TypeDeclaration
 from lclang.lang.types.type_descriptor import TypeDescriptor
 from lclang.lang.types.type_registration import (
@@ -28,7 +28,12 @@ from lclang.lang.types.type_registration import (
     record_hints,
     register_annotation,
 )
-from lclang.lang.types.type_snapshot import TypeSnapshot, collect_unavailable, get_inferred_names
+from lclang.lang.types.type_snapshot import (
+    TypeSnapshot,
+    collect_class_origins,
+    collect_unavailable,
+    get_inferred_names,
+)
 
 
 @guard_constructor(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
@@ -50,6 +55,7 @@ class TypeEnvironment:
         self._declarations: dict[str, TypeDeclaration] = {}
         self._bindings: dict[str, TypeBinding] = {}
         self._inferred: dict[str, TypeDeclaration] = {}
+        self._origins = collect_class_origins(self._base)
         self._gaps = collect_unavailable(self._base)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
@@ -93,6 +99,7 @@ class TypeEnvironment:
             self.define_binding,
             self._inferred,
             self._gaps,
+            self._origins,
             name,
             "variable",
             annotation,
@@ -112,6 +119,7 @@ class TypeEnvironment:
             self.define_binding,
             self._inferred,
             self._gaps,
+            self._origins,
             name,
             "constant",
             annotation,
@@ -133,7 +141,7 @@ class TypeEnvironment:
         :param function: Trusted Python callable to inspect when no signatures are supplied.
         :param signatures: Explicit overloads that take precedence over inspection.
         :param description: Public help text.
-        :raises LclValidationError: If the name or signatures are invalid.
+        :raises LclValidationError: If the name, signatures or Python type identities conflict.
         """
         reader = AnnotationReader()
         require_declaration(
@@ -148,7 +156,9 @@ class TypeEnvironment:
             target = TypeDescriptor("callable", signatures=overloads)
         else:
             target = read_function(reader, function)
+        additions = check_class_origins(self._origins, reader.classes)
         self.define_binding(TypeBinding(name, target, kind="function", description=description))
+        self._origins.update(additions)
         record_hints(self._inferred, self._gaps, name, reader)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
@@ -166,9 +176,12 @@ class TypeEnvironment:
         require_declaration(
             type(cls) is str or issubclass(type(cls), type), "expected a class name or Python class"
         )
-        name = cls if type(cls) is str else read_type_identifier(cast(type, cls))
+        name = cls if type(cls) is str else reader.identify_class(cast(type, cls))
         owner = None if type(cls) is str else cast(type, cls)
-        self.define_type(read_declaration(reader, name, "class", owner, members, description))
+        declaration = read_declaration(reader, name, "class", owner, members, description)
+        additions = check_class_origins(self._origins, reader.classes)
+        self.define_type(declaration)
+        self._origins.update(additions)
         record_hints(self._inferred, self._gaps, name, reader, declaration=True)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
@@ -186,22 +199,16 @@ class TypeEnvironment:
         :param enum_type: Trusted enum class whose member names may be published.
         :param members: Named members with their own enum type.
         :param description: Public help text.
-        :raises LclValidationError: If the declaration or binding is invalid.
+        :raises LclValidationError: If the declaration, binding or class identity conflicts.
         """
+        reader = AnnotationReader()
+        identifier = name if enum_type is None else reader.identify_class(enum_type)
+        declaration = read_declaration(reader, identifier, "enum", enum_type, members, description)
+        additions = check_class_origins(self._origins, reader.classes)
         publish_visible_type(
-            self._declarations,
-            self.define_binding,
-            self._gaps,
-            read_declaration(
-                AnnotationReader(),
-                name if enum_type is None else read_type_identifier(enum_type),
-                "enum",
-                enum_type,
-                members,
-                description,
-            ),
-            alias=name,
+            self._declarations, self.define_binding, self._gaps, declaration, alias=name
         )
+        self._origins.update(additions)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_namespace(
@@ -218,15 +225,15 @@ class TypeEnvironment:
         :param namespace_type: Trusted class that describes the exposed object.
         :param members: Member declarations.
         :param description: Public help text.
-        :raises LclValidationError: If the declaration or binding is invalid.
+        :raises LclValidationError: If the declaration, binding or class identity conflicts.
         """
         reader = AnnotationReader()
-        publish_visible_type(
-            self._declarations,
-            self.define_binding,
-            self._gaps,
-            read_declaration(reader, name, "namespace", namespace_type, members, description),
+        declaration = read_declaration(
+            reader, name, "namespace", namespace_type, members, description
         )
+        additions = check_class_origins(self._origins, reader.classes)
+        publish_visible_type(self._declarations, self.define_binding, self._gaps, declaration)
+        self._origins.update(additions)
         record_hints(self._inferred, self._gaps, name, reader, declaration=True)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
@@ -282,5 +289,6 @@ class TypeEnvironment:
             {**self._inferred, **self._base.declarations, **self._declarations},
             {**self._base.bindings, **self._bindings},
             _unavailable=frozenset(self._gaps),
+            _origins=self._origins,
             _inferred=inferred.difference(self._declarations),
         )

@@ -4,9 +4,11 @@ Defines ``publish_visible_type``, ``register_annotation`` and ``record_hints``.
 """
 
 from collections.abc import Callable
+from weakref import ref
 
 from lclang.lang.types.declaration_validation import require_declaration, validate_unique_names
 from lclang.lang.types.python_annotations import AnnotationReader, is_annotation
+from lclang.lang.types.python_type_names import check_class_origins
 from lclang.lang.types.type_declaration import TypeBinding, TypeDeclaration
 from lclang.lang.types.type_descriptor import TypeDescriptor
 
@@ -47,6 +49,7 @@ def register_annotation(
     bind: Callable[[TypeBinding], None],
     inferred: dict[str, TypeDeclaration],
     gaps: set[tuple[str, str | None]],
+    origins: dict[str, ref[type]],
     name: str,
     kind: str,
     annotation: object,
@@ -57,18 +60,22 @@ def register_annotation(
     :param bind: Registration operation for the resulting binding.
     :param inferred: Fallback declarations for nominal references.
     :param gaps: Names whose annotations could not be resolved.
+    :param origins: Python class identities already associated with this environment.
     :param name: Visible binding name.
     :param kind: Variable or constant.
     :param annotation: Manual type descriptor or Python type hint.
     :param description: Public help text.
-    :raises LclValidationError: If the input is not an annotation.
+    :raises LclValidationError: If the input is invalid or a class identity conflicts.
     """
     require_declaration(
         type(annotation) is TypeDescriptor or is_annotation(annotation),
         "expected a type annotation",
     )
     reader = AnnotationReader()
-    bind(TypeBinding(name, reader.read_type(annotation), kind=kind, description=description))
+    target = reader.read_type(annotation)
+    additions = check_class_origins(origins, reader.classes)
+    bind(TypeBinding(name, target, kind=kind, description=description))
+    origins.update(additions)
     record_hints(inferred, gaps, name, reader)
 
 

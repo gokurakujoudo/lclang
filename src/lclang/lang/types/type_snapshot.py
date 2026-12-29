@@ -1,12 +1,13 @@
 """Immutable copies of host type catalogs.
 
 Defines ``TypeSnapshot``, ``freeze_catalog``, ``validate_references``, ``collect_unavailable``
-and ``get_inferred_names``.
+``get_inferred_names`` and ``collect_class_origins``.
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
+from weakref import ref
 
 from lclang.error import (
     AnalysisDiagnostic,
@@ -78,6 +79,7 @@ class TypeSnapshot:
     :param declarations: Type definitions by stable identifier.
     :param bindings: Visible host names by qualified spelling.
     :param diagnostics: Warnings computed from visible registrations.
+    :param _origins: Private weak references for checking derived registrations.
     :param _inferred: Names declared only by annotations, including inherited references.
     :param _unavailable: Registration names with unavailable Python annotations.
     :raises LclValidationError: If either table is invalid.
@@ -86,6 +88,9 @@ class TypeSnapshot:
     declarations: Mapping[str, TypeDeclaration]
     bindings: Mapping[str, TypeBinding]
     diagnostics: tuple[AnalysisDiagnostic, ...] = field(init=False)
+    _origins: Mapping[str, ref[type]] = field(
+        default_factory=dict[str, ref[type]], kw_only=True, repr=False, compare=False
+    )
     _inferred: frozenset[str] = field(default=frozenset[str](), kw_only=True, repr=False)
     _unavailable: frozenset[tuple[str, str | None]] = field(
         default=frozenset[tuple[str, str | None]](), kw_only=True, repr=False
@@ -95,6 +100,12 @@ class TypeSnapshot:
         """Copy both mappings before checking for conflicting binding prefixes."""
         object.__setattr__(self, "declarations", freeze_catalog(self.declarations, TypeDeclaration))
         object.__setattr__(self, "bindings", freeze_catalog(self.bindings, TypeBinding))
+        origins = dict(self._origins)
+        require_declaration(
+            all(type(name) is str and type(origin) is ref for name, origin in origins.items()),
+            "expected class origin references",
+        )
+        object.__setattr__(self, "_origins", MappingProxyType(origins))
         validate_real_conflicts(self.bindings)
         validate_references(self.declarations, self.bindings)
         require_declaration(
@@ -151,3 +162,13 @@ def get_inferred_names(snapshot: TypeSnapshot) -> frozenset[str]:
     """
     # Keep access to private snapshot state in this module.
     return snapshot._inferred  # pyright: ignore[reportPrivateUsage]
+
+
+def collect_class_origins(snapshot: TypeSnapshot) -> dict[str, ref[type]]:
+    """Copy the origin index without resolving its weak references.
+
+    :param snapshot: The parent catalog.
+    :returns: A writable index owned by the child environment.
+    """
+    # Only this module reads private registration data from the snapshot.
+    return dict(snapshot._origins)  # pyright: ignore[reportPrivateUsage]

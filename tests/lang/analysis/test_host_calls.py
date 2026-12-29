@@ -248,3 +248,31 @@ def test_calendar_parameters_and_aliases_keep_their_nominal_identity(expose_alia
         ("LCL152191", "type[calendars.DayType]", "calendars.DayType"),
         ("LCL152191", "calendars.DayType", "DayType"),
     ]
+
+
+@pytest.mark.parametrize("replace_enum", [False, True])
+def test_calendar_class_alias_and_explicit_enum_publish_different_values(
+    replace_enum: bool,
+) -> None:
+    """Only an explicit declaration replaces the reviewed member values."""
+    from lclang.utils.calendar import DayType
+
+    def accept(value: DayType) -> bool:
+        raise AssertionError
+
+    host = TypeEnvironment()
+    if replace_enum:
+        host.define_enum("Kind", DayType)
+    else:
+        host.define_variable("Kind", type[DayType])
+    host.define_function("accept", accept)
+    snapshot = host.freeze()
+    result = analyze_expression(
+        '(accept(Kind.BusinessDay), accept(calendars.DayType.BusinessDay), accept("BusinessDay"))',
+        environment=snapshot,
+        options=AnalysisOptions(strict_enums=False),
+    )
+    (issue,) = result.diagnostics
+    assert issue.code == "LCL152191"
+    assert issue.severity == ("error" if replace_enum else "warning")
+    assert issue.expected_type == "calendars.DayType" and issue.actual_type == "str"
