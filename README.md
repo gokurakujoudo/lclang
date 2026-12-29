@@ -415,6 +415,12 @@ capability.
 
 ### Command-line applications
 
+Run `python -m lclang.cli check_lcl --expression "40 + 2"` or
+`python -m lclang.cli check_lcl --config jobs.lclcfg` to check source
+without evaluating it. The checker reports definite errors on stderr and
+returns status `1`. It reads only the named file and treats missing host
+names as warnings.
+
 `lclang.cli` combines typed async commands, nested groups, configuration and
 overrides, structured help, process-scoped queue logging and explicit dry-run policy.
 Handlers receive a `CliContext` and return a `CliResult`.

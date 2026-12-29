@@ -262,6 +262,36 @@ logger.file.app.filename: f"{__command__}-{__ymd__}-{__execution_timestamp__}.lo
 For a complete `--config` and `--as-of` example that loads a JSON calendar,
 see [Load a JSON calendar from CLI configuration](11-business-day-calendars.md#load-a-json-calendar-from-cli-configuration).
 
+## Check source before running a command
+
+The 1.1.4 release predates `check_lcl`. Run
+`python -m lclang.cli check_lcl --help` and look for both `--expression`
+and `--config`. If your installation lacks this command, use the
+[source checkout](../installation.md#install-from-a-source-checkout)
+that contains this chapter.
+
+Use the module's `check_lcl` command when a script needs to decide whether
+to continue. Give it the expression as you would write it in a configuration
+file, without an override marker.
+
+```console
+python -m lclang.cli check_lcl --expression "40 + 2"
+python -m lclang.cli check_lcl --expression "1 +"
+```
+
+The first check exits with status `0` and prints nothing. The second exits
+with status `1`. Its diagnostic on stderr points to line 1, column 4,
+where the parser expected another operand. Neither command evaluates the
+expression. For example, `1 / 0` passes this check because the error arises
+when Python divides the values.
+
+To check a file, run `python -m lclang.cli check_lcl --config jobs.lclcfg`.
+The checker reads that file alone and reports names the application might
+supply. An unresolved import or an unknown host name leaves the status at
+`0` unless the checker also finds an error. Invalid options and unreadable
+inputs return `2`. See the [CLI reference](../reference/cli.md#check-an-expression-or-configuration-file)
+for the complete output contract.
+
 ## Trace parsing and evaluation
 
 Place `--verbose` after a leaf command to follow runtime value lookup, caching,
@@ -303,6 +333,12 @@ timestamp, severity, `thread_name(pid)`, logger,
 version operation. Like other common options, verbose belongs after the selected
 command. An override still treats its optional next token literally, including
 `--verbose`; place the verbose flag before a valueless override.
+
+For example, `eval_lcl --verbose -o RESULT "LCL[1 +]" -o FORCE` returns
+`2` for the malformed expression. Moving `--verbose` after `-o FORCE`
+turns it into the value of `FORCE`, so the command can print the literal
+`LCL[1 +]` and exit successfully. Likewise, `parse_lcl` with `-o EVAL`
+can print a failure tree and return `0` because it rendered the tree.
 
 [Previous: Dependency analysis](08-dependency-analysis.md) | [Next: Workflow status](10-workflow-status.md) | [Return to the series introduction](README.md)
 
