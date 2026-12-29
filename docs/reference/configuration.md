@@ -452,6 +452,13 @@ If the host declares a qualified name such as `cfg.market`, a path can
 refer to it before any file defines `cfg`. The implicit prefix `cfg`
 has uses but no source location. A later declaration of `cfg.market`
 leaves the earlier path linked to the host.
+
+For a simple alias such as `kind: calendars.DayType`, the analyzer
+follows the names and attributes visible at the directive to identify
+`kind.BusinessDay`. A later assignment to `kind` cannot change that
+member. A `RUNTIME_OVERRIDE` placeholder uses the host declaration when
+one is available. A `NEED_OVERRIDE` placeholder still needs a replacement.
+
 If an earlier unresolved file could replace the selected definition,
 the path reference stays unbound. A name supplied only at load time also
 has no jump destination and triggers no unknown-name diagnostic in a path.

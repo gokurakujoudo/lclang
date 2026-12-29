@@ -27,7 +27,7 @@ from lclang.lang.analysis.symbols import Symbol, SymbolIndex
 from lclang.lang.ast import LclAstNode
 from lclang.lang.common.source_location import SourceSpan
 from lclang.lang.engine.parser.tolerant_parse_result import get_source_tokens
-from lclang.lang.types import TypeSnapshot
+from lclang.lang.types import TypeDeclaration, TypeSnapshot
 
 
 def create_resolvers(
@@ -106,6 +106,7 @@ def index_expansion(
     scopes: list[Expansion],
     environment: TypeSnapshot | None,
     standard_types: TypeSnapshot | None,
+    declarations: dict[str, TypeDeclaration],
 ) -> tuple[DeclarationIndex, SymbolIndex | None]:
     """Index ordered definitions before binding any name uses in their physical files.
 
@@ -113,6 +114,7 @@ def index_expansion(
     :param scopes: Namespace ownership by document ID.
     :param environment: Host types visible to each independent file.
     :param standard_types: Optional standard scope.
+    :param declarations: Nominal type metadata for members reached through aliases.
     :returns: Declaration history and optional position-sensitive path references.
     """
     resolvers = create_resolvers(graph, environment, standard_types)
@@ -169,7 +171,7 @@ def index_expansion(
                 outer=aliases_by_document[owner],
             )
         )
-    targets = index_targets(sequence, history, scopes, resolvers, external)
+    targets = index_targets(sequence, history, scopes, resolvers, external, declarations)
     index = root.freeze(tuple(node for _, node in expressions))
     return (
         DeclarationIndex(

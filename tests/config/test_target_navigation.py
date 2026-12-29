@@ -174,6 +174,98 @@ def test_qualified_host_input_shares_implicit_prefix_and_leaf_with_ordinary_uses
     assert result.find_definition_at(pos(text.index("cfg"))) is None
 
 
+def test_target_enum_alias_shares_the_declared_member_with_ordinary_uses() -> None:
+    """Resolve a qualified enum through a preceding alias without evaluating it."""
+    text = (
+        'alias: calendars.DayType\nimport f"{alias.BusinessDay}.lclcfg" as a\n'
+        "report: alias.BusinessDay"
+    )
+    result = analyze_config(text)
+    pos = result.documents[0].syntax.source.get_position_at
+    member = result.find_definition_at(pos(text.index("BusinessDay")))
+    assert member and member.qualified_name == "calendars.DayType.BusinessDay"
+    assert member is result.find_definition_at(pos(text.rindex("BusinessDay")))
+    uses = result.find_references_of(pos(text.index("BusinessDay")))
+    assert [ref.span.start.line for ref in uses] == [2, 3]
+
+
+def test_alias_chain_uses_only_the_definitions_available_at_each_directive() -> None:
+    """A forward declaration, a later replacement and a cycle affect different calls."""
+    text = (
+        'kind: chosen\nimport? f"{kind.BusinessDay}.lclcfg" as before\n'
+        'chosen: calendars.DayType\nimport? f"{kind.BusinessDay}.lclcfg" as ready\n'
+        'chosen: kind\nimport? f"{kind.BusinessDay}.lclcfg" as loop\n'
+        'chosen: "string"\nimport? f"{kind.BusinessDay}.lclcfg" as after'
+    )
+    result = analyze_config(text)
+    members = [ref for ref in result.references if ref.name == "BusinessDay"]
+    assert [ref.span.start.line for ref in members] == [2, 4, 6, 8]
+    assert [ref.symbol_id is not None for ref in members] == [False, True, False, False]
+    member = result.find_definition_at(members[1].span.start)
+    assert member and member.qualified_name == "calendars.DayType.BusinessDay"
+
+
+def test_target_runtime_marker_selects_host_without_reusing_an_old_value() -> None:
+    """A required replacement still hides the host, unlike a runtime input."""
+    host = TypeEnvironment()
+    host.define_variable("market", str)
+    host.define_variable("place", str)
+    text = (
+        'market: "old"\nmarket: RUNTIME_OVERRIDE\nplace: NEED_OVERRIDE\n'
+        'import f"{market}/{place}.lclcfg" as x\nreport: market'
+    )
+    result = analyze_config(text, environment=host.freeze())
+    pos = result.documents[0].syntax.source.get_position_at
+    target = result.find_definition_at(pos(text.index("{market}") + 1))
+    assert target and target.kind == "variable" and target.document_id is None
+    assert target is result.find_definition_at(pos(text.rindex("market")))
+    assert result.find_references_of(pos(0)) == ()
+    required = result.find_definition_at(pos(text.rindex("place")))
+    assert required and required.span and required.span.start.line == 3
+
+
+def test_imported_enum_alias_keeps_its_local_root_and_rejects_pending_overrides() -> None:
+    """The parent can use the alias until an unresolved import may replace its source."""
+    sources = ConfigSources()
+    sources.define_source("day.lclcfg", "kind: choices.day\nchoices.day: calendars.DayType")
+    text = (
+        'choices.day: "parent"\nimport "day.lclcfg" as rules\n'
+        'import? f"{rules.kind.BusinessDay}.lclcfg" as selected\n'
+        'import? "update.lclcfg" as rules.choices\n'
+        'import? f"{rules.kind.BusinessDay}.lclcfg" as later'
+    )
+    result = analyze_config(text, sources=sources, source_path="root.lclcfg")
+    pos = result.documents[0].syntax.source.get_position_at
+    member = result.find_definition_at(pos(text.index("BusinessDay")))
+    assert member and member.qualified_name == "calendars.DayType.BusinessDay"
+    assert result.find_definition_at(pos(text.rindex("BusinessDay"))) is None
+    sources.mark_missing("update.lclcfg")
+    known = analyze_config(text, sources=sources, source_path="root.lclcfg")
+    refs = known.find_references_of(pos(text.index("BusinessDay")))
+    assert [ref.span.start.line for ref in refs] == [3, 5]
+
+
+def test_nested_alias_sees_external_name_until_its_parent_shadows_it() -> None:
+    """An imported alias can still use the host before the enclosing file overrides it."""
+    sources = ConfigSources()
+    sources.define_source("child.lclcfg", "kind: calendars.DayType")
+    sources.define_source(
+        "template.lclcfg",
+        'import "child.lclcfg" as rules\n'
+        'import? f"{rules.kind.BusinessDay}.lclcfg" as before\n'
+        'calendars: "local"\n'
+        'import? f"{rules.kind.BusinessDay}.lclcfg" as after',
+    )
+    result = analyze_config(
+        'import "template.lclcfg" as rates', source_path="root.lclcfg", sources=sources
+    )
+    first, last = (ref for ref in result.references if ref.name == "BusinessDay")
+    assert first.document_id == 1 and first.span.start.line == 2
+    chosen = result.find_definition_at(first.span.start, document_id=1)
+    assert chosen and chosen.qualified_name == "calendars.DayType.BusinessDay"
+    assert last.span.start.line == 4 and last.symbol_id is None
+
+
 def test_host_prefix_does_not_take_a_later_import_alias_or_override() -> None:
     """Keep earlier uses distinct from explicit namespace and field declarations."""
     host = TypeEnvironment()

@@ -169,8 +169,9 @@ def analyze_config(
     standard = get_standard_catalog() if policy.include_standard_types else None
     graph = ImportGraph(syntax, catalog, limits or ConfigLoadLimits())
     scopes = get_expansions(graph)
-    index, targets = index_expansion(graph, scopes, environment, standard)
-    state = InferenceState(index.scope, collect_declarations(standard, environment), policy)
+    declarations = collect_declarations(standard, environment)
+    index, targets = index_expansion(graph, scopes, environment, standard, declarations)
+    state = InferenceState(index.scope, declarations, policy)
     state.diagnostics.extend(graph.diagnostics)
     imports = tuple(graph.edges.values())
     pending = PendingImports(graph, scopes)
