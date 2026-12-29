@@ -1,14 +1,13 @@
 """Configuration-aware expression token adaptation and parsing.
 
 Defines ``parse_config_expression``, ``adapt_magic_tokens``, ``replace_magic_nodes``,
-``replace_magic_value``, ``scan_config_tokens``.
+``scan_config_tokens``.
 """
 
-from dataclasses import fields, replace
 from pathlib import Path
-from typing import cast
 
 from lclang.config.logical_line import CONFIG_LINE_BREAKS, ConfigSourceIndex, mask_config_markers
+from lclang.config.name_rewriting import rewrite_names
 from lclang.error import ConfigurationErrorCode, LclConfigError, LclSyntaxError
 from lclang.error.configuration_exception import LclConfigSyntaxError
 from lclang.error.operation_guard import guard_failure
@@ -149,44 +148,23 @@ def replace_magic_nodes(node: LclAstNode, path: Path | None) -> LclAstNode:
     .. note::
        The generic frozen-dataclass traversal also covers future AST families.
     """
-    if isinstance(node, LclName) and str(node.identifier) in {"__file__", "__dir__"}:
+
+    def resolve_magic(name: LclName) -> LclAstNode:
+        """Resolve file constants at their defining location.
+
+        :param name: Original reference inside the expression.
+        :returns: Unchanged name or a constant with the same source span.
+        :raises LclConfigSyntaxError: If a magic reference has no file path.
+        """
+        if str(name.identifier) not in {"__file__", "__dir__"}:
+            return name
         if path is None:
             raise LclConfigSyntaxError(
                 "file magic requires a physical source path",
-                span=node.span,
+                span=name.span,
                 code=ConfigurationErrorCode.E15_FILE_MAGIC_REQUIRES_A_PHYSICAL_SOURCE_PATH,
             )
-        value = str(path) if str(node.identifier) == "__file__" else str(path.parent)
-        return LclConstant(value, span=node.span)
-    changes: dict[str, object] = {}
-    for item in fields(node):
-        if item.name == "span":
-            continue
-        original = getattr(node, item.name)
-        transformed = replace_magic_value(original, path)
-        if transformed is not original:
-            changes[item.name] = transformed
-    return node if not changes else replace(node, **changes)  # type: ignore[arg-type]
+        value = str(path) if str(name.identifier) == "__file__" else str(path.parent)
+        return LclConstant(value, span=name.span)
 
-
-@guard_failure(
-    LclConfigError, ConfigurationErrorCode.E15_CONFIG_EXPRESSION_ADAPTATION_NATIVE_FAILURE
-)
-def replace_magic_value(value: object, path: Path | None) -> object:
-    """Transform an AST-valued field or immutable child tuple.
-
-    :param value: Candidate dataclass field value.
-    :param path: Canonical physical source path, when available.
-    :returns: Original scalar or transformed immutable AST structure.
-
-    .. note::
-       Binding metadata is scalar and remains untouched.
-    """
-    if isinstance(value, LclAstNode):
-        return replace_magic_nodes(value, path)
-    if isinstance(value, tuple):
-        items = cast(tuple[object, ...], value)
-        transformed = tuple(replace_magic_value(item, path) for item in items)
-        unchanged = all(left is right for left, right in zip(items, transformed, strict=True))
-        return items if unchanged else transformed
-    return value
+    return rewrite_names(node, resolve_magic)
