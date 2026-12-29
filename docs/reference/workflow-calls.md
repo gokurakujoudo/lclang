@@ -143,6 +143,11 @@ never flattened.
 | Cancellation | Finish owned cleanup and propagate cancellation unchanged. An interrupted call is `FAILURE`; if cleanup fails, the call is `ERROR` and the cleanup failure remains in the cancellation's cause. A completed native child result retains its status. |
 | Another nonordinary exception | Finish owned cleanup and propagate; do not convert it into a business result. |
 
+Cancelling a waiter a second time leaves Frame cleanup running. The first
+cancellation propagates after cleanup finishes. Its cause retains later
+interruptions and any cleanup failure. A cleanup failure marks the call node
+`ERROR` even when cancellation leaves the completed child result unchanged.
+
 A child failure does not interrupt the parent action's loop. Inspect each
 returned `result.execution_status` for the child outcome. The action status is
 aggregated after output validation and publication, unless the action explicitly

@@ -10,8 +10,15 @@ import pytest
 
 import lclang.workflow as wf
 from lclang.error import LclValidationError, WorkflowException
-from lclang.lang import FrameProxy, define_frame
+from lclang.lang import Frame, FrameProxy, define_frame
 from lclang.workflow.mappings import mapped_outputs, materialize_args
+
+
+def make_mapping_context(frame: Frame) -> wf.WorkflowExecutionContext:
+    """Give each mapping run its own context and borrow the caller's Frame."""
+    return wf.WorkflowExecutionContext(
+        False, date(2026, 9, 22), True, logging.getLogger("nested"), frame
+    )
 
 
 @dataclass
@@ -57,15 +64,7 @@ async def test_nested_quotes_materialize_publish_and_infer() -> None:
         "csv.encoding",
     ]
     async with define_frame(preset={"csv.encoding": "utf-8"}) as frame:
-        result = await workflow.execute(
-            wf.WorkflowExecutionContext(
-                False,
-                date(2026, 9, 22),
-                True,
-                logging.getLogger("nested"),
-                frame,
-            )
-        )
+        result = await workflow.execute(make_mapping_context(frame))
         actual = result.task_args[wf.TaskID("transform")]
         assert isinstance(actual, Arguments)
         assert actual.options.encoding == "utf-8"
@@ -93,15 +92,7 @@ async def test_nested_projection_reads_concrete_record() -> None:
         "source.options.shared",
     ]
     async with define_frame(preset={"source": Arguments(Options("utf-8", []))}) as frame:
-        result = await workflow.execute(
-            wf.WorkflowExecutionContext(
-                False,
-                date(2026, 9, 22),
-                True,
-                logging.getLogger("nested"),
-                frame,
-            )
-        )
+        result = await workflow.execute(make_mapping_context(frame))
     assert result.task_outputs[wf.TaskID("project")] == Arguments(Options("utf-8", []))
 
 
@@ -261,13 +252,7 @@ async def test_nested_logs_mask_before_reading_and_show_projection(
 
     source = wf.define_variable[Options]("source")
     async with define_frame(preset={"source.encoding!": "secret"}) as frame:
-        context = wf.WorkflowExecutionContext(
-            False,
-            date(2026, 9, 22),
-            True,
-            logging.getLogger("nested"),
-            frame,
-        )
+        context = make_mapping_context(frame)
         message = mapping_message(
             context, (wf.TaskID("task"),), source.quote, GuardedOptions("secret", []), output=False
         )
@@ -336,15 +321,7 @@ async def test_invalid_verbose_resource_keeps_original_error() -> None:
     scope = wf.define_context_task("scope", "Scope", wrong, Options("utf-8", []), target.quote)
     workflow = wf.define_workflow("Invalid", wf.define_task("root", "Root", context_tasks=[scope]))
     async with define_frame() as frame:
-        result = await workflow.execute(
-            wf.WorkflowExecutionContext(
-                False,
-                date(2026, 9, 22),
-                True,
-                logging.getLogger("nested"),
-                frame,
-            )
-        )
+        result = await workflow.execute(make_mapping_context(frame))
         assert result.execution_status.status is wf.ExecutionStatus.ERROR
         failure = cast(WorkflowException, await frame.get("__exception__"))
         assert "mapping dataclass" in str(failure.exception)

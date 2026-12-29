@@ -34,6 +34,45 @@ def execution_context(frame: Frame) -> wf.WorkflowExecutionContext:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["success", "enter", "exit"])
+async def test_context_logs_one_completion_and_only_entered_outputs(
+    outcome: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A None resource still has an exit phase and an output record."""
+
+    @asynccontextmanager
+    async def scope(
+        context: wf.TaskContext, args: Value, status_mgr: wf.ExecutionStatusManager
+    ) -> AsyncGenerator[None]:
+        if outcome == "enter":
+            raise OSError("entry")
+        yield None
+        if outcome == "exit":
+            raise OSError("exit")
+
+    task = wf.define_task(
+        "root", "Root", context_tasks=[wf.define_context_task("scope", "Scope", scope, Value(1))]
+    )
+    with caplog.at_level(logging.DEBUG, logger="resource-scope"):
+        async with define_frame() as frame:
+            result = await wf.define_workflow("Lifecycle", task).execute(execution_context(frame))
+    branch = "[root.scope]"
+    completed = [
+        line for line in caplog.messages if line.startswith(f"Workflow task completed: {branch}")
+    ]
+    assert len(completed) == 1
+    assert "enter_ms=" in completed[0]
+    assert ("exit_ms=" in completed[0]) is (outcome != "enter")
+    outputs = [line for line in caplog.messages if line.startswith(f"outputs mapping: {branch}")]
+    assert len(outputs) == (0 if outcome == "enter" else 1)
+    if outputs:
+        assert "NoneType" in outputs[0]
+        assert caplog.messages.index(completed[0]) < caplog.messages.index(outputs[0])
+    status = wf.ExecutionStatus.SUCCESS if outcome == "success" else wf.ExecutionStatus.ERROR
+    assert result.execution_status.status is status
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("outside", [False, True])
 async def test_resources_follow_subtree_scope_and_cli_visibility(
     outside: bool,

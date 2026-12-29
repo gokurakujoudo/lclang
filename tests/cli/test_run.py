@@ -349,73 +349,72 @@ def test_low_level_result_writer_and_internal_params_guard(
     assert script_label_from_args(None) == "script.py"
 
 
-def test_logger_cleanup_output_and_internal_route_failures_are_converted(
-    monkeypatch: pytest.MonkeyPatch,
+def test_invalid_logger_configuration_reports_the_rejected_format(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Late framework failures are logged, cleaned, and returned as status two."""
+    """Logger setup failure produces an invocation diagnostic."""
     entrance = make_result_entrance(CliResultStatus.SUCCESS, "ok")
     assert (
-        asyncio.run(
-            entrance.run(
-                [
-                    "python",
-                    "tool.py",
-                    "result",
-                    "-o",
-                    "logger.format",
-                    "bad",
-                ]
-            )
-        )
+        asyncio.run(entrance.run(["python", "tool.py", "result", "-o", "logger.format", "bad"]))
         == 2
     )
+    errors = capsys.readouterr().err
+    assert "format" in errors
+
+
+def test_frame_close_failure_replaces_command_success(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A failed resource close prevents the success result from reaching stdout."""
+    entrance = make_result_entrance(CliResultStatus.SUCCESS, "ok")
 
     async def fail_close(self: object) -> None:
-        """Raise one synthetic cleanup failure.
-
-        :param self: Patched Frame stack.
-        :returns: ``None``.
-        :raises RuntimeError: Always.
-        """
         raise RuntimeError("cleanup failed")
 
     monkeypatch.setattr("lclang.cli.frame_binding.FrameStack.close", fail_close)
     assert asyncio.run(entrance.run(["python", "tool.py", "result"])) == 2
-    monkeypatch.undo()
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    errors = captured.err
+    assert "cleanup failed" in errors
+
+
+def test_result_write_failure_reaches_stderr(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Report output errors through the fallback diagnostic path."""
+    entrance = make_result_entrance(CliResultStatus.SUCCESS, "ok")
 
     def fail_output(*args: object, **kwargs: object) -> None:
-        """Raise one synthetic output failure.
-
-        :param args: Ignored positional call values.
-        :param kwargs: Ignored keyword call values.
-        :returns: ``None``.
-        :raises OSError: Always.
-        """
         raise OSError("output failed")
 
     monkeypatch.setattr("lclang.cli.command_execution.write_result", fail_output)
     assert asyncio.run(entrance.run(["python", "tool.py", "result"])) == 2
-    monkeypatch.undo()
+    assert "output failed" in capsys.readouterr().err
+
+
+def test_missing_selected_command_reports_the_invalid_route(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An invalid command route produces a specific diagnostic."""
+    entrance = make_result_entrance(CliResultStatus.SUCCESS, "ok")
 
     def empty_route(root: object, tokens: object) -> RouteResult:
-        """Return an internally invalid command route.
-
-        :param root: Root group retained in the result.
-        :param tokens: Ignored argv tokens.
-        :returns: Command action without a command.
-        """
-        del tokens
         return RouteResult(RouteAction.COMMAND, root, None, (), ())  # type: ignore[arg-type]
 
     monkeypatch.setattr("lclang.cli.command_runner.route_command", empty_route)
     assert asyncio.run(entrance.run(["python", "tool.py", "result"])) == 2
-    monkeypatch.undo()
+    errors = capsys.readouterr().err
+    assert "route did not select" in errors
+
+
+def test_invalid_script_name_reports_the_required_suffix(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Reject the missing script suffix before executing the selected command."""
+    entrance = make_result_entrance(CliResultStatus.SUCCESS, "ok")
     assert asyncio.run(entrance.run(["python", "tool", "result"])) == 2
     errors = capsys.readouterr().err
-    assert "format" in errors
-    assert "cleanup failed" in errors
-    assert "route did not select" in errors
     assert ".py" in errors
 
 

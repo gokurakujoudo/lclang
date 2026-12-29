@@ -3,7 +3,7 @@
 
 """Context unwinding and task lifecycle for workflow execution.
 
-Defines ``add_unexecuted_statuses``, ``execute_task``, ``execute_workflow``.
+Defines ``add_skipped_task``, ``add_unexecuted_statuses``, ``execute_task``, ``execute_workflow``.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from lclang.workflow.status_finalization import mark_unfinished
 from lclang.workflow.status_manager import ExecutionStatusManager
 from lclang.workflow.task_execution import (
     WorkflowRunState,
-    add_skipped_task,
+    execute_action_stage,
     finalize_manager,
     record_exception,
     task_context_for,
@@ -39,6 +39,25 @@ from lclang.workflow.task_logging import (
 )
 from lclang.workflow.variable_default import execution_defaults
 from lclang.workflow.workflow_definition import TaskNode, Workflow
+
+
+@guard_failure(LclWorkflowError, WorkflowErrorCode.E31_TASK_EXECUTION_NATIVE_FAILURE)
+def add_skipped_task(parent: ExecutionStatusManager, task: TaskNode) -> None:
+    """Materialize one complete unexecuted task branch as skipped.
+
+    :param parent: Parent status manager.
+    :param task: Unexecuted task definition.
+    """
+    manager = parent.add_sub_task(task.task_id, task.title, ExecutionStatus.SKIPPED)
+    for context in task.context_tasks:
+        manager.add_sub_task(context.task_id, context.title, ExecutionStatus.SKIPPED).finalize()
+    if task.task_action is not None:
+        manager.add_sub_task(
+            f"{task.task_id}$action", task.title, ExecutionStatus.SKIPPED
+        ).finalize()
+    for child in task.children:
+        add_skipped_task(manager, child)
+    manager.finalize()
 
 
 @guard_failure(LclWorkflowError, WorkflowErrorCode.E32_WORKFLOW_RUNNER_NATIVE_FAILURE)
@@ -95,10 +114,21 @@ async def execute_task(
         {"__task_id_branch__": branch_text(stack)},
     )
     context = task_context_for(state, task, frame, stack)
+
+    async def execute_action_and_children() -> None:
+        """Run the parent action before descending into each eligible subtree."""
+        await execute_action_stage(state, task, context, manager, stack)
+        if context._child_execution.children_skipped:
+            return
+        for child in task.children:
+            await execute_task(state, child, manager, (*stack, child.task_id), frame)
+
     pending: BaseException | None = None
     completed = False
     try:
-        completed = await execute_context_scope(state, task, context, manager, stack, 0)
+        completed = await execute_context_scope(
+            state, task, context, manager, stack, execute_action_and_children
+        )
     except BaseException as error:
         pending = error
     if pending is not None or not completed:

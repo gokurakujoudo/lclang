@@ -1,7 +1,7 @@
 """Deterministic static rendering for workflow definitions.
 
-Defines ``task_text``, ``context_text``, ``render_task``, ``render_context``,
-``render_workflow``, ``build_task_display``, ``build_context_display``.
+Defines ``task_text``, ``context_text``, ``render_workflow``, ``build_task_display``,
+``build_context_display``.
 """
 
 from __future__ import annotations
@@ -42,44 +42,6 @@ def context_text(context: ContextTask, stage: str) -> str:
     )
 
 
-@guard_failure(LclWorkflowError, WorkflowErrorCode.E31_TASK_EXECUTION_NATIVE_FAILURE)
-def render_task(
-    task: TaskNode,
-    prefix: str,
-    connector: str,
-    lines: list[str],
-) -> None:
-    """Append one task and its statically scoped descendants.
-
-    :param task: Task node to append.
-    :param prefix: Existing ancestor indentation.
-    :param connector: Current branch connector.
-    :param lines: Mutable output line collector.
-    """
-    lines.extend(render_text_tree(build_task_display(task), prefix=prefix, connector=connector))
-
-
-@guard_failure(LclWorkflowError, WorkflowErrorCode.E31_TASK_EXECUTION_NATIVE_FAILURE)
-def render_context(
-    task: TaskNode,
-    index: int,
-    prefix: str,
-    connector: str,
-    lines: list[str],
-) -> None:
-    """Append one nested context wrapper and its reverse-order exit.
-
-    :param task: Task owning the context sequence and children.
-    :param index: Current context index.
-    :param prefix: Existing ancestor indentation.
-    :param connector: Current branch connector.
-    :param lines: Mutable output line collector.
-    """
-    lines.extend(
-        render_text_tree(build_context_display(task, index), prefix=prefix, connector=connector)
-    )
-
-
 def build_task_display(task: TaskNode) -> TextTree:
     """Adapt workflow definitions to shared text connectors in execution order.
 
@@ -117,6 +79,7 @@ def render_workflow(workflow: Workflow) -> list[str]:
     :param workflow: Workflow definition to render.
     :returns: Fresh ordered line list.
     """
-    lines = [f'Workflow "{workflow.title}"']
-    render_task(workflow.root_task, "", "└─ ", lines)
-    return lines
+    return [
+        f'Workflow "{workflow.title}"',
+        *render_text_tree(build_task_display(workflow.root_task), connector="└─ "),
+    ]

@@ -421,6 +421,13 @@ immutable definition still contains the child for other executions.
 
 ### Result values
 
+The runner enters a task's contexts in declaration order, runs its action,
+then visits each child and its descendants before starting the next sibling.
+Contexts exit in reverse order. A context that fails during entry gets one
+completion record and no output mapping. After successful entry, even a
+resource value of `None` follows the normal exit and mapping path. Callback
+durations exclude the time spent running descendants.
+
 `await workflow.execute(context)` returns `WorkflowExecutionResult` with the
 finalized `execution_status`, the borrowed `execution_frame`, and dictionaries
 of successfully materialized action arguments and returned outputs. A key is

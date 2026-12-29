@@ -58,6 +58,60 @@ async def test_binding_and_cleanup_failures_are_both_retained(
 
 
 @pytest.mark.asyncio
+async def test_bound_command_finishes_reverse_cleanup_through_repeated_cancellation() -> None:
+    """Close in reverse order while logging is available, then propagate the first interruption."""
+    started, release = asyncio.Event(), asyncio.Event()
+    closed: list[str] = []
+    native = OSError("close")
+
+    @cli.command()
+    async def command(context: CliContext) -> CliResult:
+        """Return before the caller cancels its wait."""
+        return CliResult(CliResultStatus.SUCCESS, "done")
+
+    class Resource:
+        def __init__(self, name: str) -> None:
+            """Remember the order of resource creation."""
+            self.name = name
+
+        async def close(self) -> None:
+            started.set()
+            await release.wait()
+            (await use_logger()).info("closing %s", self.name)
+            closed.append(self.name)
+            if self.name == "child":
+                raise native
+
+    params = CliParams("python", ("command",), date(2026, 8, 9), False, None, {})
+    binding = await build_binding(command, params, CliConfig())
+    binding.stack.frames = (
+        *binding.stack.frames,
+        cast(Frame, Resource("parent")),
+        cast(Frame, Resource("child")),
+    )
+    async with use_logger_handler({"console": {"enabled": False}}), asyncio.timeout(5):
+        logger = await use_logger()
+        waiter = asyncio.create_task(run_bound_command(command, params, binding, logger))
+        await started.wait()
+        for reason in ("first", "second"):
+            waiter.cancel(reason)
+            await asyncio.sleep(0)
+            assert not waiter.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError) as caught:
+            await waiter
+        await binding.stack.close()
+    assert closed == ["child", "parent"] and binding.frame.closed
+    assert caught.value.args == ("first",)
+    cause = caught.value.__cause__
+    assert isinstance(cause, BaseExceptionGroup)
+    later, failure = cast(BaseExceptionGroup[BaseException], cause).exceptions
+    assert isinstance(later, asyncio.CancelledError) and later.args == ("second",)
+    assert isinstance(failure, LclCliError) and failure.code == "LCL441811"
+    assert failure.__cause__ is native
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("cleanup_fails", [False, True])
 async def test_command_control_signal_closes_every_frame(cleanup_fails: bool) -> None:
     """Command interruption retains its signal and any cleanup cause after all closes."""

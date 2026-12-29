@@ -344,6 +344,14 @@ handlers retain stdlib semantics. Streams are borrowed and never closed.
 
 ## Permanent segments and shutdown
 
+Cancelling the task that waits for shutdown leaves cleanup running. The waiter
+observes the first cancellation after cleanup finishes, with any later failure
+in its cause chain. If cleanup itself raises `CancelledError`, the caller gets
+that original signal. The event loop receives no duplicate failure report.
+When both the scope body and shutdown fail, the report shows the body once.
+A failure in the separate join task keeps its own exception chain.
+Synchronous cleanup steps can refer back to the body with `(already shown)`.
+
 Each file is exclusively created at its permanent path, with UTC microseconds
 and a process-wide increasing sequence appended to its base name. The first
 line identifies that path. Rollover creates the next segment first, then ends
