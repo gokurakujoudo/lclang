@@ -486,3 +486,100 @@ use. Independently declared types and types shared with a public binding
 remain available. The editor receives no source text, paths or runtime
 defaults. Treat names, descriptions, literal alternatives and published
 enum values as public text or data. Keep credentials out of those fields.
+
+## Publish a field picker
+
+A picker for `tasks.nav.state` needs two things. The field rule identifies
+the expected type. The type catalog lists the members of that enum. Generate
+both documents from the same host definitions and ship them together.
+Each version number describes a data format. It cannot tell you whether two
+exports came from the same application revision.
+
+<!-- lclang-doc-exec -->
+```python
+import json
+
+from lclang.config import ConfigSchema, analyze_config, parse_config_tolerant
+from lclang.lang.types import (
+    MemberSpec,
+    TypeBinding,
+    TypeDescriptor,
+    TypeEnvironment,
+    export_type_metadata,
+)
+
+
+def label(prefix: str = "internal-prefix") -> str:
+    return prefix
+
+
+types = TypeEnvironment()
+state = TypeDescriptor("enum", name="State")
+draft = parse_config_tolerant("internal_name: 1", source_name="private.lclcfg")
+location = draft.tokens[0].span
+types.define_enum("State", members=[
+    MemberSpec("READY", state, kind="enum_member", public_value="ready",
+               description="The task can run.", span=location)
+])
+types.define_function("label", label)
+types.define_class("Credential")
+types.define_binding(TypeBinding(
+    "token", TypeDescriptor("instance", name="Credential"), masked=True
+))
+snapshot = types.freeze()
+schema = ConfigSchema()
+schema.define_field("tasks.*.state", state)
+schema.define_field("tasks.*.priority", int, allowed_values=(1, 2), default_display="1")
+
+public_types = export_type_metadata(snapshot)
+public_fields = schema.export_metadata()
+type_json = json.dumps(public_types, allow_nan=False)
+field_json = json.dumps(public_fields, allow_nan=False)
+catalog, rules = json.loads(type_json), json.loads(field_json)
+assert catalog["schema_version"] == rules["schema_version"] == 1
+for hidden in ("token", "Credential", "internal-prefix", "private.lcl", "internal_name", '"span"'):
+    assert hidden not in type_json + field_json
+
+pattern = schema.get_field("tasks.nav.state").pattern
+reference = rules["fields"][pattern]["type"]
+assert reference == {"kind": "enum", "name": "State"}
+member, = catalog["declarations"][reference["name"]]["members"]
+assert member["type"] == reference
+assert (member["name"], member["value"]) == ("READY", "ready")
+assert member["description"] == "The task can run."
+hints = rules["fields"]["tasks.*.priority"]
+assert hints["allowed_values"] == [1, 2] and hints["default_display"] == "1"
+
+def check(text):
+    return analyze_config(text, environment=snapshot, schema=schema)
+
+
+provided = check("tasks.nav.priority: 3")
+assert not provided.diagnostics
+assert any(s.qualified_name == "tasks.nav.priority" for s in provided.symbols)
+missing = check("tasks.nav.state: State.READY")
+assert not missing.diagnostics
+assert any(s.qualified_name == "tasks.nav.state" for s in missing.symbols)
+assert all(s.qualified_name != "tasks.nav.priority" for s in missing.symbols)
+
+public_types["declarations"]["State"]["members"][0]["value"] = "changed"
+public_fields["fields"]["tasks.*.priority"]["allowed_values"].clear()
+assert json.dumps(export_type_metadata(snapshot), allow_nan=False) == type_json
+assert json.dumps(schema.export_metadata(), allow_nan=False) == field_json
+```
+
+The server selects the matching pattern with
+[`get_field()`](configuration.md#check-field-types-before-loading).
+The picker can display `ready` and insert `State.READY`. Priority `3`
+passes the integer check even though the picker offered only `1` and `2`.
+Leaving priority out creates no definition.
+
+Keep the `TypeSnapshot` and `ConfigSchema` on the Python side. Pass them
+to `analyze_config()` and use [`get_signature_at()`](analysis.md) for the
+call under the cursor. The receiver and arguments can change which
+signature applies. The two JSON documents supply display data.
+
+Review the output before publishing it. Masking the token also removes
+`Credential` here because no public declaration needs it. Masking cannot
+hide text that you separately put in a public description, field hint,
+type name, literal or enum value.
