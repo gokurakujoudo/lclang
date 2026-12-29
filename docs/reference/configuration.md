@@ -231,6 +231,20 @@ application expects. You can supply a string or reuse the result of
 type declarations without creating a Frame, calling a business function or
 opening a referenced file.
 
+```text
+analyze_config(text, *, environment=None, schema=None, sources=None,
+               options=None, source_name="<memory>", source_path=None,
+               revision="", limits=None) -> ConfigAnalysisResult
+```
+
+Pass a frozen `TypeSnapshot` as `environment`, a `ConfigSchema` for field
+rules and `ConfigSources` for other files. Use `AnalysisOptions` for the
+type-checking policy and `ConfigLoadLimits` to bound expansion. With raw
+text, use `source_name` for display, `source_path` for relative targets and
+`revision` to identify the edit. With a parsed draft, leave those arguments
+at their defaults or match the original document. Invalid API inputs raise
+`LclValidationError`. Look in `result.diagnostics` for issues in the source.
+
 <!-- lclang-doc-case: task-field-analysis -->
 
 Suppose `tasks.lclcfg` contains an old priority and a command that mixes a

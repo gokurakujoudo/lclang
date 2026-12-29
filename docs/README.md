@@ -66,6 +66,8 @@ walks through this model with runnable Python.
 - [LCL V1 language specification](reference/language.md), including immutable records
 - [Runtime API](reference/runtime.md), including Frame proxy discovery and records
 - [Configuration format and API](reference/configuration.md)
+- [Host type declarations](reference/host-types.md) for names, functions and enums
+- [Static analysis](reference/analysis.md) for diagnostics, completions and navigation
 - [Environment, logging, standard, and workflow utilities](reference/utilities.md)
 - [Command-line API](reference/cli.md)
 - [Tree workflow API](reference/workflow.md)
