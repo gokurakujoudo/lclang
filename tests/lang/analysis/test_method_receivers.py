@@ -166,14 +166,130 @@ class Box[T]:
     def copy(self) -> Self:
         raise AssertionError
 
+    def twice(self, second: T) -> T:
+        return second
 
-@pytest.mark.parametrize("source", ["box.copy().read()", "Box.read(Box.copy(box))"])
-def test_receiver_supplies_generic_arguments(source: str) -> None:
-    """An explicit receiver specializes both Self and the class type parameter."""
+    def copy_int(self) -> Self:
+        raise AssertionError
+
+
+# Python accepts an explicit specialized receiver even though static checkers
+# reject spelling a self annotation alongside a Self result in Python source.
+Box[int].copy_int.__annotations__ = {"self": Box[int], "return": Self}
+
+
+@pytest.fixture(scope="module")
+def boxes() -> TypeSnapshot:
+    """Make the full generic declaration and concrete instances available together."""
     environment = TypeEnvironment()
     environment.define_class(Box)
     environment.define_variable("Box", TypeDescriptor("class", name="Box"))
     environment.define_variable("box", Box[int])
-    result = analyze_expression(source, environment=environment.freeze())
+    environment.define_variable("text_box", Box[str])
+    return environment.freeze()
+
+
+@pytest.mark.parametrize("source", ["box.copy().read()", "Box.read(Box.copy(box))"])
+def test_receiver_supplies_generic_arguments(source: str, boxes: TypeSnapshot) -> None:
+    """An explicit receiver specializes both Self and the class type parameter."""
+    result = analyze_expression(source, environment=boxes)
     assert not result.diagnostics
     assert result.expression_types[0].type == TypeDescriptor("named", name="int")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "box.twice('str')",
+        "Box.twice(box, 'str')",
+        "Box.twice(second='str', self=box)",
+        "Box.twice(*(box, 'str'))",
+    ],
+)
+def test_receiver_fixes_parameter_type_before_other_arguments(
+    source: str, boxes: TypeSnapshot
+) -> None:
+    """An incompatible argument must never widen the type fixed by the receiver."""
+    result = analyze_expression(source, environment=boxes)
+    (issue,) = result.diagnostics
+    assert issue.code == "LCL152191"
+    assert issue.expected_type == "int" and issue.actual_type == "str"
+    assert issue.span and source[issue.span.start.offset : issue.span.end.offset] == "'str'"
+
+
+def test_explicit_receiver_type_preserves_self(boxes: TypeSnapshot) -> None:
+    """A fixed Box[int] receiver still determines the type arguments of Self."""
+    good = analyze_expression("Box.copy_int(box)", environment=boxes)
+    assert not good.diagnostics
+    assert good.expression_types[0].type == boxes.bindings["box"].type
+    bad = analyze_expression("Box.copy_int(text_box)", environment=boxes)
+    (issue,) = bad.diagnostics
+    assert issue.code == "LCL152191" and issue.expected_type == "Box[int]"
+
+
+@pytest.mark.parametrize(
+    "source", ["Box.twice(box, ", "Box.twice(self=box, second=", "Box.twice(second=2, self=box)"]
+)
+def test_generic_receiver_in_signature_help(source: str, boxes: TypeSnapshot) -> None:
+    """Signature help specializes a method even while the call is unfinished."""
+    syntax = parse_expression_tolerant(source)
+    result = analyze_expression(syntax, environment=boxes)
+    cursor = syntax.source.get_position_at(source.index("2") if "2" in source else len(source))
+    context = result.get_context_at(cursor)
+    integer = TypeDescriptor("named", name="int")
+    assert context and context.expected_type == integer
+    assert context.signature
+    (signature,) = context.signature.signatures
+    assert signature.return_type == signature.parameters[1].type == integer
+
+
+def test_generic_method_without_receiver(boxes: TypeSnapshot) -> None:
+    """An argument for the second parameter cannot supply the required receiver."""
+    result = analyze_expression("Box.twice(second=3)", environment=boxes)
+    (issue,) = result.diagnostics
+    assert issue.code == "LCL152271" and "self" in issue.message
+
+
+def test_method_alias_binds_each_generic_receiver_independently(boxes: TypeSnapshot) -> None:
+    """The same alias can accept different boxes without sharing a type argument."""
+    source = (
+        "call: Box.twice\n"
+        "number: call(box, 2)\n"
+        "label: call(second='str', self=text_box)\n"
+        "bad: call(second='str', self=box)"
+    )
+    result = analyze_config(parse_config_tolerant(source), environment=boxes)
+    inferred = {symbol.name: symbol.type for symbol in result.symbols}
+    assert inferred["number"].name == "int" and inferred["label"].name == "str"
+    (issue,) = result.diagnostics
+    assert issue.code == "LCL152191" and issue.span and issue.span.start.line == 4
+
+
+class Labels:
+    """Accept arbitrary keywords with both receiver conventions."""
+
+    def require(self, state: str, **kw: object) -> str:
+        return state
+
+    def choose(self, /, state: str, **kw: object) -> str:
+        return state
+
+
+@pytest.mark.asyncio
+async def test_bound_receiver_keyword_cannot_be_supplied_twice() -> None:
+    """Extra keywords can reuse the name of a positional-only receiver."""
+    environment = TypeEnvironment()
+    environment.define_class(Labels)
+    environment.define_variable("prices", Labels)
+    catalog = environment.freeze()
+    invalid = "prices.require('ok', self=prices)"
+    valid = "prices.choose('ok', self=prices)"
+    module = define_module("labels", {"invalid": invalid, "valid": valid})
+    async with define_frame(module, preset={"prices": Labels()}) as frame:
+        assert await frame.get("valid") == "ok"
+        with pytest.raises(LclEvaluationError) as failure:
+            await frame.get("invalid")
+        assert isinstance(failure.value.__cause__, TypeError)
+    assert not analyze_expression(valid, environment=catalog).diagnostics
+    (issue,) = analyze_expression(invalid, environment=catalog).diagnostics
+    assert issue.code == "LCL152441" and "self" in issue.message

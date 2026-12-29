@@ -55,6 +55,8 @@
 - The analyzer now checks the instance argument when you call a Python
   instance method through its class. Completions and signature help show
   that argument for `Reference.require` and omit it for `prices.require`.
+  Both call forms use the instance's generic type arguments. The JSON
+  catalog keeps masked types private when only the hidden receiver refers to them.
 - Declare host variables, classes, enums, callable signatures and operators in
   `lclang.lang.types`. Freeze the declarations for reuse without runtime values.
 - Share a frozen type catalog with an editor using `export_type_metadata()`.

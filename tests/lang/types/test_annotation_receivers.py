@@ -10,6 +10,7 @@ import pytest
 from lclang.error import LclValidationError
 from lclang.lang.analysis import analyze_expression
 from lclang.lang.types import (
+    MemberSpec,
     TypeBinding,
     TypeDescriptor,
     TypeEnvironment,
@@ -71,6 +72,25 @@ def test_receiver_only_type_reference_is_validated_and_masked() -> None:
         "declarations": {},
         "bindings": {},
     }
+
+
+def test_public_method_does_not_export_a_masked_receiver_type() -> None:
+    """A hidden receiver alone cannot republish a masked type or its members."""
+
+    def inspect_state(current: State) -> bool:
+        raise AssertionError
+
+    env = TypeEnvironment()
+    state = TypeDescriptor("enum", name="State")
+    member = MemberSpec("DONE", state, kind="enum_member", public_value="private detail")
+    env.define_enum("State", State, members=[member])
+    env.define_class(type("Reader", (), {"inspect_state": inspect_state}))
+    env.define_variable("reader", TypeDescriptor("instance", name="Reader"))
+    masked = TypeEnvironment(base=env.freeze())
+    masked.define_binding(TypeBinding("State", state, kind="enum", masked=True))
+    exported = export_type_metadata(masked.freeze())
+    assert "Reader" in repr(exported) and "inspect_state" in repr(exported)
+    assert "State" not in repr(exported) and "private detail" not in repr(exported)
 
 
 def test_variadic_method_accepts_zero_or_more_arguments_through_class() -> None:

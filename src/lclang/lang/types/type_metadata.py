@@ -90,19 +90,22 @@ def export_declaration(declaration: TypeDeclaration) -> dict[str, object]:
 
 
 def find_referenced_types(
-    snapshot: TypeSnapshot, bindings: set[str], declarations: set[str]
+    snapshot: TypeSnapshot, bindings: set[str], declarations: set[str], *, include_receivers: bool
 ) -> set[str]:
     """Follow references from a group of names without revisiting recursive types.
 
     :param snapshot: Complete host catalog.
     :param bindings: Binding names to start from.
     :param declarations: Additional declaration names to include as roots.
+    :param include_receivers: Follow hidden parameters only when tracing private types.
     :returns: All declarations reachable from these roots, including the roots.
     """
     reached = set(declarations)
     pending = [snapshot.bindings[name].type for name in bindings]
     for root in declarations:
-        pending.extend(iter_member_types(snapshot.declarations[root]))
+        pending.extend(
+            iter_member_types(snapshot.declarations[root], include_receivers=include_receivers)
+        )
     seen: set[int] = set()
     while pending:
         item = pending.pop()
@@ -117,7 +120,9 @@ def find_referenced_types(
             and name in snapshot.declarations
         ):
             reached.add(name)
-            pending.extend(iter_member_types(snapshot.declarations[name]))
+            pending.extend(
+                iter_member_types(snapshot.declarations[name], include_receivers=include_receivers)
+            )
         pending.extend(item.args)
         for signature in item.signatures:
             pending.append(signature.return_type)
@@ -141,8 +146,12 @@ def export_type_metadata(snapshot: TypeSnapshot) -> dict[str, object]:
     masked = {name for name, binding in snapshot.bindings.items() if binding.masked}
     public = set(snapshot.bindings) - masked
     declared = set(snapshot.declarations)
-    private_types = find_referenced_types(snapshot, masked, declared & masked)
-    visible_types = find_referenced_types(snapshot, public, declared - private_types)
+    private_types = find_referenced_types(
+        snapshot, masked, declared & masked, include_receivers=True
+    )
+    visible_types = find_referenced_types(
+        snapshot, public, declared - private_types, include_receivers=False
+    )
     return {
         "schema_version": TYPE_METADATA_SCHEMA_VERSION,
         "declarations": {

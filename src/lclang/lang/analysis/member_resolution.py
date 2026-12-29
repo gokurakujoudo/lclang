@@ -15,6 +15,7 @@ from lclang.lang.analysis.type_compatibility import (
     make_union,
 )
 from lclang.lang.types import CallableSignature, MemberSpec, TypeDeclaration, TypeDescriptor
+from lclang.lang.types.callable_signature import MethodBinding, copy_signature
 from lclang.lang.types.type_declaration import get_unbound_method
 
 
@@ -39,21 +40,24 @@ def substitute_signature(
     signature: CallableSignature,
     mapping: Mapping[str, TypeDescriptor],
     receiver: TypeDescriptor | None = None,
+    binding: MethodBinding | None = None,
 ) -> CallableSignature:
     """Specialize an entire signature including nested callbacks.
 
     :param signature: Declared overload.
     :param mapping: Inferred type arguments keyed by parameter name.
     :param receiver: Actual type for Self.
+    :param binding: Receiver constraints to apply to the resulting overload.
     :returns: A detached signature with descriptions and parameter modes intact.
     """
-    return replace(
+    return copy_signature(
         signature,
         parameters=tuple(
             replace(p, type=substitute_type(p.type, mapping, receiver))
             for p in signature.parameters
         ),
         return_type=substitute_type(signature.return_type, mapping, receiver),
+        binding=binding,
     )
 
 
@@ -104,6 +108,11 @@ def specialize_member(
         if declaration.type_parameters and unbound is not None:
             # The explicit argument supplies the class's type variables during call inference.
             target = TypeDescriptor("generic", name=receiver.name, args=declaration.type_parameters)
+            signatures = tuple(
+                substitute_signature(s, bound, target, MethodBinding(generic_owner=target))
+                for s in unbound.signatures
+            )
+            return replace(unbound, signatures=signatures)
         return substitute_type(unbound or member.type, bound, target)
     return substitute_type(member.type, bound, receiver)
 
