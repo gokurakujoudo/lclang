@@ -113,14 +113,21 @@ jobs:
   build:
     needs: verify
     runs-on: ubuntu-latest
+    outputs:
+      distribution_manifest: ${{ steps.distributions.outputs.manifest }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: '3.14'
       - run: python -m pip install "pip==${LCLANG_CI_PIP_VERSION}"
-      - run: python -m pip install --group build --group docs
+      - run: python -m pip install --group build --group consumer --group docs
       - run: python -m scripts.build_package --output dist
+      - name: Check both archives and install each distribution independently
+        id: distributions
+        run: |
+          manifest=$(python -m scripts.verify_distributions --dist dist)
+          echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
       - run: python -m scripts.build_site
       - uses: actions/upload-artifact@v7
         with:
@@ -186,16 +193,36 @@ jobs:
         with:
           name: distributions
           path: dist
+      - name: Check the downloaded files against the verified build
+        env:
+          DISTRIBUTION_MANIFEST: ${{ needs.build.outputs.distribution_manifest }}
+        run: |
+          python3 -I - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          expected = json.loads(os.environ["DISTRIBUTION_MANIFEST"])["files"]
+          actual = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in Path("dist").iterdir()}
+          if actual != expected:
+              raise SystemExit("Distributions differ from the verified build")
+          PY
       - name: Publish to PyPI with Trusted Publishing
         uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1
 
   github-release:
-    needs: publish-pypi
+    needs: [build, publish-pypi]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    concurrency:
+      group: github-release
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: '3.14'
@@ -203,19 +230,11 @@ jobs:
         with:
           name: distributions
           path: dist
-      - name: Create matching tag and GitHub Release
+      - name: Verify the tag and complete missing release attachments
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          VERSION=$(python -m scripts.release_notes --output "$RUNNER_TEMP/release-notes.md")
-          if gh release view "$VERSION" >/dev/null 2>&1; then
-            gh release edit "$VERSION" --title "lclang $VERSION" \
-              --notes-file "$RUNNER_TEMP/release-notes.md" --latest
-          else
-            gh release create "$VERSION" --target "$GITHUB_SHA" \
-              --title "lclang $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md" --latest
-          fi
-          gh release upload "$VERSION" dist/* --clobber
+          DISTRIBUTION_MANIFEST: ${{ needs.build.outputs.distribution_manifest }}
+        run: python -m scripts.github_release
 
   publish-artifactory:
     if: github.event_name == 'workflow_dispatch' && inputs.publish == 'artifactory' && github.ref_type == 'tag'

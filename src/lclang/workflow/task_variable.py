@@ -14,7 +14,9 @@ from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_constructor, guard_failure
 
 if TYPE_CHECKING:
-    from lclang.workflow.field_projection import TaskProjection
+    import lclang.workflow
+else:
+    import lclang
 
 from lclang.lang.common.binding_names import validate_qualified_name
 from lclang.utils.default_binding import NO_DEFAULT, DefaultBinding, DefaultOmission
@@ -50,7 +52,9 @@ class TaskVar[ValueT]:
         return cast(ValueT, self)
 
     @guard_failure(LclWorkflowError, WorkflowErrorCode.E26_TASK_VARIABLE_NATIVE_FAILURE)
-    def field[FieldT](self, name: str, field_type: type[FieldT]) -> TaskProjection[FieldT]:
+    def field[FieldT](
+        self, name: str, field_type: type[FieldT]
+    ) -> lclang.workflow.TaskProjection[FieldT]:
         """Declare a typed read-only projection of a dataclass field.
 
         :param name: Direct declared field name.

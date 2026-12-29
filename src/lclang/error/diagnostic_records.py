@@ -17,11 +17,14 @@ from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_constructor
 
 if TYPE_CHECKING:
-    from lclang.lang.common.source_location import SourceOrigin, SourceSpan
-    from lclang.utils.python_callable_definition import PythonCallableDefinition
+    import lclang.lang
+    import lclang.utils
+else:
+    # Keep source-free diagnostics usable before either public package loads.
+    import lclang
 
 
-def detach_diagnostic_span(span: SourceSpan) -> SourceSpan:
+def detach_diagnostic_span(span: lclang.lang.SourceSpan) -> lclang.lang.SourceSpan:
     """Keep the origin and coordinates without retaining the source document.
 
     :param span: Required range of a location or proposed edit.
@@ -88,7 +91,7 @@ class RelatedLocation:
     :raises LclValidationError: If a field is invalid.
     """
 
-    span: SourceSpan
+    span: lclang.lang.SourceSpan
     message: str
     document_id: int | None = field(default=None, kw_only=True)
 
@@ -102,7 +105,7 @@ class RelatedLocation:
         object.__setattr__(self, "span", detach_diagnostic_span(self.span))
 
 
-def validate_callable_definition(value: PythonCallableDefinition | None) -> None:
+def validate_callable_definition(value: lclang.utils.PythonCallableDefinition | None) -> None:
     """Validate optional detached host implementation metadata.
 
     :param value: Code metadata supplied to a diagnostic record.
@@ -136,12 +139,12 @@ class DiagnosticValue:
     """
 
     name: str
-    span: SourceSpan
+    span: lclang.lang.SourceSpan
     type_name: str
     value: str
     masked: bool = False
     source: str = "unknown"
-    callable_definition: PythonCallableDefinition | None = None
+    callable_definition: lclang.utils.PythonCallableDefinition | None = None
 
     def __post_init__(self) -> None:
         """Validate a detached read snapshot.
@@ -191,12 +194,12 @@ class EvaluationContextFrame:
     """
 
     name: str
-    span: SourceSpan
+    span: lclang.lang.SourceSpan
     expression: str
     used_values: tuple[DiagnosticValue, ...] = ()
     kind: Literal["definition", "function", "target", "python-call"] = "definition"
     masked: bool = False
-    callable_definition: PythonCallableDefinition | None = None
+    callable_definition: lclang.utils.PythonCallableDefinition | None = None
 
     def __post_init__(self) -> None:
         """Validate the immutable failure context.
@@ -239,8 +242,8 @@ class ConfigLoadFrame:
     :raises LclValidationError: If any frame field has an unsupported type.
     """
 
-    origin: SourceOrigin
-    declaration_span: SourceSpan | None = None
+    origin: lclang.lang.SourceOrigin
+    declaration_span: lclang.lang.SourceSpan | None = None
     target: str | None = None
 
     def __post_init__(self) -> None:

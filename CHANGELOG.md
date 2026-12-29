@@ -216,6 +216,14 @@
   context. If testing the exit result fails, the error group includes the
   body failure and the failed truth test.
 
+### Installation and release verification
+
+- CI checks the wheel and source archive against the checkout and tests
+  both installations in fresh environments. It also checks that downstream
+  type checkers can read the installed annotations.
+- Retrying a GitHub Release now checks the tag, notes and asset digests
+  before filling in missing files. A conflicting file stops the retry.
+
 ### Features
 
 - The field picker example shows how to publish type and schema metadata
