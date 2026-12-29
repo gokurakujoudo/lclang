@@ -1,6 +1,7 @@
 """Immutable copies of host type catalogs.
 
-Defines ``TypeSnapshot``, ``freeze_catalog``, ``validate_references`` and ``collect_unavailable``.
+Defines ``TypeSnapshot``, ``freeze_catalog``, ``validate_references``, ``collect_unavailable``
+and ``get_inferred_names``.
 """
 
 from collections.abc import Mapping
@@ -77,6 +78,7 @@ class TypeSnapshot:
     :param declarations: Type definitions by stable identifier.
     :param bindings: Visible host names by qualified spelling.
     :param diagnostics: Warnings computed from visible registrations.
+    :param _inferred: Names declared only by annotations, including inherited references.
     :param _unavailable: Registration names with unavailable Python annotations.
     :raises LclValidationError: If either table is invalid.
     """
@@ -84,6 +86,7 @@ class TypeSnapshot:
     declarations: Mapping[str, TypeDeclaration]
     bindings: Mapping[str, TypeBinding]
     diagnostics: tuple[AnalysisDiagnostic, ...] = field(init=False)
+    _inferred: frozenset[str] = field(default=frozenset[str](), kw_only=True, repr=False)
     _unavailable: frozenset[tuple[str, str | None]] = field(
         default=frozenset[tuple[str, str | None]](), kw_only=True, repr=False
     )
@@ -94,6 +97,11 @@ class TypeSnapshot:
         object.__setattr__(self, "bindings", freeze_catalog(self.bindings, TypeBinding))
         validate_real_conflicts(self.bindings)
         validate_references(self.declarations, self.bindings)
+        require_declaration(
+            type(self._inferred) is frozenset
+            and all(type(name) is str and name in self.declarations for name in self._inferred),
+            "inferred names must refer to registered types",
+        )
         require_declaration(
             type(self._unavailable) is frozenset
             and all(
@@ -133,3 +141,13 @@ def collect_unavailable(base: TypeSnapshot) -> set[tuple[str, str | None]]:
     # Only this module carries private registration state across snapshots.
     names = base._unavailable  # pyright: ignore[reportPrivateUsage]
     return set(names)
+
+
+def get_inferred_names(snapshot: TypeSnapshot) -> frozenset[str]:
+    """Identify declarations supplied solely by Python annotations.
+
+    :param snapshot: Validated catalog with registration provenance.
+    :returns: Names that defer to a matching standard declaration during analysis.
+    """
+    # Keep access to private snapshot state in this module.
+    return snapshot._inferred  # pyright: ignore[reportPrivateUsage]

@@ -92,8 +92,18 @@ and member references tied to the same enum.
 The reader handles ordinary and keyword-only parameters, positional-only
 parameters, both variadic forms, overloads, inherited annotations,
 properties, static and class methods, and operators such as `__and__`.
-For a class mentioned only in an annotation, the catalog keeps its name
-and kind. Register the class itself to supply its members.
+For a class mentioned only in an annotation, the snapshot keeps its name
+and kind. During analysis, the [standard catalog](utilities.md#standard-type-declarations)
+supplies members for recognized lclang classes such as `BDCalendar`.
+This also works when you extend a snapshot that contains the annotation.
+An explicit declaration such as `define_class("BDCalendar")` takes precedence
+even when you supply no members.
+
+An unrelated Python class called `BDCalendar` gets the type identifier
+`host.BDCalendar`. Register that class with `define_class` to describe its
+members. Use its qualified identifier in manual descriptors and in
+`define_member`. The same rule applies to other Python classes that share
+a name with a standard declaration.
 
 If you register a bound method as a standalone function, the reader
 uses the bound class to resolve `Self` and local references. For a method

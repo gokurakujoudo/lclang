@@ -20,6 +20,7 @@ from lclang.error import ConfigurationErrorCode, LanguageErrorCode, LclValidatio
 from lclang.lang import parse_expression_tolerant
 from lclang.lang.analysis import AnalysisOptions
 from lclang.lang.types import TypeDescriptor, TypeEnvironment
+from lclang.utils.calendar import BDCalendar
 
 
 def get_type(result: ConfigAnalysisResult, path: str) -> TypeDescriptor:
@@ -29,6 +30,26 @@ def get_type(result: ConfigAnalysisResult, path: str) -> TypeDescriptor:
         for symbol in reversed(result.symbols)
         if symbol.document_id == 0 and symbol.qualified_name == path
     )
+
+
+def test_calendar_result_annotation_keeps_builtin_methods_and_checks() -> None:
+    """Use the standard interface through a host function and the calendar namespace."""
+
+    def calendar() -> BDCalendar:
+        raise AssertionError("Static analysis must never call the provider.")
+
+    host = TypeEnvironment()
+    host.define_function("get_calendar", calendar)
+    host.define_variable("day", date)
+    source = (
+        "start: get_calendar().shift_bd(day, -1)\n"
+        'end: calendars.ALL_WEEKDAYS.shift_bd(day, "bad")'
+    )
+    result = analyze_config(source, environment=host.freeze())
+    assert get_type(result, "start") == TypeDescriptor("named", name="date")
+    (issue,) = result.diagnostics
+    assert issue.code == "LCL152191" and issue.span and issue.span.start.line == 2
+    assert source[issue.span.start.offset : issue.span.end.offset] == '"bad"'
 
 
 def test_check_effective_types_and_highlight_an_offending_list_element() -> None:

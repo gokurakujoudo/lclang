@@ -66,6 +66,10 @@
   without evaluating the code or opening other files.
 - Inspect the types and call signatures of default LCL bindings with
   `lclang.lang.stdlib.get_standard_types()` and extend them with host declarations.
+- Registering a variable of type `BDCalendar` preserves the standard
+  calendar methods, argument checks and editor completions. Explicit host
+  declarations still take precedence. A different Python class with the
+  same name gets a separate identifier such as `host.BDCalendar`.
 - In `.lclcfg` files, expressions now continue automatically inside open
   delimiters and after operators. You can add a trailing comment on each line.
   Existing backslash continuations still work. Use one style per definition.
