@@ -119,6 +119,21 @@ Dry-run remains an explicit handler decision, so the framework never pretends
 to know whether an application-specific side effect is safe.
 
 
+## Invocation audit
+
+The audit log keeps the order and spelling of parsed arguments. The parser
+records where each override value occurs, including earlier values for a
+repeated name. The last value wins, but marking any occurrence with `!` masks
+every value for that name. Masks from the effective Frame also apply. An
+option such as `--verbose` in a value position stays a value.
+
+If you construct `CliParams` by hand, the audit reconstructs the command
+from its validated fields unless the raw tokens match those fields one for
+one. When the parser can read a repeated override in a manual invocation,
+its `!` still protects the final value in the reconstructed command.
+The configuration summary shows the winning bindings without evaluating
+expressions or formatting masked values.
+
 ## Workflow exit summary
 
 For commands from `workflow.to_cli()`, both `Command.run()` and

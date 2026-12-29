@@ -282,11 +282,22 @@ class LclError(Exception, metaclass=ErrorType):
 class LclValidationError(LclError):
     """Report invalid arguments or inconsistent public values.
 
+    :param field_path: Optional qualified field set by the validator after construction.
     :ivar binding_names: Unitless conflicting names in detection order; empty
        when the validation failure does not describe a binding conflict.
     """
 
     default_code = str(GeneralErrorCode.E11_VALIDATION)
+    field_path: str | None = None
+
+    def copy_diagnostic_fields(self, target: LclError) -> None:
+        """Retain a validator's field when a caller adds context.
+
+        :param target: Compatible validation error receiving the diagnostic.
+        :raises LclValidationError: If the target is incompatible.
+        """
+        super().copy_diagnostic_fields(target)
+        cast(Self, target).field_path = self.field_path
 
 
 class LclStateError(LclError):

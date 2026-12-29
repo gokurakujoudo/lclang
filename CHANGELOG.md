@@ -11,6 +11,14 @@
   same override rules as other application commands. Only the built-in
   handlers interpret a valueless `-o FORCE` as a request to parse a marked
   `RESULT` strictly.
+- Invocation logs now use the override positions captured during parsing.
+  A mask on any occurrence protects every value for that name. For manually
+  constructed arguments the audit uses the parsed fields.
+- Logging configuration errors identify the affected field in
+  `LclValidationError.field_path`. Verbose mode retains validated sink
+  settings and borrowed streams.
+- Log metrics distinguish pending, dispatched, filtered and failed records.
+  `peak_pending` includes the record the writer is currently processing.
 
 ### Host inputs and workflow signatures
 

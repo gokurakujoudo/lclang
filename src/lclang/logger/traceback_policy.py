@@ -5,7 +5,8 @@ Defines ``validate_traceback_style``.
 
 from typing import Literal
 
-from lclang.error import LclValidationError, LoggerErrorCode
+from lclang.error import LoggerErrorCode
+from lclang.logger.config_validation import make_setting_error
 
 
 def validate_traceback_style(value: object) -> Literal["compact", "full"]:
@@ -16,15 +17,17 @@ def validate_traceback_style(value: object) -> Literal["compact", "full"]:
     :raises LclValidationError: If value is not text or is not a supported policy.
     """
     if not isinstance(value, str):
-        raise LclValidationError(
-            "logger.traceback_style: expected text",
+        raise make_setting_error(
+            "logger.traceback_style",
+            "expected text",
             code=LoggerErrorCode.E11_LOGGER_TRACEBACK_STYLE_EXPECTED_TEXT,
         )
     if value == "compact":
         return "compact"
     if value == "full":
         return "full"
-    raise LclValidationError(
-        "logger.traceback_style: expected compact or full",
+    raise make_setting_error(
+        "logger.traceback_style",
+        "expected compact or full",
         code=LoggerErrorCode.E11_LOGGER_TRACEBACK_STYLE_EXPECTED_COMPACT_OR_FULL,
     )

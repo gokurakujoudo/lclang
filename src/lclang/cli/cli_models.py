@@ -1,6 +1,7 @@
 """Immutable values shared by the typed CLI framework.
 
-Defines ``ParameterDoc``, ``CliParams``, ``CliResultStatus``, ``CliResult``, ``CliConfig``.
+Defines ``ParameterDoc``, ``ParsedCommonOptions``, ``CliParams``, ``CliResultStatus``,
+``CliResult``, ``CliConfig``.
 """
 
 from __future__ import annotations
@@ -67,6 +68,32 @@ class ParameterDoc:
         object.__setattr__(self, "description", normalize_text(self.description, "description"))
 
 
+@guard_constructor(LclValidationError, CliErrorCode.E31_OPTION_PARSING_NATIVE_FAILURE)
+@dataclass(frozen=True, slots=True)
+class ParsedCommonOptions:
+    """Retain common options and the location of every override in the original tail.
+
+    :param config_path: Optional raw config path.
+    :param overrides: Right-biased raw strings or valueless ``True`` overrides.
+    :param as_of_text: Optional raw compact date.
+    :param dryrun: Parsed dryrun flag.
+    :param help_requested: Whether help appeared at an option boundary.
+    :param verbose: Whether internal diagnostic output was requested.
+    :param masked_names: Immutable normalized override names marked for redaction.
+    :param override_positions: Each name and its value index counted from the end
+        of argv, or ``None`` when the override has no value token.
+    """
+
+    config_path: str | None
+    overrides: dict[str, str | bool]
+    as_of_text: str | None
+    dryrun: bool
+    help_requested: bool
+    verbose: bool
+    masked_names: frozenset[str]
+    override_positions: tuple[tuple[str, int | None], ...]
+
+
 @guard_constructor(LclValidationError, CliErrorCode.E14_CLI_MODEL_CONSTRUCTION_NATIVE_FAILURE)
 @dataclass(frozen=True, slots=True)
 class CliParams:
@@ -82,6 +109,8 @@ class CliParams:
     :param masked_names: Immutable normalized override names to redact.
     :param script_path: Exact Python script token, or the direct-command fallback.
     :param raw_argv: Optional exact full invocation tokens before parsing.
+    :param override_positions: Parser-owned value offsets. Construction by hand or
+        replacement of any field discards these offsets.
     """
 
     executable_path: str
@@ -94,6 +123,9 @@ class CliParams:
     masked_names: frozenset[str] = field(default_factory=frozenset[str], kw_only=True)
     script_path: str = field(default="script.py", kw_only=True)
     raw_argv: Sequence[str] | None = field(default=None, kw_only=True)
+    override_positions: tuple[tuple[str, int | None], ...] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     @guard_failure(LclValidationError, CliErrorCode.E14_CLI_MODEL_CONSTRUCTION_NATIVE_FAILURE)
     def __post_init__(self) -> None:

@@ -78,8 +78,10 @@ class LocalQueueHandler(logging.Handler):
             if not self.closing:
                 snapshot = copy.copy(record)
                 snapshot.lclang_module_name = resolve_caller_module(record)
-                self.queue.put(snapshot)
-                self.counters.add("records_enqueued")
+                # A fast writer must not publish completion before admission.
+                with self.counters.lock:
+                    self.queue.put(snapshot)
+                    self.counters.record_admission()
 
     @guard_failure(LclLoggerError, LoggerErrorCode.E36_LOG_QUEUE_NATIVE_FAILURE)
     def stop(self) -> None:

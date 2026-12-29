@@ -1,6 +1,6 @@
 """Readable non-evaluating CLI audit rendering.
 
-Defines ``redacted_overrides``, ``canonical_argv``, ``normalized_argv``,
+Defines ``redacted_overrides``, ``canonical_argv``, ``match_manual_options``, ``normalized_argv``,
 ``selected_binding``, ``execution_config``, ``execution_banner``, ``emit_execution_start``.
 """
 
@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Sequence
+from dataclasses import replace
 
-from lclang.cli.cli_models import CliParams
-from lclang.cli.option_parser import OVERRIDE_OPTIONS
-from lclang.error import CliErrorCode, LclCliError
+from lclang.cli.cli_models import CliParams, ParsedCommonOptions
+from lclang.cli.option_parser import parse_common_options
+from lclang.error import CliErrorCode, LclCliError, LclCliUsageError
 from lclang.error.operation_guard import guard_failure
 from lclang.error.verbose_diagnostic import internal_render_value
 from lclang.lang.engine.printer import to_source
@@ -19,7 +21,8 @@ from lclang.lang.runtime import Frame
 from lclang.lang.runtime.frame.binding_lookup import find_scoped_binding
 from lclang.logger import Logger
 from lclang.logger.record_formatter import FILE_ONLY_ATTRIBUTE
-from lclang.utils.binding_mask import MASKED_VALUE, split_masked_name
+from lclang.utils.binding_mask import MASKED_VALUE
+from lclang.utils.value_representation import align_repr_fields
 
 # Characters; the existing execution-banner layout fixes 51 for compact centered
 # headings independent of the terminal width.
@@ -39,7 +42,7 @@ def redacted_overrides(params: CliParams, frame: Frame) -> dict[str, str | bool]
     :returns: Fresh override mapping safe for lclang-owned audit logs.
     """
     return {
-        name: MASKED_VALUE if frame.is_masked(name) else value
+        name: MASKED_VALUE if name in params.masked_names or frame.is_masked(name) else value
         for name, value in params.overrides.items()
     }
 
@@ -69,6 +72,37 @@ def canonical_argv(params: CliParams, frame: Frame) -> list[str]:
 
 
 @guard_failure(LclCliError, CliErrorCode.E51_COMMAND_EXECUTION_NATIVE_FAILURE)
+def match_manual_options(
+    params: CliParams, argv: Sequence[str]
+) -> tuple[ParsedCommonOptions | None, frozenset[str]]:
+    """Recover positions only for a one-to-one match with hand-built parameters.
+
+    :param params: Invocation without a parser-owned layout.
+    :param argv: Detached raw argument tokens.
+    :returns: Matching options or ``None``, plus every known mask even on a mismatch.
+    """
+    prefix = (params.executable_path, params.script_path, *params.command)
+    if argv[: len(prefix)] != prefix:
+        return None, params.masked_names
+    try:
+        parsed = parse_common_options(argv[len(prefix) :])
+    except LclCliUsageError:
+        return None, params.masked_names
+    masks = params.masked_names | parsed.masked_names
+    if (
+        parsed.help_requested
+        or parsed.config_path != params.config_file_path
+        or parsed.overrides != params.overrides
+        or len(parsed.override_positions) != len(params.overrides)
+        or parsed.dryrun != params.dryrun
+        or parsed.verbose != params.verbose
+        or parsed.as_of_text not in (None, params.as_of_date.strftime("%Y%m%d"))
+    ):
+        return None, masks
+    return parsed, masks
+
+
+@guard_failure(LclCliError, CliErrorCode.E51_COMMAND_EXECUTION_NATIVE_FAILURE)
 def normalized_argv(params: CliParams, frame: Frame) -> list[str]:
     """Return exact-order argv with masked override values redacted.
 
@@ -78,20 +112,17 @@ def normalized_argv(params: CliParams, frame: Frame) -> list[str]:
     """
     if params.raw_argv is None:
         return canonical_argv(params, frame)
+    positions = params.override_positions
+    masks = params.masked_names
+    if positions is None:
+        parsed, masks = match_manual_options(params, params.raw_argv)
+        if parsed is None:
+            return canonical_argv(replace(params, masked_names=masks), frame)
+        positions = parsed.override_positions
     values = list(params.raw_argv)
-    index = 0
-    while index < len(values):
-        if values[index] not in OVERRIDE_OPTIONS or index + 1 >= len(values):
-            index += 1
-            continue
-        name, _ = split_masked_name(values[index + 1])
-        value_index = index + 2
-        if value_index < len(values) and values[value_index] not in OVERRIDE_OPTIONS:
-            if frame.is_masked(name):
-                values[value_index] = MASKED_VALUE
-            index += 3
-        else:
-            index += 2
+    for name, value_index in positions:
+        if value_index is not None and (name in masks or frame.is_masked(name)):
+            values[value_index] = MASKED_VALUE
     return values
 
 
@@ -123,13 +154,12 @@ def execution_config(frame: Frame, names: tuple[str, ...]) -> str:
     :param names: Sorted candidate audit names.
     :returns: One multi-line execution configuration record.
     """
-    winners = [(name, selected_binding(frame, name)) for name in names]
-    selected = [(name, value) for name, value in winners if value is not None]
-    if not selected:
+    rows = align_repr_fields(
+        (name, value) for name in names if (value := selected_binding(frame, name)) is not None
+    )
+    if not rows:
         return "execution config:"
-    width = max(len(name) for name, _ in selected)
-    rows = [f"    {name.ljust(width)}: {value}" for name, value in selected]
-    return "execution config:\n" + "\n".join(rows)
+    return "execution config:\n    " + "\n    ".join(rows)
 
 
 @guard_failure(LclCliError, CliErrorCode.E51_COMMAND_EXECUTION_NATIVE_FAILURE)

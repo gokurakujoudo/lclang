@@ -11,7 +11,10 @@ from dataclasses import dataclass
 from lclang.error import LclLoggerError, LoggerErrorCode
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_constructor, guard_failure
-from lclang.logger.config_validation import boolean, fields
+from lclang.logger.config_validation import boolean, fields, make_setting_error
+
+# Unitless public rotation keys accepted by both file declarations and CLI overrides.
+ROTATION_FIELDS = {"mode", "max_bytes", "interval", "align"}
 
 # Seconds per accepted interval unit; SI seconds and conventional UTC days avoid DST ambiguity.
 INTERVAL_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
@@ -44,22 +47,25 @@ def rotation_config(value: object, path: str, *, partial: bool = False) -> Rotat
     :returns: Validated policy.
     :raises LclValidationError: If mode, interval, alignment, or size is invalid.
     """
-    data = fields(value, {"mode", "max_bytes", "interval", "align"}, path)
+    data = fields(value, ROTATION_FIELDS, path)
     mode = data.get("mode", "none")
     if mode not in ("none", "size", "time", "size_or_time"):
-        raise LclValidationError(
-            f"{path}.mode: invalid rotation mode",
+        raise make_setting_error(
+            f"{path}.mode",
+            "invalid rotation mode",
             code=LoggerErrorCode.E32_INVALID_ROTATION_MODE,
         )
     maximum = data.get("max_bytes", 0)
     if type(maximum) is not int or maximum < 0:
-        raise LclValidationError(
-            f"{path}.max_bytes: expected nonnegative integer bytes",
+        raise make_setting_error(
+            f"{path}.max_bytes",
+            "expected nonnegative integer bytes",
             code=LoggerErrorCode.E32_MAX_BYTES_MUST_BE_NONNEGATIVE_INTEGER,
         )
     if not partial and mode in ("size", "size_or_time") and maximum == 0:
-        raise LclValidationError(
-            f"{path}.max_bytes: size rotation requires positive bytes",
+        raise make_setting_error(
+            f"{path}.max_bytes",
+            "size rotation requires positive bytes",
             code=LoggerErrorCode.E32_SIZE_ROTATION_REQUIRES_POSITIVE_MAX_BYTES,
         )
     interval = data.get("interval")
@@ -68,20 +74,23 @@ def rotation_config(value: object, path: str, *, partial: bool = False) -> Rotat
         if not isinstance(interval, str) or not (
             match := re.fullmatch(r"([1-9]\d*)([smhd])", interval)
         ):
-            raise LclValidationError(
-                f"{path}.interval: expected positive integer s/m/h/d",
+            raise make_setting_error(
+                f"{path}.interval",
+                "expected positive integer s/m/h/d",
                 code=LoggerErrorCode.E32_INVALID_ROTATION_INTERVAL,
             )
         seconds = int(match[1]) * INTERVAL_SECONDS[match[2]]
     if not partial and mode in ("time", "size_or_time") and not seconds:
-        raise LclValidationError(
-            f"{path}.interval: time rotation requires an interval",
+        raise make_setting_error(
+            f"{path}.interval",
+            "time rotation requires an interval",
             code=LoggerErrorCode.E32_TIME_ROTATION_REQUIRES_INTERVAL,
         )
     align = boolean(data.get("align", False), f"{path}.align")
     if align and interval not in ("1h", "1d") and not (partial and interval is None):
-        raise LclValidationError(
-            f"{path}.align: aligned intervals must be 1h or 1d UTC",
+        raise make_setting_error(
+            f"{path}.align",
+            "aligned intervals must be 1h or 1d UTC",
             code=LoggerErrorCode.E32_ALIGNED_ROTATION_REQUIRES_ONE_HOUR_OR_DAY_UTC,
         )
     return RotationConfig(str(mode), maximum, seconds, align)
