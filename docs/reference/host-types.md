@@ -141,6 +141,16 @@ This also works when you extend a snapshot that contains the annotation.
 An explicit declaration such as `define_class("BDCalendar")` takes precedence
 even when you supply no members.
 
+Register a base class and its subclasses with `define_class` in any order.
+For example, if `Fund` inherits from `Account`, a parameter annotated
+`Account` accepts a `Fund`. The reader records Python's inheritance order
+when you register the class. It includes indirect bases and multiple
+inheritance. Replacing a member leaves these relationships intact.
+Declaring a class by name alone supplies no evidence of inheritance.
+The analyzer uses the frozen declarations even if Python has since
+collected the classes. The version 1 JSON catalog still lists members
+without exporting the inheritance graph.
+
 An unrelated Python class called `BDCalendar` gets the type identifier
 `host.BDCalendar`. Register that class with `define_class` to describe its
 members. Use its qualified identifier in manual descriptors and in
@@ -193,6 +203,17 @@ The type reader recognizes unions, generic containers, `Literal` scalars,
 A variable-length `tuple[str, ...]` has two arguments, `str` and the named
 marker `Ellipsis`. A Python `Awaitable[T]` result exposes `T`. The reader
 unwraps nested awaitables in each alternative of a result union.
+
+Python `type` aliases work wherever you can supply an annotation.
+For example, `type Count = int` and `type Batch[T] = list[T]` make
+`Batch[Count]` equivalent to `list[int]` for argument checks, result
+types and JSON export. Registration reads the alias target, so the same
+trust requirement applies. A missing target, a recursive reference or an
+unsupported parameter list leaves that part of the type unknown and
+produces the annotation warning described below. For example, diagnostics
+show `type Tree = int | list[Tree]` as `int | list[Tree]`. The inner
+`Tree` marks the point where expansion stopped. The reader limits
+expansion to keep deeply nested aliases from exhausting the stack.
 
 For a callable without an inspectable signature, supply one directly.
 Explicit signatures bypass callable inspection. A manually supplied

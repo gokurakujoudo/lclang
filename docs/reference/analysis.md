@@ -286,6 +286,13 @@ Each overload keeps its first parameter's name, calling convention and
 optional status. If the parameter has no annotation, the analyzer expects
 an instance of the class.
 
+If you [register both Python classes](host-types.md#read-trusted-python-annotations),
+a subclass instance can stand in for a base instance. A subclass also
+satisfies a `type[Base]` parameter when you pass the class itself. An
+overload for the exact type wins over one for a base. The checker does
+not infer inheritance from matching member names or translate type
+arguments between different generic classes.
+
 The receiver also supplies the type arguments of a generic class.
 If `box` has type `Box[int]` and `Box[T].twice` takes a second value of
 type `T`, both `box.twice("text")` and `Box.twice(box, "text")` report

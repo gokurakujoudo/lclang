@@ -103,7 +103,9 @@ class FunctionSolver:
         """
         if isinstance(node, LclParameter):
             default = self.trial.read(node.default) if node.default is not None else UNKNOWN
-            argument = self.constraints.evidence[id(node)].infer_parameter(default)
+            argument = self.constraints.evidence[id(node)].infer_parameter(
+                default, self.trial.declarations
+            )
             self.inputs[id(node)] = argument
             return get_local_type(node, argument)
         if isinstance(node, LclFunction):
