@@ -224,6 +224,123 @@ declaring a method `__and__(self, other: Self) -> Self` on a dependency
 type allows `prices & positions` when both operands have that type.
 An incompatible right operand produces `LCL153191`.
 
+## Combine task dependencies
+
+Suppose a report needs prices and positions. For each task, you can
+require one state or choose from several acceptable states. An overload
+describes the result for one possible argument type. Here
+`require(TaskState.SUCCESS)` produces one dependency, while
+`require(StateGroup.SUCCESS)` produces a list of alternatives.
+The two `SUCCESS` members belong to [different enums](host-types.md#publish-an-enum-value).
+
+<!-- lclang-doc-exec -->
+```python
+import asyncio
+from enum import StrEnum
+from typing import Self, overload
+
+from lclang.lang import define_frame, define_module
+from lclang.lang.analysis import analyze_expression
+from lclang.lang.types import TypeDescriptor, TypeEnvironment
+
+
+class TaskState(StrEnum):
+    SUCCESS = "Success"
+    CACHED = "Cached"
+
+
+class StateGroup(StrEnum):
+    SUCCESS = "SuccessGroup"
+
+
+class Dependency:
+    def __init__(self, checks: tuple[str, ...]):
+        self.checks = checks
+
+    @overload
+    def require(self, state: TaskState) -> Self: ...
+    @overload
+    def require(self, state: StateGroup) -> list[Self]: ...
+    def require(self, state: TaskState | StateGroup) -> Self | list[Self]:
+        if state is StateGroup.SUCCESS:
+            return [self.require(TaskState.SUCCESS), self.require(TaskState.CACHED)]
+        return type(self)(tuple(f"{name}:{state.value}" for name in self.checks))
+
+    def __and__(self, other: Self) -> Self:
+        return type(self)(self.checks + other.checks)
+
+
+types = TypeEnvironment()
+types.define_enum("TaskState", TaskState)
+types.define_enum("StateGroup", StateGroup)
+types.define_class(Dependency)
+types.define_variable("Dependency", type[Dependency])
+types.define_variable("prices", Dependency)
+types.define_variable("positions", Dependency)
+catalog = types.freeze()
+
+single = "prices.require(TaskState.SUCCESS)"
+choices = "prices.require(StateGroup.SUCCESS)"
+both = f"{single} & positions.require(TaskState.SUCCESS)"
+dependency = TypeDescriptor("instance", name="Dependency")
+alternatives = TypeDescriptor("generic", name="list", args=[dependency])
+for source, index, expected in [(single, 0, dependency), (choices, 1, alternatives)]:
+    result = analyze_expression(source, environment=catalog)
+    assert not result.diagnostics
+    assert result.expression_types[0].type == expected
+    cursor = result.documents[0].syntax.source.get_position_at(source.index("SUCCESS"))
+    signature = result.get_signature_at(cursor)
+    assert signature and signature.active_signature == index
+    assert [p.name for p in signature.signatures[index].parameters] == ["state"]
+
+combined = analyze_expression(both, environment=catalog)
+assert not combined.diagnostics and combined.expression_types[0].type == dependency
+issue, = analyze_expression("prices & 123", environment=catalog).diagnostics
+assert issue.code == "LCL153191"
+
+
+async def main() -> None:
+    expressions = {
+        "one": single,
+        "explicit": "Dependency.require(prices, TaskState.SUCCESS)",
+        "options": choices,
+        "report": both,
+    }
+    module = define_module("report", expressions)
+    preset = {
+        "TaskState": TaskState,
+        "StateGroup": StateGroup,
+        "Dependency": Dependency,
+        "prices": Dependency(("prices",)),
+        "positions": Dependency(("positions",)),
+    }
+    async with define_frame(module, preset=preset) as frame:
+        one = await frame.get("one")
+        explicit = await frame.get("explicit")
+        assert one.checks == explicit.checks == ("prices:Success",)
+        options = await frame.get("options")
+        assert [item.checks for item in options] == [("prices:Success",), ("prices:Cached",)]
+        report = await frame.get("report")
+        assert report.checks == ("prices:Success", "positions:Success")
+
+
+asyncio.run(main())
+```
+
+The analyzer uses the enum type to select the overload. At `SUCCESS`,
+signature help selects the first overload (index 0) for `TaskState`
+and the second (index 1) for `StateGroup`. Both show only `state`
+because the expression already supplies `prices`.
+`Self` means the type of the receiving instance, so `&` accepts two
+dependencies and returns a dependency. The integer in `prices & 123`
+doesn't meet that requirement.
+
+The Frame calls the Python implementation. Access through `prices`
+supplies the instance automatically. Access through `Dependency` takes
+`prices` as its first argument. Both calls produce the same price check.
+The group allows a cached price, while the report requires both tasks
+to finish with `TaskState.SUCCESS`.
+
 ## Complete an unfinished call
 
 Use the position immediately after the dot to request enum members.
