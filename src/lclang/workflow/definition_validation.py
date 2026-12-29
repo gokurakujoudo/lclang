@@ -16,7 +16,7 @@ from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_failure
 from lclang.lang.common.binding_names import validate_qualified_name
 from lclang.workflow.execution_context import FailureCoveringContextTask, TaskContext
-from lclang.workflow.mappings.record_mapping import mapping_annotation
+from lclang.workflow.mappings.record_mapping import mapping_annotation, record_type
 from lclang.workflow.status_manager import ExecutionStatusManager
 from lclang.workflow.task_id import TaskID
 from lclang.workflow.task_variable import TaskVar
@@ -79,19 +79,32 @@ def validate_callable(value: object, *, coroutine: bool) -> None:
             "workflow action must be async", code=WorkflowErrorCode.E11_ASYNC_ACTION_TYPE
         )
     try:
-        parameters = tuple(inspect.signature(value).parameters.values())
+        signature = inspect.signature(value)
     except (TypeError, ValueError) as error:
         raise LclValidationError(
             "workflow callback signature cannot be inspected",
             code=WorkflowErrorCode.E11_SIGNATURE_UNAVAILABLE,
         ) from error
-    if [item.name for item in parameters] != ["context", "args", "status_mgr"] or any(
-        item.default is not inspect.Parameter.empty for item in parameters
-    ):
-        raise LclValidationError(
-            "workflow callable must accept exactly context, args, status_mgr",
-            code=WorkflowErrorCode.E11_WORKFLOW_CALLABLE_MUST_ACCEPT_EXACTLY_CONTEXT_ARGS_STATUS_MGR,
-        )
+    parameters = signature.parameters.values()
+    if list(signature.parameters) != ["context", "args", "status_mgr"]:
+        reason = "expected exactly context, args, status_mgr"
+    elif any(item.default is not inspect.Parameter.empty for item in parameters):
+        reason = "expected exactly three required parameters without defaults"
+    elif any(item.kind in (item.VAR_POSITIONAL, item.VAR_KEYWORD) for item in parameters):
+        reason = "variadic parameters are not supported"
+    else:
+        try:
+            signature.bind(None, None, None)
+        except TypeError as error:
+            raise LclValidationError(
+                "workflow callable must accept three positional arguments",
+                code=WorkflowErrorCode.E11_WORKFLOW_CALLABLE_MUST_ACCEPT_EXACTLY_CONTEXT_ARGS_STATUS_MGR,
+            ) from error
+        return
+    raise LclValidationError(
+        f"invalid workflow callable signature: {reason}",
+        code=WorkflowErrorCode.E11_WORKFLOW_CALLABLE_MUST_ACCEPT_EXACTLY_CONTEXT_ARGS_STATUS_MGR,
+    )
 
 
 @guard_failure(LclValidationError, WorkflowErrorCode.E11_WORKFLOW_FACTORY_NATIVE_FAILURE)
@@ -112,10 +125,11 @@ def validate_annotations(
     """
     if isinstance(value, FailureCoveringContextTask):
         target = cast(FailureCoveringContextTask[object, object], value).acquire
+        validate_callable(target, coroutine=True)
+    elif inspect.isfunction(value) or inspect.ismethod(value):
+        target = value
     else:
-        target = (
-            value if inspect.isfunction(value) else getattr(value, "__call__")  # noqa: B004, B009
-        )
+        target = getattr(value, "__call__")  # noqa: B004, B009
     try:
         hints = get_type_hints(target)
     except Exception as error:
@@ -132,16 +146,24 @@ def validate_annotations(
             "workflow callable annotations do not match its mappings",
             code=WorkflowErrorCode.E11_WORKFLOW_CALLABLE_ANNOTATIONS_DO_NOT_MATCH_ITS_MAPPINGS,
         )
+    result_type = hints.get("return")
     if isinstance(outputs_mapping, TaskVar):
-        result_type = hints.get("return")
+        expected = outputs_mapping.value_type
         if context and get_origin(result_type) in {
             AsyncIterator,
             AsyncGenerator,
             AbstractAsyncContextManager,
         }:
             result_type = get_args(result_type)[0]
-        if result_type != outputs_mapping.value_type:
-            raise LclValidationError(
-                "workflow output annotations do not match its mapping",
-                code=WorkflowErrorCode.E11_WORKFLOW_OUTPUT_ANNOTATIONS_DO_NOT_MATCH_ITS_MAPPING,
-            )
+    elif context:
+        return
+    else:
+        result_type = record_type(result_type)
+        if outputs_mapping is None:
+            return
+        expected = type(outputs_mapping)
+    if result_type != expected:
+        raise LclValidationError(
+            "workflow output annotations do not match its mapping",
+            code=WorkflowErrorCode.E11_WORKFLOW_OUTPUT_ANNOTATIONS_DO_NOT_MATCH_ITS_MAPPING,
+        )

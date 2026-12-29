@@ -12,6 +12,21 @@
   handlers interpret a valueless `-o FORCE` as a request to parse a marked
   `RESULT` strictly.
 
+### Host inputs and workflow signatures
+
+- A failed or cancelled source read releases its slot even if the last
+  caller has already left. A retry starts a new read.
+- Use `proxy["get"]` or `proxy["path"]` to read a configuration field that
+  shares a name with a Python member. Dot access keeps its usual meaning.
+- `define_module` copies definitions from any mapping, including a read-only
+  view. `json_decode` rejects non-finite numbers even when a later field
+  overwrites the same key.
+- Workflow definitions accept annotated bound methods and reject callbacks
+  that cannot take three positional arguments. Actions must declare a
+  dataclass result even without an output mapping. If you previously relied
+  on a runtime error for a scalar result, wrap the result in a dataclass
+  and update the return annotation before constructing the task.
+
 ### Configuration editing
 
 - Python host functions now supply signature help from their docstrings.

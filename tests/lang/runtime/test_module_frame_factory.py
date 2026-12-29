@@ -1,12 +1,14 @@
 """Behavioural tests mirroring :mod:`lclang.lang.runtime.module_frame_factory`."""
 
-from types import SimpleNamespace
+from collections.abc import Iterator, Mapping
+from types import MappingProxyType, SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
 from lclang.error import LclSyntaxError, LclValidationError
 from lclang.lang import (
+    FRAME_PROXY,
     LCL_BUILTINS,
     LCL_IMPORTS,
     LCL_ROOT,
@@ -18,6 +20,85 @@ from lclang.lang import (
     define_module,
     to_source,
 )
+
+
+class DefinitionSource(Mapping[str, str]):
+    """Record each visit to the original definitions and optionally fail on a read."""
+
+    def __init__(self, values: dict[str, str], failure: Exception | None = None) -> None:
+        """Keep the caller's mapping live to expose repeated reads and later edits."""
+        self.values_by_name = values
+        self.failure = failure
+        self.visits: list[str] = []
+
+    def __iter__(self) -> Iterator[str]:
+        """Record every traversal of the source keys."""
+        self.visits.append("iterate")
+        return iter(self.values_by_name)
+
+    def __getitem__(self, key: str) -> str:
+        """Record each read before returning a value or raising the configured error."""
+        self.visits.append(key)
+        if self.failure is not None:
+            raise self.failure
+        return self.values_by_name[key]
+
+    def __len__(self) -> int:
+        """Return the current source size."""
+        return len(self.values_by_name)
+
+
+@pytest.mark.asyncio
+async def test_define_module_snapshots_mapping_once_in_source_order() -> None:
+    """A read-only view, custom mapping and dictionary produce detached bindings."""
+    original = {"z!": "20", "a": "z + 1"}
+    source = DefinitionSource(original)
+    modules = [
+        define_module("app", original),
+        define_module("app", MappingProxyType(original)),
+        define_module("app", source),
+    ]
+    original.clear()
+    for module in modules:
+        assert list(module.definitions) == ["z", "a"]
+        assert module.masked_names == {"z"}
+        async with define_frame(module) as frame:
+            assert await frame.get("a") == 21
+    assert source.visits == ["iterate", "z!", "a"]
+
+
+def test_define_module_preserves_mapping_read_failure() -> None:
+    """The construction error identifies the source operation and its native cause."""
+    failure = OSError("reading definition")
+    with pytest.raises(LclValidationError) as caught:
+        define_module("app", DefinitionSource({"a": "1"}, failure))
+    assert caught.value.code == "LCL844890" and caught.value.__cause__ is failure
+    assert "lclang operation define_module" in caught.value.__notes__
+
+
+def test_define_module_accepts_declarations_without_widening_frame_presets() -> None:
+    """Proxy markers remain valid definitions and presets still require dictionaries."""
+    module = define_module("app", MappingProxyType({"q": FRAME_PROXY, "q.a": "1"}))
+    assert list(module.definitions) == ["q", "q.a"]
+    with pytest.raises(LclValidationError) as invalid:
+        define_frame(module, preset=MappingProxyType({"v": 1}))  # type: ignore[arg-type]
+    assert invalid.value.code == "LCL844121"
+
+
+@pytest.mark.parametrize(
+    ("source", "code"),
+    [
+        ([], "LCL844121"),
+        (MappingProxyType({1: "1"}), "LCL844111"),
+        (MappingProxyType({"x": 1}), "LCL844111"),
+        (MappingProxyType({"x": "1", "x!": "2"}), "LCL851231"),
+    ],
+)
+def test_define_module_validates_snapshot_keys_values_and_masks(source: object, code: str) -> None:
+    """Snapshot validation keeps the existing input and mask conflict codes."""
+    with pytest.raises(LclValidationError) as caught:
+        define_module("app", source)  # type: ignore[arg-type]
+    assert caught.value.code == code
 
 
 @pytest.mark.asyncio

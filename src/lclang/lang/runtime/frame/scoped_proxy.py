@@ -72,12 +72,12 @@ class FrameProxy(ScopedProxyValue):
         if owner is None:
             raise LclAttributeError(full, code=RuntimeErrorCode.E61_FULL)
         if kind == "proxy":
-            return FrameProxy(self.frame, (*self.path, name))
+            return FrameProxy(self.frame, (*self.path, name), self.trace)
         return self.frame.get_resolved(full, None)
 
     @guard_failure(LclEvaluationError, RuntimeErrorCode.E61_FRAME_PROXY_NATIVE_FAILURE)
     def __getitem__(self, name: str) -> Any:
-        """Return the same child selected by attribute access.
+        """Select a configured child even when its name matches a proxy attribute.
 
         :param name: Direct child identifier.
         :returns: Nested proxy or coroutine resolving a real leaf.
@@ -89,7 +89,8 @@ class FrameProxy(ScopedProxyValue):
                 "FrameProxy index must be text",
                 code=RuntimeErrorCode.E61_FRAMEPROXY_INDEX_MUST_BE_TEXT,
             )
-        return getattr(self, name)
+        # Bypass Python member lookup so names like "get" resolve as bindings.
+        return self.__getattr__(name)
 
     @guard_async_failure(LclEvaluationError, RuntimeErrorCode.E61_FRAME_PROXY_NATIVE_FAILURE)
     async def get(self, name: str, default: object = None) -> object:

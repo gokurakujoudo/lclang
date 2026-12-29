@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 from lclang.config.config_document import ConfigDefinition, ConfigImport, ConfigUsing
@@ -122,13 +123,26 @@ class ConfigLoader:
                 code=ConfigurationErrorCode.E23_CONFIG_LOADER_CANNOT_CROSS_EVENT_LOOPS,
             )
 
+    def discard_failed_source(self, path: Path, task: asyncio.Future[LoadedConfigSource]) -> None:
+        """Observe an owner's outcome and release only its own failed cache entry.
+
+        :param path: Canonical path reserved by this owner.
+        :param task: Owner checked by its completion callback or an earlier retry.
+        """
+        if (
+            task.done()
+            and (task.cancelled() or task.exception() is not None)
+            and self.tasks.get(path) is task
+        ):
+            del self.tasks[path]
+
     @guard_async_failure(LclConfigError, ConfigurationErrorCode.E23_CONFIG_LOADING_NATIVE_FAILURE)
     async def source_for(
         self,
         path: Path,
         importer: ResolvedConfigSource | None,
     ) -> LoadedConfigSource:
-        """Return one shielded single-flight resolved and parsed source.
+        """Share a source read and parse without forwarding caller cancellation.
 
         :param path: Canonical requested source path.
         :param importer: Source containing the using declaration, if any.
@@ -137,27 +151,27 @@ class ConfigLoader:
         :raises LclConfigUsingError: If the resolver fails.
 
         .. note::
-           Shielding isolates a waiter cancellation from the shared owner task.
+           A request can run before the event loop dispatches a completed owner's callback.
+           Check that path on reuse and reclaim other failed slots only at capacity.
         """
+        if path in self.tasks:
+            self.discard_failed_source(path, self.tasks[path])
         task = self.tasks.get(path)
         if task is None:
+            if len(self.tasks) >= self.limits.max_sources:
+                for key, owner in tuple(self.tasks.items()):
+                    self.discard_failed_source(key, owner)
             if len(self.tasks) >= self.limits.max_sources:
                 raise LclConfigLimitError(
                     "config source limit exceeded",
                     code=ConfigurationErrorCode.E23_CONFIG_SOURCE_LIMIT_EXCEEDED,
                 )
-            task = asyncio.create_task(self.resolve_and_parse(path, importer))
+            task = asyncio.create_task(self.resolve_and_parse(path, importer), eager_start=False)
             self.tasks[path] = task
-        try:
-            return await asyncio.shield(task)
-        except asyncio.CancelledError:
-            if task.cancelled() and self.tasks.get(path) is task:
-                self.tasks.pop(path, None)
-            raise
-        except Exception:
-            if self.tasks.get(path) is task:
-                self.tasks.pop(path, None)
-            raise
+            task.add_done_callback(partial(self.discard_failed_source, path))
+        if not task.done():
+            await asyncio.wait((task,))
+        return task.result()
 
     @guard_async_failure(LclConfigError, ConfigurationErrorCode.E23_CONFIG_LOADING_NATIVE_FAILURE)
     async def resolve_and_parse(

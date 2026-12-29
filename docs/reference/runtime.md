@@ -41,11 +41,17 @@ declaration order, for example `LclRecord(a=1, b=2)`.
 
 ## Preferred definitions and canonical hierarchy
 
-`define_module(name, exprs)` parses a string-keyed dictionary into an immutable
-`Module`. Values are expression strings or the singleton declaration markers
-`FRAME_PROXY`, `NEED_OVERRIDE`, and `RUNTIME_OVERRIDE`.
+`define_module(name, exprs)` accepts a string-keyed `Mapping`, including
+`dict` and `MappingProxyType`. Values are expression strings or the declaration
+markers `FRAME_PROXY`, `NEED_OVERRIDE`, and `RUNTIME_OVERRIDE`. The function
+copies the entries in iteration order before validating names, checking mask
+conflicts and parsing expressions. Later edits to the mapping cannot change
+the resulting `Module`. If reading a custom mapping raises a native exception,
+the validation error retains it in `__cause__`.
+
 `define_frame(module=None, base=LCL_RUNTIME, preset=None)`
-creates a fresh user Frame. Lookup proceeds from the nearest layer through:
+creates a fresh user Frame. Supply a dictionary for `preset` when you need
+host bindings. Lookup proceeds from the nearest layer through:
 
 `user module -> LCL_IMPORTS -> LCL_RUNTIME -> LCL_BUILTINS -> LCL_ROOT`.
 
@@ -70,16 +76,22 @@ Frame; they create no nested Frames or separate caches. `FRAME_PROXY` may be
 used as an optional complete binding value to document a prefix explicitly.
 Real ancestor/descendant binding pairs are rejected eagerly.
 
-Python may use `await frame.get("service.database.port")`, or obtain the root
-proxy and use `await service.database.port`. String indexing is identical, so
-`await service["database"].port` in Python and `service["database"].port` in LCL
-retain the same lookup, tracing, caching, and errors. A non-string proxy index
-raises `LclValidationError`; a missing attribute or index raises the same
-`LclAttributeError`. References remain fully qualified: `service.total` and
-`total` are separate.
+In Python, use `await frame.get("service.database.port")` or get the
+`service` proxy and use `await service["database"]["port"]`. Each prefix
+returns another proxy immediately. Await the final field to read its value.
+LCL resolves the same field with `service["database"]["port"]` and records
+the fully qualified name when tracing dependencies.
 
-`await proxy.get(name, default=None)` performs direct-child lookup and returns
-the default only when that child is absent. `await proxy.field_names()` returns
+String indexes always select configuration fields. If your configuration
+defines `service.path` and `service.get`, Python reads their values with
+`await service["path"]` and `await service["get"]`. The Python attributes
+`service.path` and `service.get` still give you the proxy path and its
+lookup method. A missing field raises `LclAttributeError` on indexing, and
+a non-string index raises `LclValidationError`.
+
+`await proxy.get(name, default=None)` returns the default only when the
+child is absent. A field that evaluates to `None` returns `None`, and a
+field that fails to evaluate still raises its error. `await proxy.field_names()` returns
 the sorted, unique immediate effective child identifiers across the Frame
 hierarchy, including inferred prefixes but excluding the proxy marker.
 `await proxy.as_record(DataclassType)` resolves present initializer fields in

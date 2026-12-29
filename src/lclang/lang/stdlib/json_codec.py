@@ -1,6 +1,6 @@
 """Reviewed strict standard JSON value encoding and decoding.
 
-Defines ``json_encode``, ``json_decode``, ``validate_json_value``.
+Defines ``json_encode``, ``json_decode``, ``require_finite_float`` and ``validate_json_value``.
 """
 
 from __future__ import annotations
@@ -48,7 +48,8 @@ def json_decode(value: str) -> object:
     :raises LclValidationError: If *value* is not valid standard JSON.
 
     .. note::
-       No object hooks, custom classes, or dynamic imports participate.
+       The decoder checks each floating-point token before a later field
+       with the same name can replace it.
     """
     if not isinstance(value, str):
         raise LclValidationError(
@@ -56,29 +57,42 @@ def json_decode(value: str) -> object:
             code=StandardLibraryErrorCode.E21_JSON_DECODE_INPUT_MUST_BE_A_STRING,
         )
     try:
-        result: object = json.loads(value)
+        result: object = json.loads(
+            value, parse_float=require_finite_float, parse_constant=require_finite_float
+        )
     except json.JSONDecodeError as error:
         raise wrap_failure(
             error, LclValidationError, StandardLibraryErrorCode.E21_JSON_SYNTAX
         ) from error
-    validate_json_value(result, set())
     return result
+
+
+def require_finite_float(value: str | float) -> float:
+    """Check one JSON numeric token or a float supplied to the encoder.
+
+    :param value: Token from the decoder or a Python float.
+    :returns: Finite floating-point value.
+    :raises LclValidationError: If the value is NaN or infinite after conversion.
+    """
+    number = value if isinstance(value, float) else float(value)
+    if not math.isfinite(number):
+        raise LclValidationError(
+            "JSON numbers must be finite", code=StandardLibraryErrorCode.E21_JSON_NONFINITE
+        )
+    return number
 
 
 def validate_json_value(value: object, active: set[int]) -> None:
     """Validate finite JSON values and detect cycles on the active container path.
 
-    :param value: Scalar or nested container inspected before encoding or after decoding.
+    :param value: Scalar or nested container inspected before encoding.
     :param active: Identities of containers on the current traversal path.
     :raises LclValidationError: If a number, key, value type, or container cycle is invalid.
     """
     if value is None or isinstance(value, (str, int)):
         return
     if isinstance(value, float):
-        if not math.isfinite(value):
-            raise LclValidationError(
-                "JSON numbers must be finite", code=StandardLibraryErrorCode.E21_JSON_NONFINITE
-            )
+        require_finite_float(value)
         return
     if not isinstance(value, (dict, list, tuple)):
         raise LclValidationError(
