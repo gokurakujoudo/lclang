@@ -1,7 +1,7 @@
 """Bounded repairs for unfinished expression streams.
 
-Defines ``recover_expression``, ``prepare_repairs``, ``make_placeholder``,
-``recover_lexical_regions`` and ``recover_atoms``.
+Defines ``recover_expression``, ``recover_lexical_regions``,
+``skip_detached_member`` and ``recover_atoms``.
 """
 
 from dataclasses import replace
@@ -9,157 +9,23 @@ from dataclasses import replace
 from lclang.error import LclError, LclSyntaxError
 from lclang.lang.ast import LclAstNode
 from lclang.lang.common.source_location import SourceSpan, merge_source_spans
-from lclang.lang.engine.lexer.token import CLOSERS, Token, TokenKind
+from lclang.lang.engine.lexer.token import Token, TokenKind
 from lclang.lang.engine.lexer.token_scanner import RECOVERY_LIMIT
 from lclang.lang.engine.parser.pratt_parser import parse_tokens
 from lclang.lang.engine.parser.syntax_node import SyntaxNode, project_expression
-
-# Unitless token spellings identify gaps that can accept a temporary name.
-# The ordinary parser still decides whether the proposed expression is valid.
-_NEEDS_OPERAND = frozenset(
-    TokenKind(symbol)
-    for symbol in (
-        "+",
-        "-",
-        "*",
-        "**",
-        "/",
-        "//",
-        "%",
-        "@",
-        "<<",
-        ">>",
-        "&",
-        "|",
-        "^",
-        "~",
-        "<",
-        "<=",
-        ">",
-        ">=",
-        "==",
-        "!=",
-        "=",
-        "??",
-        "->",
-        "and",
-        "or",
-        "not",
-        "in",
-        "is",
-        "if",
-        "else",
-        ":",
-    )
-)
+from lclang.lang.engine.parser.token_repairs import MEMBER_ACCESS, NEEDS_OPERAND, prepare_repairs
 
 
-def make_placeholder(
-    boundary: SourceSpan, kind: str, expected: str, repairs: dict[int, SyntaxNode]
-) -> Token:
-    """Create a zero-width parser token and record how to remove it from the result.
+def skip_detached_member(stream: tuple[Token, ...], start: int) -> int:
+    """Avoid binding a member as a free variable after a broken access.
 
-    :param boundary: First actual token after the missing input.
-    :param kind: Editor category describing the gap.
-    :param expected: Missing spelling or syntactic category.
-    :param repairs: Output table keyed by distinct virtual position identities.
-    :returns: Temporary token used only by the ordinary parser.
+    :param stream: Tokens with a final EOF sentinel.
+    :param start: Index after a dot, possibly across a rejected lexical region.
+    :returns: Next usable index after any intervening operators and member name.
     """
-    point = replace(boundary.start)
-    span = SourceSpan(boundary.origin, point, point, snapshot=boundary.snapshot)
-    repairs[id(point)] = SyntaxNode(kind, span, expected=(expected,))
-    if kind == "missing_delimiter":
-        return Token(TokenKind(expected), expected, span)
-    return Token(TokenKind.IDENTIFIER, "missing", span)
-
-
-def prepare_repairs(
-    stream: tuple[Token, ...], repairs: dict[int, SyntaxNode]
-) -> tuple[list[Token], bool]:
-    """Offer one bounded sequence of missing operands, members and closing tokens.
-
-    :param stream: Original significant tokens ending at an EOF sentinel.
-    :param repairs: Destination for virtual positions and editor markers.
-    :returns: Temporary tokens and whether a call has empty argument slots.
-        An empty token list signals that the recovery budget was exceeded.
-    """
-    tokens: list[Token] = []
-    closers: list[TokenKind] = []
-    named: set[int] = set()
-    calls: set[int] = set()
-    has_gaps = False
-    for token in stream:
-        kind = token.kind
-        previous = tokens[-1].kind if tokens else None
-        if kind in (
-            *CLOSERS.values(),
-            TokenKind.EOF,
-            TokenKind.COMMA,
-            TokenKind.KW_FOR,
-            TokenKind.KW_IF,
-        ):
-            if previous in (TokenKind.DOT, TokenKind.QUESTION_DOT):
-                tokens.append(
-                    make_placeholder(token.span, "incomplete_member_access", "identifier", repairs)
-                )
-            elif (
-                kind is TokenKind.COMMA
-                and previous in (TokenKind.LPAREN, TokenKind.COMMA)
-                and len(closers) in calls
-                and len(closers) not in named
-            ):
-                has_gaps = True
-                tokens.append(
-                    make_placeholder(token.span, "missing_expression", "expression", repairs)
-                )
-            elif previous in _NEEDS_OPERAND or (
-                kind is TokenKind.EOF
-                and (
-                    previous in CLOSERS
-                    or previous is None
-                    # After a keyword a positional placeholder would invalidate
-                    # the call. Close the trailing comma and retain the callee.
-                    or previous is TokenKind.COMMA
-                    and len(closers) not in named
-                )
-            ):
-                tokens.append(
-                    make_placeholder(token.span, "missing_expression", "expression", repairs)
-                )
-        if kind in CLOSERS:
-            closers.append(CLOSERS[kind])
-            if kind is TokenKind.LPAREN and previous in (
-                TokenKind.IDENTIFIER,
-                TokenKind.RPAREN,
-                TokenKind.RBRACKET,
-                TokenKind.RBRACE,
-            ):
-                calls.add(len(closers))
-        elif (
-            (
-                kind is TokenKind.EQUAL
-                or kind is TokenKind.DOUBLE_STAR
-                and previous in (TokenKind.LPAREN, TokenKind.COMMA)
-            )
-            and closers
-            and closers[-1] is TokenKind.RPAREN
-        ):
-            named.add(len(closers))
-        elif kind in CLOSERS.values() and closers:
-            named.discard(len(closers))
-            calls.discard(len(closers))
-            expected = closers.pop()
-            if expected != kind:
-                token = make_placeholder(token.span, "missing_delimiter", expected.value, repairs)
-        if len(repairs) + len(closers) > RECOVERY_LIMIT:
-            return [], False
-        if kind is TokenKind.EOF:
-            for closer in reversed(closers):
-                tokens.append(
-                    make_placeholder(token.span, "missing_delimiter", closer.value, repairs)
-                )
-        tokens.append(token)
-    return tokens, has_gaps
+    while stream[start].kind in NEEDS_OPERAND:
+        start += 1
+    return start + int(stream[start].kind is TokenKind.IDENTIFIER)
 
 
 def recover_atoms(stream: tuple[Token, ...]) -> tuple[SyntaxNode, tuple[LclAstNode, ...]]:
@@ -170,13 +36,16 @@ def recover_atoms(stream: tuple[Token, ...]) -> tuple[SyntaxNode, tuple[LclAstNo
     """
     syntax: list[SyntaxNode] = []
     fragments: list[LclAstNode] = []
-    for index, token in enumerate(stream[:RECOVERY_LIMIT]):
-        # The EOF sentinel also precedes index zero via negative indexing.
-        # A member or keyword label alone is never a free variable.
-        if token.kind is TokenKind.IDENTIFIER and (
-            stream[index - 1].kind in (TokenKind.DOT, TokenKind.QUESTION_DOT)
-            or stream[index + 1].kind is TokenKind.EQUAL
-        ):
+    index = 0
+    limit = min(len(stream) - 1, RECOVERY_LIMIT)
+    while index < limit:
+        start = index
+        token = stream[index]
+        index += 1
+        if token.kind in MEMBER_ACCESS:
+            index = skip_detached_member(stream, index)
+            continue
+        if token.kind is TokenKind.IDENTIFIER and stream[index].kind is TokenKind.EQUAL:
             continue
         if token.kind not in (
             TokenKind.IDENTIFIER,
@@ -189,7 +58,13 @@ def recover_atoms(stream: tuple[Token, ...]) -> tuple[SyntaxNode, tuple[LclAstNo
             TokenKind.BYTES,
         ):
             continue
-        root = parse_tokens([token, stream[-1]])
+        while (
+            index + 1 < limit
+            and stream[index].kind in MEMBER_ACCESS
+            and stream[index + 1].kind is TokenKind.IDENTIFIER
+        ):
+            index += 2
+        root = parse_tokens([*stream[start:index], stream[-1]])
         syntax.append(project_expression(root, {})[0])
         fragments.append(root)
     span = merge_source_spans(stream[0].span, stream[-1].span)
@@ -232,14 +107,23 @@ def recover_lexical_regions(
     for error in errors:
         bad = error.span or span
         first = index
+        member_pending = False
         while stream[index].span.start.offset < bad.start.offset:
+            kind = stream[index].kind
+            if kind not in NEEDS_OPERAND:
+                member_pending = kind in MEMBER_ACCESS
             index += 1
-        if first < index:
+        stop = index
+        if stream[index].kind is TokenKind.EQUAL and stream[index - 1].kind is TokenKind.IDENTIFIER:
+            stop -= 1
+        if first < stop:
             end = Token(TokenKind.EOF, "", replace(bad, end=bad.start))
-            syntax, complete = recover_expression((*stream[first:index], end))
+            syntax, complete = recover_expression((*stream[first:stop], end))
             children.append(syntax)
             fragments.extend(complete)
         children.append(SyntaxNode("invalid_token", bad))
+        if member_pending:
+            index = skip_detached_member(stream, index)
     if index < len(stream) - 1:
         syntax, complete = recover_expression(stream[index:])
         children.append(syntax)

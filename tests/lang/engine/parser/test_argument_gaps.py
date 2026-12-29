@@ -61,3 +61,31 @@ def test_trailing_comma_is_not_a_missing_argument() -> None:
     """Leave an already valid call alone."""
     result = parse_expression_tolerant("foo(x,)")
     assert not result.diagnostics and not result.incomplete_nodes
+
+
+@pytest.mark.parametrize("separator", [".$", ".@", "?.$", "?.@", ".$$", ".@+", ".@$"])
+def test_separated_member_is_not_a_standalone_expression(separator: str) -> None:
+    """An illegal token cannot turn a member into a standalone identifier."""
+    text = f"call(state{separator}READY, ,label=other)"
+    env = TypeEnvironment()
+    env.define_variable("READY", str)
+    result = analyze_expression(text, environment=env.freeze())
+    position = result.documents[0].syntax.source.get_position_at
+    assert result.find_definition_at(position(text.index("READY"))) is None
+    assert "READY" not in {ref.name for ref in result.references}
+    assert "other" in {ref.name for ref in result.references}
+
+
+def test_interrupted_keyword_has_no_variable_reference() -> None:
+    """A rejected token before the equals sign cannot turn a keyword into a variable."""
+    result = analyze_expression("send(state$=other,,x=2)")
+    assert [ref.name for ref in result.references] == ["send", "other"]
+
+
+@pytest.mark.parametrize("first", ["key=1", "**options"])
+def test_complete_members_survive_a_gap_between_keywords(first: str) -> None:
+    """Preserve a chain without inserting a positional argument after a keyword."""
+    result = parse_expression_tolerant(f"service.send({first},, state=ns.State.READY)")
+    fragments = [to_source(node) for node in get_expression_fragments(result)]
+    assert fragments == ["service.send", "1" if first == "key=1" else "options", "ns.State.READY"]
+    assert not any(node.kind == "missing_expression" for node in result.incomplete_nodes)

@@ -83,6 +83,11 @@ the editor can still use the complete member access `State.READY`.
 The gap has zero width. A valid trailing comma does not create a gap.
 If recovery loses track of a receiver, it leaves the member unresolved.
 It never looks up `READY` as a local variable just because the names match.
+This also applies to `State.$READY` and `State.@READY`. Fix the interrupted
+access before navigating. Intact member chains in other arguments can
+still resolve even after a missing keyword argument.
+An invalid character before a keyword's `=` also leaves the label
+unbound. The editor can still follow the expression on its right.
 
 ## Lexical structure
 

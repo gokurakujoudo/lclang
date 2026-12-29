@@ -2,6 +2,8 @@
 
 from enum import StrEnum
 
+import pytest
+
 from lclang.config import analyze_config
 from lclang.lang.types import TypeEnvironment
 
@@ -43,3 +45,14 @@ def test_broken_call_never_binds_a_member_to_a_local_variable() -> None:
         assert ref.span.start == position(text.rindex("SUCCESS"))
         assert result.find_definition_at(position(text.index("x="))) is None
         assert all(r.name != "x" for r in result.references)
+
+
+@pytest.mark.parametrize("separator", [".$", ".@", "?.$", "?.@", ".$$", ".@+"])
+def test_interrupted_members_do_not_reference_an_unrelated_field(separator: str) -> None:
+    """Recovery must carry the receiver boundary across rejected regions."""
+    text = f"SUCCESS: 'wrong'\nq: prices.require(TaskState{separator}SUCCESS, ,x=2)\nlast: SUCCESS"
+    result = analyze_config(text)
+    position = result.documents[0].syntax.source.get_position_at
+    assert result.find_definition_at(position(text.index("SUCCESS,"))) is None
+    (ref,) = result.find_references_of(position(0))
+    assert ref.span.start == position(text.rindex("SUCCESS"))
