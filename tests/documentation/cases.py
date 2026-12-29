@@ -102,6 +102,7 @@ def extract_file_cases(text: str, filename: str) -> list[DocumentCase]:
 
 def normalize_workspace(text: str, root: Path, names: set[str]) -> str:
     """Replace only known temporary fixture paths with their displayed filenames."""
+    root = root.resolve()
     for name in sorted(names, key=len, reverse=True):
         paths = {str(root / name), str(root) + "/" + name, root.as_posix() + "/" + name}
         for physical in paths:
@@ -112,7 +113,7 @@ def normalize_workspace(text: str, root: Path, names: set[str]) -> str:
 def execute_file_case(case: DocumentCase) -> None:
     """Materialize exact Markdown fixtures and verify outputs from an isolated process."""
     with TemporaryDirectory(prefix="lclang-doc-case-") as directory:
-        root = Path(directory)
+        root = Path(directory).resolve()
         for name, source in case.files.items():
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)

@@ -69,6 +69,11 @@ examples, CLI entry points, paths with spaces, workflow summaries and logging,
 including file rotation. This job runs once per pull request update. Pushes
 keep the Ubuntu checks without repeating the Windows suite.
 
+Resolve the temporary workspace before comparing paths. On Windows the same
+directory can have both a short name and a long one. A Python subprocess and
+the site builder can report the long name even when the test received the
+short one. Only replace paths to files declared in the example.
+
 In tests, use `monkeypatch.setenv` to change individual environment variables.
 Restoring the entire process environment on Windows can drop empty entries.
 For example, a later Git subprocess may see the configuration count but lose
