@@ -430,6 +430,28 @@ uses the registered text and infers `int` for `rules.priority`. Neither pass
 evaluates `market` or reads the target from disk. The Python host reads both
 files in this example.
 
+You can follow a name inside a complete path expression before you select
+a file. For example, consider two definitions of `market`.
+
+```lclcfg
+market: "US"
+import f"{__dir__}/{market}.lclcfg" as rules
+market: "UK"
+report_market: market
+```
+
+In the path, `find_definition_at()` points to line 1. In `report_market`
+it points to line 3. Calling `find_references_of()` on either definition
+returns just its own use. Mapping the import to a file leaves both
+answers unchanged.
+
+Each `using`, `using?`, `import` or `import?` path sees the definitions
+already expanded in its scope. An included file shares that scope.
+A named import starts a fresh scope for paths inside the imported file.
+If an earlier unresolved file could replace the selected definition,
+the path reference stays unbound. A name supplied only at load time also
+has no jump destination and triggers no unknown-name diagnostic in a path.
+
 Use the same catalog path for `map_target()` and `define_source()`.
 An unregistered target remains unresolved. An empty document counts as
 present. Pass `None` to confirm that this direct target is missing, or call

@@ -84,6 +84,8 @@ live in `lang.common`. Package metadata reads the sole `__version__.py` definiti
   separate source locations for each introduction and no filesystem reads.
 - `ConfigSources.map_target` resolves dynamic paths by source revision, offset
   and parent introductions without evaluating configuration expressions.
+- Navigation inside dynamic paths follows the declarations visible at each
+  directive, including earlier imports and includes.
 - UTF-8 `.lclcfg` documents with version declarations, definitions, comments,
   source origins, and sticky masked-key declarations.
 - Multiline definitions with automatic continuation inside delimiters and

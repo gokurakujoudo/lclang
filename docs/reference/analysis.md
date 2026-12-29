@@ -396,6 +396,12 @@ but no span. Check the span before jumping. `find_references_of()` returns
 only uses of that exact declaration. Both queries follow bindings across
 import instances, local parameters and overrides.
 
+In a [dynamic file path](configuration.md#select-a-dynamic-target), both
+queries use the definitions available when the loader reaches that
+directive. Later overrides still apply to ordinary configuration values.
+You can navigate a complete interpolation even while the host is choosing
+the file.
+
 The full dotted name on the left side of a definition shares one range,
 including its separators. Each segment of a reference has its own range.
 Positions use the original source revision. After an edit, analyze the
