@@ -75,7 +75,7 @@
 - `lclang.config.analyze_config()` checks the final value of each field
   against a host-defined `ConfigSchema`. It resolves forward references and
   reports mismatches at the original source locations without running the draft.
-- The [multi-file example](docs/reference/configuration.md#follow-a-definition-across-files)
+- The [multi-file example](https://gokurakujoudo.github.io/lclang/reference/configuration.html#follow-a-definition-across-files)
   shows how to navigate repeated imports and interpret each directive's status.
 - Pass `ConfigSources` to analyze file introductions from in-memory revisions.
   Each occurrence has its own document ID, even under repeated aliases.
@@ -247,6 +247,13 @@
   type checkers can read the installed annotations.
 - Retrying a GitHub Release now checks the tag, notes and asset digests
   before filling in missing files. A conflicting file stops the retry.
+
+### Documentation links and copying code
+
+- README links now work outside the repository. Site and Wiki builds share
+  source path checks and preserve the destinations specific to each format.
+- The site announces whether copying succeeded. If clipboard access fails,
+  the code stays selected for manual copying, including its final newline.
 
 ### Features
 

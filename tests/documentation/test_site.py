@@ -12,8 +12,9 @@ import pytest
 from markdown_it import MarkdownIt
 
 from scripts.build_site import build_site
-from scripts.export_wiki import ROOT
+from scripts.document_links import REPOSITORY, ROOT
 from scripts.site_navigation import documentation_groups
+from tests.documentation.navigation import SITE, MarkdownPage, check_repository_url
 
 
 class SiteParser(HTMLParser):
@@ -66,14 +67,15 @@ def test_complete_site_links_anchors_assets_and_examples() -> None:
                 root / folder,
                 ignore=shutil.ignore_patterns("__pycache__"),
             )
-        for name in ("README.md", "LICENSE", "AGENTS.md", "mkdocs.yml"):
+        for name in ("README.md", "CHANGELOG.md", "LICENSE", "AGENTS.md", "mkdocs.yml"):
             shutil.copyfile(ROOT / name, root / name)
         output = root / "build/lclang"
         sample = root / "docs/README.md"
         sample.write_text(
             sample.read_text(encoding="utf-8")
             + (
-                "\n## Highlighting examples\n\n"
+                "\n## Highlighting examples\n\n[Second](#highlighting-examples_1)\n\n"
+                "## Highlighting examples\n\n"
                 '```python\n\nasync def greet():\n\treturn "<script>&雪"\n\n```\n\n'
                 "```lcl\ntrue if item?.value ?? null else false\n```\n\n"
                 '```lclcfg\nusing "base.lclcfg"\nport: 8443 # default\n```\n\n'
@@ -84,19 +86,29 @@ def test_complete_site_links_anchors_assets_and_examples() -> None:
         paths = build_site(root, output, "revision")
         parsed = {path.resolve(): SiteParser(path) for path in output.rglob("*.html")}
         assert len(paths) == len(list((root / "docs").rglob("*.md")))
-        for path in paths:
-            page = parsed[path.resolve()]
-            for url in page.links:
+        # Package links have no local base. Check them against the same generated HTML.
+        for path in [*paths, root / "README.md", root / "CHANGELOG.md"]:
+            links = parsed[path].links if path in parsed else MarkdownPage(path).links
+            for url in links:
                 link = urlsplit(url)
-                if link.scheme or link.netloc:
+                if url.startswith(SITE):
+                    target = (output / unquote(urlsplit(url.removeprefix(SITE)).path)).resolve()
+                elif url.startswith(f"{REPOSITORY}/blob/"):
+                    check_repository_url(path, url, root)
                     continue
-                target = (path.parent / unquote(link.path)).resolve() if link.path else path
+                elif link.scheme or link.netloc:
+                    continue
+                else:
+                    target = (path.parent / unquote(link.path)).resolve() if link.path else path
                 if target.is_dir():
                     target /= "index.html"
                 assert target.is_relative_to(output), (path, url)
                 assert target.is_file(), (path, url)
                 if link.fragment:
                     assert unquote(link.fragment) in parsed[target].ids, (path, url)
+            if path not in parsed:
+                continue
+            page = parsed[path]
             relative = path.relative_to(output)
             source = root / "docs" / relative.with_suffix(".md")
             if relative.name == "index.html":
@@ -185,3 +197,14 @@ def test_copy_button_layout_and_visibility_contract() -> None:
     assert visible["pointer-events"] == "auto"
     assert get_declarations(".copy-code", css.split("@media print", 1)[1])["display"] == "none"
     assert "outline" in get_declarations(".copy-code:focus-visible")
+
+
+def test_copy_feedback_is_available_without_clipboard_access() -> None:
+    """Register a live region and leave a manual selection path for blocked writes."""
+    script = (ROOT / "site/copy-code.js").read_text(encoding="utf-8")
+    assert 'setAttribute("role", "status")' in script
+    assert 'setAttribute("aria-live", "polite")' in script
+    assert "writeText(code.textContent)" in script
+    assert "selectNodeContents(code)" in script
+    assert 'setData("text/plain", code.textContent)' in script
+    assert "Copy manually" in script

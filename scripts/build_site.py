@@ -9,7 +9,7 @@ from mkdocs.commands.build import build
 # MkDocs leaves keyword override types unspecified in its public loader.
 from mkdocs.config import load_config  # pyright: ignore[reportUnknownVariableType]
 
-from scripts.export_wiki import ROOT
+from scripts.document_links import ROOT
 from scripts.site_navigation import documentation_groups
 
 

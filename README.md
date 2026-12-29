@@ -57,15 +57,15 @@ to supply its own values and callables:
 - Share concurrent work and cache value or failure snapshots predictably.
 - Inspect definitions, owners, cache states, lookup paths, and dependencies.
 - Map parser positions to UTF-16 editor coordinates with
-  [`SourceIndex`](docs/reference/language.md#source-positions-in-editors).
-- Inspect [unfinished expressions](docs/reference/language.md#editing-unfinished-expressions)
+  [`SourceIndex`](https://gokurakujoudo.github.io/lclang/reference/language.html#source-positions-in-editors).
+- Inspect [unfinished expressions](https://gokurakujoudo.github.io/lclang/reference/language.html#editing-unfinished-expressions)
   and find the active call or member at an editor cursor.
-- Check [configuration drafts](docs/reference/configuration.md#editing-incomplete-configuration)
+- Check [configuration drafts](https://gokurakujoudo.github.io/lclang/reference/configuration.html#editing-incomplete-configuration)
   and keep working on later definitions after a syntax error.
 - Diagnose failures with specific six-digit codes, retained causes and source
   snapshots; catch the shared `LclError` family in `lclang.error`.
 - Handle combined execution and cleanup failures with Python's exception-group
-  protocol; follow the [exception guide](docs/reference/exceptions.md) for actual
+  protocol; follow the [exception guide](https://gokurakujoudo.github.io/lclang/reference/exceptions.html) for actual
   diagnostics and ownership examples.
 - Compose configuration files without losing source and history information.
 - Use the same evaluation model in services, batch jobs, CLIs, and tests.
@@ -83,10 +83,10 @@ python -m pip install lclang
 
 This README follows the source tree. The 1.1.4 release predates
 `analyze_expression()` and `analyze_config()`. For static analysis,
-[check your imports and install the matching revision](docs/installation.md#check-for-the-analysis-apis).
+[check your imports and install the matching revision](https://gokurakujoudo.github.io/lclang/installation.html#check-for-the-analysis-apis).
 For the released package, use the [1.1.4 documentation](https://github.com/gokurakujoudo/lclang/tree/1.1.4/docs).
 
-For upgrades from 1.0.16, follow the [1.1.0 migration steps](CHANGELOG.md#upgrade-from-1016)
+For upgrades from 1.0.16, follow the [1.1.0 migration steps](https://github.com/gokurakujoudo/lclang/blob/main/CHANGELOG.md#upgrade-from-1016)
 for imports, error handling and logging changes.
 
 ## Start in 60 seconds
@@ -259,7 +259,7 @@ address: f"{host}:{port}"
 
 The application supplies `environment`; the file owns the stable relationship
 between it and the final address. Definitions can refer forward or backward.
-To [split a definition across lines](docs/reference/configuration.md#multiline-definitions),
+To [split a definition across lines](https://gokurakujoudo.github.io/lclang/reference/configuration.html#multiline-definitions),
 break inside `()`, `[]` or `{}`, or after an operator such as `+` or `??`.
 You can also use a backslash at every line break in a definition.
 
@@ -300,7 +300,7 @@ dynamic file-target f-strings evaluate during composition.
 `RUNTIME_OVERRIDE` also accepts runtime inputs. Both fail lazily when unfilled.
 `Module.mixin()` composes replacement definitions into a new immutable Module;
 `Frame.mixin()` supplies host values. The
-[configuration composition tutorial](docs/tutorials/17-configuration-composition.md)
+[configuration composition tutorial](https://gokurakujoudo.github.io/lclang/tutorials/17-configuration-composition.html)
 explains precedence, isolation, overrides, and common mistakes.
 
 For readable configuration, keep definitions from one scope on consecutive
@@ -312,26 +312,26 @@ ordinary file layout.
 ### Static analysis and editor support
 
 For type checking before evaluation, start with
-[`analyze_expression()`](docs/reference/analysis.md). It accepts a
-[frozen host type catalog](docs/reference/host-types.md) and reports
+[`analyze_expression()`](https://gokurakujoudo.github.io/lclang/reference/analysis.html). It accepts a
+[frozen host type catalog](https://gokurakujoudo.github.io/lclang/reference/host-types.html) and reports
 inferred types at the original source locations.
 On both expression and configuration results, editors can
-[request completions and signatures](docs/reference/analysis.md#complete-an-unfinished-call)
+[request completions and signatures](https://gokurakujoudo.github.io/lclang/reference/analysis.html#complete-an-unfinished-call)
 even when the call is incomplete.
 Register a Python function with `TypeEnvironment.define_function()` to
-include [help from its rST docstring](docs/reference/host-types.md#read-help-from-a-python-docstring)
+include [help from its rST docstring](https://gokurakujoudo.github.io/lclang/reference/host-types.html#read-help-from-a-python-docstring)
 in the signature.
 For a configuration draft, use
-[`analyze_config()`](docs/reference/configuration.md#check-field-types-before-loading)
+[`analyze_config()`](https://gokurakujoudo.github.io/lclang/reference/configuration.html#check-field-types-before-loading)
 with a `ConfigSchema` to check the final value of each field. Supply
-[`ConfigSources`](docs/reference/configuration.md#analyze-a-set-of-source-files)
+[`ConfigSources`](https://gokurakujoudo.github.io/lclang/reference/configuration.html#analyze-a-set-of-source-files)
 to include unsaved revisions of other files. For paths that depend on business
-data, [select a target](docs/reference/configuration.md#select-a-dynamic-target)
+data, [select a target](https://gokurakujoudo.github.io/lclang/reference/configuration.html#select-a-dynamic-target)
 for each import or include.
 
-The [configuration editor example](docs/reference/analysis.md#connect-a-configuration-editor)
+The [configuration editor example](https://gokurakujoudo.github.io/lclang/reference/analysis.html#connect-a-configuration-editor)
 shows how to inspect an unfinished call. To
-[follow a definition across files](docs/reference/configuration.md#follow-a-definition-across-files),
+[follow a definition across files](https://gokurakujoudo.github.io/lclang/reference/configuration.html#follow-a-definition-across-files),
 use the document ID of the occurrence under the cursor. The example imports
 one file twice and traces each reference back to its own definition.
 
@@ -364,14 +364,14 @@ For execution details, use `use_verbose(logger, enabled=verbose)` from
 `lclang.logger`. It sends readable DEBUG records through the application's
 standard-library or lclang logger. Failure identifiers connect the first observed
 failure, later cached returns and the complete exception diagnostic. See the
-[logging reference](docs/reference/logger.md#verbose-execution-diagnostics).
+[logging reference](https://gokurakujoudo.github.io/lclang/reference/logger.html#verbose-execution-diagnostics).
 
 Text diagnostics share dependency-tree connectors and inline error reasons.
 Verbose records display `TRACE` with a compact prefix while retaining DEBUG
 severity. CLI `eval_lcl -o TREE` shows actual dependencies; `parse_lcl` shows
 static inspection unless `-o EVAL` is selected. `LclExceptionFormatter` provides
 the same exception trees to application loggers, with compact or full Python
-tracebacks. See [text diagnostics](docs/reference/text-display.md).
+tracebacks. See [text diagnostics](https://gokurakujoudo.github.io/lclang/reference/text-display.html).
 
 Python callables show their implementation location when available. Applications
 can install explicit uncaught-error hooks through `lclang.logger` to retain user
@@ -391,7 +391,7 @@ making simple synchronous scripts cumbersome.
 
 ### Reviewed standard namespaces
 
-Use [`get_standard_types()`](docs/reference/utilities.md#standard-type-declarations)
+Use [`get_standard_types()`](https://gokurakujoudo.github.io/lclang/reference/utilities.html#standard-type-declarations)
 to inspect builtin signatures and extend the default type catalog with host names.
 
 Canonical Frames include familiar pure builtins plus small, read-only
@@ -440,7 +440,7 @@ See the [logger reference](https://gokurakujoudo.github.io/lclang/reference/logg
 
 `read_text_file(fp, encoding="utf-8")` reads a complete text file and closes it
 on success or failure. It is available as an LCL builtin and a Python utility;
-see the [text file reference](docs/reference/utilities.md#reading-text-files).
+see the [text file reference](https://gokurakujoudo.github.io/lclang/reference/utilities.html#reading-text-files).
 
 `env`, `safe_repr`, and `SnowflakeGenerator` are available from `lclang.utils`; the
 [Python utilities tutorial](https://gokurakujoudo.github.io/lclang/tutorials/16-python-utilities.html)
@@ -455,8 +455,8 @@ leaf references and the existing Frame rules for objects and scoped paths.
 Explicit `ValueBox` and `CallableBox` wrappers let typed projections represent
 optional values, collections and callbacks without runtime dependencies. Only
 declared workflow bindings box inputs and unbox outputs; ordinary objects keep
-their contents and identity. See the [type guide](docs/reference/workflow-types.md)
-and [mapping guide](docs/reference/workflow-mappings.md).
+their contents and identity. See the [type guide](https://gokurakujoudo.github.io/lclang/reference/workflow-types.html)
+and [mapping guide](https://gokurakujoudo.github.io/lclang/reference/workflow-mappings.html).
 
 `lclang.workflow` defines a validated tree of typed async actions. Plain
 recursive dataclass mappings connect named `TaskVar` values and typed field
@@ -478,7 +478,7 @@ formatting for application records. `lclang.utils.invoke()` calls sync or async
 callbacks once and resolves their results without background work.
 An action can call `context.skip_children()` to omit its child subtree without
 creating status records, while retaining its own output and resource cleanup.
-Actions can use [`async with workflow.execute_in_task(...)`](docs/reference/workflow-calls.md)
+Actions can use [`async with workflow.execute_in_task(...)`](https://gokurakujoudo.github.io/lclang/reference/workflow-calls.html)
 for dynamic batches, with explicit inputs, isolated Frames, native outputs and
 detached child status. The child Frame stays available until the call scope exits.
 `define_workflow(..., lcl_mixin={...})` supplies host values and callables to
@@ -534,7 +534,7 @@ and scheduling policy.
 | A typed multi-step operation | `define_workflow()` then `await workflow.execute()` | caller owns the shared execution Frame |
 | Print a complete expression | `parse_expression()`, then `to_source()` | keep the strict syntax tree |
 | Identify possible input dependencies | `analyze_dependencies(parse_expression(text))` | inspect names without running the expression |
-| Check types before evaluation | [`analyze_expression()`](docs/reference/analysis.md) or [`analyze_config()`](docs/reference/configuration.md#check-field-types-before-loading) | pass text or the matching editor result and reuse a frozen type snapshot |
+| Check types before evaluation | [`analyze_expression()`](https://gokurakujoudo.github.io/lclang/reference/analysis.html) or [`analyze_config()`](https://gokurakujoudo.github.io/lclang/reference/configuration.html#check-field-types-before-loading) | pass text or the matching editor result and reuse a frozen type snapshot |
 | Inspect unfinished syntax | `parse_expression_tolerant()` or `parse_config_tolerant()` | use positions from that revision and reparse finished text for execution |
 
 For optional lookup, `await frame.get(name, fallback=value)` returns the
@@ -601,5 +601,5 @@ evaluation limits where bounded work matters.
 - No third-party runtime dependencies
 - MIT license
 
-See the [error reference](docs/reference/errors.md) for the complete builtin code
+See the [error reference](https://gokurakujoudo.github.io/lclang/reference/errors.html) for the complete builtin code
 directory and executable examples of common failures.
