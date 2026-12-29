@@ -64,6 +64,20 @@ The scope also supplies producer decorators through the standard-library
 `ContextDecorator`. Explicit display work uses the scope's `required` flag;
 the surrounding execution owns business exceptions and resource cleanup.
 
+## Name resolution across documents
+
+Start in `expression_analysis.resolve_expression_scope` for an expression
+or `expansion_index.index_expansion` for a configuration. Both visit the
+complete fragments of the editor's syntax tree. To debug a binding, follow
+its symbol ID, since the same spelling can name several declarations.
+
+`SymbolTable.derive_document` gives each occurrence of an imported file its
+own coordinates and diagnostics. The documents share a declaration list,
+visibility ranges, masks and references. A path expression needs the names
+available at that point in the file. `derive_target` keeps the declaration
+IDs but records those references separately, so a later override cannot
+change which file an earlier directive selected.
+
 ## Tracing an expression type
 
 To add a container to expression analysis, follow the expression from its

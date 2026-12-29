@@ -1,22 +1,20 @@
 """Index configuration declarations before resolving expression references.
 
 Defines ``DefinitionSite``, ``DeclarationIndex``, ``get_definition_kind``,
-``add_definition`` and ``index_config``.
+and ``add_definition``.
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
-from lclang.config.config_document import ConfigDefinition, ConfigDocument
+from lclang.config.config_document import ConfigDefinition
 from lclang.lang.analysis.scope_resolution import ScopeResolver
 from lclang.lang.analysis.symbols import Symbol, SymbolIndex
 from lclang.lang.ast import LclAstNode, LclFunction
 from lclang.lang.common.binding_declaration import get_override_marker, is_frame_proxy
 from lclang.lang.common.override_marker import RUNTIME_OVERRIDE
 from lclang.lang.common.source_location import SourceSpan
-from lclang.lang.engine.lexer.source_tokens import SourceTokens
-from lclang.lang.types import TypeSnapshot
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,45 +89,3 @@ def add_definition(
         name, get_definition_kind(expression), location, declaration.masked
     )
     return DefinitionSite(symbol, expression, declaration.ordinal, spans)
-
-
-def index_config(
-    document: ConfigDocument,
-    *,
-    source: SourceTokens,
-    document_id: int = 0,
-    environment: TypeSnapshot | None = None,
-    standard_types: TypeSnapshot | None = None,
-    parent_id: int | None = None,
-    introduction_span: SourceSpan | None = None,
-) -> DeclarationIndex:
-    """Collect all local definitions, then resolve every use against the final names.
-
-    Directives retain their positions in the ordinal sequence. This pass does
-    not follow paths, open documents or evaluate directive targets.
-
-    :param document: Unresolved configuration parsed from the same source.
-    :param source: Configuration tokens containing the physical name ranges.
-    :param document_id: Instance number assigned by the caller.
-    :param environment: Host declarations without their values.
-    :param standard_types: Optional default binding catalog.
-    :param parent_id: Introducing document instance, if any.
-    :param introduction_span: Source range of the introduction in the parent.
-    :returns: Declaration history, selected definitions and their expression scopes.
-    """
-    resolver = ScopeResolver(
-        source, document_id, environment, standard_types, parent_id, introduction_span
-    )
-    sites: list[DefinitionSite] = []
-    effective: dict[str, DefinitionSite] = {}
-    for declaration in document.declarations:
-        if not isinstance(declaration, ConfigDefinition):
-            continue
-        site = add_definition(resolver, declaration, declaration.name)
-        sites.append(site)
-        effective[declaration.name] = site
-    resolver.select_bindings({name: site.symbol for name, site in effective.items()})
-    roots = tuple(site.expression for site in sites)
-    for root in roots:
-        resolver.visit(root, {})
-    return DeclarationIndex(resolver.freeze(roots), tuple(sites), MappingProxyType(effective))

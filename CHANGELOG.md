@@ -55,6 +55,9 @@
   shows how to navigate repeated imports and interpret each directive's status.
 - Pass `ConfigSources` to analyze file introductions from in-memory revisions.
   Each occurrence has its own document ID, even under repeated aliases.
+- Import analysis now collects declaration locations once and produces
+  diagnostics after resolving the targets. Path expressions keep the bindings
+  visible at the directive, including when a later declaration reuses a name.
 - `ConfigSources.map_target()` lets the host select a dynamic target for
   each occurrence. Editing the document or a parent and updating its
   revision leaves the old selection inactive.

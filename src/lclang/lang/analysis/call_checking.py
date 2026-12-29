@@ -79,13 +79,10 @@ def report_issue(state: InferenceState, issue: CallIssue) -> None:
     )
 
 
-def infer_environment_lookup(
-    state: InferenceState, node: LclCall, resolution: CallResolution
-) -> TypeDescriptor:
+def infer_environment_lookup(state: InferenceState, resolution: CallResolution) -> TypeDescriptor:
     """Apply scoped environment overrides without reading process variables.
 
     :param state: Current lexical bindings and inferred types.
-    :param node: Original environment lookup.
     :param resolution: Bound name and optional default.
     :returns: The visible override, a normal lookup type or unknown for a dynamic override.
     """
@@ -185,9 +182,7 @@ def infer_call(state: InferenceState, node: LclCall) -> TypeDescriptor:
         and state.read(callee.value).name == "Environment"
         and resolution.matched_indices
     ):
-        resolution = replace(
-            resolution, return_type=infer_environment_lookup(state, node, resolution)
-        )
+        resolution = replace(resolution, return_type=infer_environment_lookup(state, resolution))
     state.calls[id(node)] = resolution
     for argument in resolution.arguments:
         state.expected_types[id(argument.value)] = argument.parameter.type

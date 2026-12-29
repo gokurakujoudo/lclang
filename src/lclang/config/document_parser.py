@@ -179,7 +179,7 @@ def parse_definition(
             span=line.span,
             code=error.code,
         ) from error
-    validate_definition_name(name, line, origin)
+    validate_definition_name(name, line)
     expression_text = line.text[colon + 1 :]
     if not expression_text.strip():
         raise LclConfigSyntaxError(
