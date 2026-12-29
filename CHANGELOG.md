@@ -11,6 +11,8 @@
 - `lclang.config.parse_config_tolerant()` reports errors across a draft,
   keeps later definitions available and identifies the field under the cursor.
   Strict parsing and loading retain their existing continuation rules.
+- Tutorial 19 follows a task from an unfinished dependency and a mistyped
+  priority through editor checks to its first run in a Frame.
 - `lclang.config.analyze_config()` checks the final value of each field
   against a host-defined `ConfigSchema`. It resolves forward references and
   reports mismatches at the original source locations without running the draft.

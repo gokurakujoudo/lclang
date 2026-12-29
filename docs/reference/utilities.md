@@ -124,6 +124,9 @@ It returns a [type snapshot](host-types.md) with declarations for `lhs`,
 the builtins, the standard namespaces and the calendar utilities. Building
 the snapshot requires no Frame, environment lookup, file or calendar load.
 
+See [what an editor can establish](../tutorials/19-config-analysis.md#check-what-the-analyzer-could-establish)
+when the host adds its own calendar to this catalog.
+
 <!-- lclang-doc-exec -->
 ```python
 from lclang.lang.stdlib import get_standard_types

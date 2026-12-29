@@ -4,6 +4,9 @@ Use `lclang.lang.types` to describe the names your application supplies to
 LCL. You can declare that `as_of_date` is a date before anyone selects a
 business day. The declaration needs no date value, running task or Frame.
 
+The [task tutorial](../tutorials/19-config-analysis.md) uses one set of
+Python classes for both editor suggestions and runtime dependencies.
+
 <!-- lclang-doc-exec -->
 ```python
 from lclang.lang.types import TypeDescriptor, TypeEnvironment
