@@ -352,6 +352,36 @@ Error in evaluating answer [LCL233311: unknown variable: lost]
 Supply the intended host binding, add its definition, or correct its spelling.
 Use a fallback only when absence is part of the application's contract.
 
+## Invalid field type
+
+The host sees `LCL881251` while registering a [field rule](configuration.md#type-names-in-field-rules)
+if the annotation contains a type name the schema cannot resolve.
+For a container, pass the Python annotation itself.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.config import ConfigSchema, analyze_config
+from lclang.error import LclValidationError
+
+schema = ConfigSchema()
+try:
+    schema.define_field("tasks.*.codes", "list[int]")
+except LclValidationError as error:
+    assert error.code == "LCL881251"
+else:
+    raise AssertionError("An annotation expression in a string must be rejected")
+
+assert schema.get_field("tasks.nav.codes") is None
+schema.define_field("tasks.*.codes", list[int])
+assert not analyze_config("tasks.nav.codes: [0, 1]", schema=schema).diagnostics
+issue, = analyze_config('tasks.nav.codes: [0, "1"]', schema=schema).diagnostics
+assert issue.code == "LCL341191"
+```
+
+The failed registration leaves the path available for another attempt.
+Once the rule is in place, `LCL341191` identifies a bad value in the
+author's configuration. The host can highlight the quoted `"1"`.
+
 ## Configuration read failure
 
 This static file exists, but the read operation fails. The example injects a

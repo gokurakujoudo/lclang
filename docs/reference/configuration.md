@@ -295,6 +295,25 @@ fields and business rules such as priority ranges. `schema.export_metadata()`
 returns a detached JSON object with `schema_version` and `fields`. Each
 pattern maps to its type and hints, in Unicode order.
 
+### Type names in field rules
+
+Pass Python types when you have them. If a field annotation is still text,
+`define_field()` recognizes the exact names `int`, `str`, `bool`, `float` and
+`bytes`, including references inside a container such as `list["int"]`.
+It treats `Literal["int"]` as the string value `"int"`.
+
+An unresolved name or a whole expression such as `"list[int]"` raises
+`LclValidationError` (`LCL881251`) before the schema changes. Supply
+`list[int]` instead. For a trusted Python class, you can resolve its annotations
+with `typing.get_type_hints()` before registering fields. Resolving Python
+annotations can run code. The schema never evaluates a string.
+
+If a field deliberately accepts an unknown type, use `Any` or
+`TypeDescriptor("unknown")`. A clean report for that field tells you
+nothing about the value's type.
+
+### Configuration analysis results
+
 `ConfigAnalysisResult` provides the same symbols, references, diagnostics and
 position queries as [expression analysis](analysis.md). Its `imports` tuple
 records each `using` and `import` directive, including optional ones.
