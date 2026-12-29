@@ -422,10 +422,13 @@ def check(text):
     return analyze_config(text, environment=snapshot, schema=schema)
 
 
-assert not check("tasks.nav.priority: 3").diagnostics
+provided = check("tasks.nav.priority: 3")
+assert not provided.diagnostics
+assert any(s.qualified_name == "tasks.nav.priority" for s in provided.symbols)
 missing = check("tasks.nav.state: State.READY")
 assert not missing.diagnostics
-assert all(symbol.name != "tasks.nav.priority" for symbol in missing.symbols)
+assert any(s.qualified_name == "tasks.nav.state" for s in missing.symbols)
+assert all(s.qualified_name != "tasks.nav.priority" for s in missing.symbols)
 
 public_types["declarations"]["State"]["members"][0]["value"] = "changed"
 public_fields["fields"]["tasks.*.priority"]["allowed_values"].clear()
