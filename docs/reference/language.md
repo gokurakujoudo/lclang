@@ -38,6 +38,9 @@ document. It raises `LclValidationError` for out-of-range coordinates, a
 position between CR and LF, or a position inside a UTF-16 surrogate pair.
 The line, column and offset of a supplied `SourcePosition` must agree.
 
+See [Apply an edit to the right revision](analysis.md#apply-an-edit-to-the-right-revision)
+for both ends of a diagnostic, its opening delimiter and a completion.
+
 ## Editing unfinished expressions
 
 Use `parse_expression_tolerant(text, *, origin=None, version=LCL_V1, revision="")`

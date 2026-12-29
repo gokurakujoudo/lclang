@@ -302,6 +302,126 @@ belongs to the original source. A host can use its `callee_span` and
 `argument_spans` to locate a string passed to `dep.task("publish_prices")`
 and decide how to navigate to that task.
 
+## Apply an edit to the right revision
+
+The first line of this draft closes a list with `)`. On the second line the
+author wants to replace `-12` with a suggested priority. Both edits must
+use positions from the text that produced them. Store the document ID and
+the host revision alongside each suggestion. A document ID is local to
+one analysis, so scope the revision to the corresponding document and
+analysis session.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.config import ConfigSchema, analyze_config, parse_config_tolerant
+
+schema = ConfigSchema()
+schema.define_field("tasks.*.priority", int, allowed_values=(5,))
+text = 'info: ["中文😀")\r\ntasks.nav.priority: -12'
+draft = parse_config_tolerant(text, revision="7")
+analysis = analyze_config(draft, schema=schema)
+issue, = analysis.diagnostics
+opening, = issue.related_locations
+assert issue.code == "LCL121414" and issue.document_id == opening.document_id == 0
+cursor = draft.source.get_position_at(text.index("-12") + 2)
+items = analysis.get_completions_at(cursor, document_id=0)
+choice, = [item for item in items if item.kind == "value" and item.label == "5"]
+assert choice.insert_text == "5"
+
+
+def editor_range(document_id, span):
+    index = analysis.documents[document_id].syntax.source
+    start, end = (index.convert_to_utf16(p) for p in (span.start, span.end))
+    assert (index.convert_from_utf16(start), index.convert_from_utf16(end)) == (
+        span.start, span.end
+    )
+    return start, end
+
+
+start, end = editor_range(issue.document_id, issue.span)
+assert (start.line, start.character, end.character) == (0, 13, 14)
+left, right = editor_range(opening.document_id, opening.span)
+assert (left.line, left.character, right.character) == (0, 6, 7)
+selection = editor_range(0, choice.replacement_span)
+assert [(p.line, p.character) for p in selection] == [(1, 20), (1, 23)]
+
+
+def apply_choice(active_id, active_revision, current_text):
+    if (active_id, active_revision) != (0, draft.revision) or current_text != text:
+        raise ValueError("Request completions for the current draft")
+    begin, stop = [draft.source.convert_from_utf16(p).offset for p in selection]
+    assert current_text[begin:stop] == "-12"
+    return current_text[:begin] + choice.insert_text + current_text[stop:]
+
+
+for wrong_document, stale_revision in [(1, "7"), (0, "8")]:
+    try:
+        apply_choice(wrong_document, stale_revision, text)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Accepted a suggestion for a different draft")
+
+edited = apply_choice(0, "7", text)
+assert edited == 'info: ["中文😀")\r\ntasks.nav.priority: 5'
+updated = parse_config_tolerant(edited, revision="8")
+remaining, = analyze_config(updated, schema=schema).diagnostics
+assert remaining.code == issue.code
+span = remaining.span
+assert edited[span.start.offset:span.end.offset] == ")"
+fixed = edited[:span.start.offset] + "]" + edited[span.end.offset:]
+assert fixed == 'info: ["中文😀"]\r\ntasks.nav.priority: 5'
+assert not analyze_config(fixed, revision="9", schema=schema).diagnostics
+```
+
+The emoji uses one Python character and two UTF-16 code units. The closing
+delimiter starts at Python offset 12 and editor character 13. The range
+ends just after it. The opening bracket comes before the emoji, so its
+offset agrees with its editor character. CRLF stays intact. After replacing
+the priority, the example asks revision 8 for the remaining error before
+changing the delimiter. The host owns these revision checks.
+
+Keep the original text, syntax tree and tokens inside the trusted editor.
+They may still contain masked values. Send only approved diagnostic fields
+and ranges to a display or log. See [source coordinates](language.md) and
+[diagnostic records](errors.md).
+
+### Offer only unused keywords
+
+A call can be useful before it has a closing parenthesis. The first argument
+below already supplies `day`. A missing member after a dot provides no
+member definition to follow.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.lang import parse_expression_tolerant
+from lclang.lang.analysis import analyze_expression
+from lclang.lang.types import TypeEnvironment
+
+
+def schedule(day: str, *, offset: int = 0) -> str:
+    return day
+
+
+types = TypeEnvironment()
+types.define_function("schedule", schedule)
+snapshot = types.freeze()
+for text in ('schedule("Fri", ', 'schedule(day="Fri", '):
+    partial = parse_expression_tolerant(text)
+    result = analyze_expression(partial, environment=snapshot)
+    cursor = partial.source.get_position_at(len(text))
+    items = result.get_completions_at(cursor)
+    assert [item.insert_text for item in items if item.kind == "keyword"] == ["offset="]
+
+text = "schedule."
+broken = parse_expression_tolerant(text)
+result = analyze_expression(broken, environment=snapshot)
+assert result.find_definition_at(broken.source.get_position_at(len(text))) is None
+```
+
+When a query has no target, disable the jump. Searching for the nearest
+matching name could take the author to an unrelated definition.
+
 ## Connect a configuration editor
 
 Register the host's types once and share the exported catalog with the

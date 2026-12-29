@@ -32,6 +32,9 @@
 
 ### Related locations and editor diagnostics
 
+- The editor guide demonstrates UTF-16 range conversion, stale edit
+  detection and updated diagnostics after applying a completion.
+
 - Syntax errors can point back to the opening delimiter when a closer is
   missing or mismatched. `lclang.error` now exports `RelatedLocation`,
   `AnalysisDiagnostic` and `TextEdit` for reporting issues and proposing edits

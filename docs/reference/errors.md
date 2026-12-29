@@ -5,6 +5,9 @@ records, code tables, and rendering helpers live in `lclang.error`. Each builtin
 code has a specific meaning; argument names, source paths, and task names belong
 in the diagnostic message and context.
 
+For an editor, [translate the primary and related locations](analysis.md#apply-an-edit-to-the-right-revision)
+using the source index of each location's own document.
+
 `LclError.verbose_failure_id` is None until an enabled verbose logger first
 observes the failure. The process-local identifier survives propagation,
 diagnostic copies, group derivation and cached returns. Error rendering includes
