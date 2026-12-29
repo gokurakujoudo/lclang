@@ -37,7 +37,7 @@ from lclang.lang.types import TypeEnvironment
         ("{x=1, y='str'}.y", "str"),
         ("[x + 1 for x in [1, 2] if x > 0]", "list[int]"),
         ("{x for x in 'abc'}", "set[str]"),
-        ("(x for x in [1, 2])", "Iterator[int]"),
+        ("(x for x in [1, 2])", "AsyncIterator[int]"),
         ("{x: x + 1 for x in [1, 2]}", "dict[int, int]"),
         ("[y for x in [[1]] for y in x]", "list[int]"),
         ("[x for x in {'x': 1}]", "list[str]"),

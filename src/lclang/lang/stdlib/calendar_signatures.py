@@ -12,6 +12,7 @@ from lclang.lang.stdlib.signature_types import (
     INTEGER,
     NONE,
     TEXT,
+    declare_function,
     make_callable,
     make_generic,
     make_method,
@@ -237,10 +238,7 @@ def declare_loading(environment: TypeEnvironment) -> None:
     )
     directory = ParameterSpec("hardcoded_calendar_dir", make_union(path, TEXT))
     loaders = ParameterSpec("loaders", make_generic("Iterable", make_union(loader, file_loader)))
-    environment.define_function(
-        "use_calendar_manager", signatures=(CallableSignature((loaders,), manager),)
-    )
-    environment.define_function(
-        "use_file_system_hardcoded_calendar_loader",
-        signatures=(CallableSignature((directory,), file_loader),),
+    declare_function(environment, "use_calendar_manager", manager, loaders)
+    declare_function(
+        environment, "use_file_system_hardcoded_calendar_loader", file_loader, directory
     )

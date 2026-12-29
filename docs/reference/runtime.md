@@ -249,6 +249,10 @@ code metadata; diagnostics do not read source files to locate functions.
 Applications can opt into the same uncaught-error reports with
 `install_exception_hooks` from `lclang.logger`; see [text display](text-display.md).
 
+An LCL generator expression yields an asynchronous iterator. Use a
+comprehension or `iter.collect(rows)` to produce a list before passing
+asynchronous input to a synchronous Python function such as `sum`.
+
 All synchronous and asynchronous iterable items pass through the recursive
 auto-await boundary before comprehensions, starred expansion, or reviewed
 `iter.collect`/`iter.first` helpers consume them. In particular,

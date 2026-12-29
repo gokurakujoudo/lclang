@@ -139,7 +139,7 @@ def infer_node(state: InferenceState, node: LclAstNode) -> TypeDescriptor | None
         kind = (
             "list"
             if isinstance(node, LclListComprehension)
-            else ("set" if isinstance(node, LclSetComprehension) else "Iterator")
+            else ("set" if isinstance(node, LclSetComprehension) else "AsyncIterator")
         )
         return make_generic(kind, read(node.element))
     if isinstance(node, LclCompare):

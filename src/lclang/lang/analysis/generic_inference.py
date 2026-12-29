@@ -1,7 +1,7 @@
 """Collect type arguments independently for each candidate signature.
 
-Defines ``specialize_signature``, ``specialize_receiver``, ``collect_arguments``
-and ``get_type_variables``.
+Defines ``specialize_signature``, ``specialize_receiver``, ``collect_arguments``,
+``collect_callback_arguments`` and ``get_type_variables``.
 """
 
 from collections.abc import Iterable, Iterator
@@ -57,16 +57,26 @@ def collect_arguments(
             for supplied, required in zip(args, expected.args, strict=False):
                 collect_arguments(supplied, required, mapping)
     elif actual.kind == expected.kind == "callable":
-        for supplied_signature in actual.signatures:
-            for required_signature in expected.signatures:
-                pairs = match_callback(supplied_signature, required_signature)
-                if pairs is None:
-                    continue
-                for given, wanted in pairs:
-                    collect_arguments(given.type, wanted.type, mapping)
-                collect_arguments(
-                    supplied_signature.return_type, required_signature.return_type, mapping
-                )
+        collect_callback_arguments(actual, expected, mapping)
+
+
+def collect_callback_arguments(
+    actual: TypeDescriptor, expected: TypeDescriptor, mapping: dict[str, TypeDescriptor]
+) -> None:
+    """Collect parameter and return types from each compatible overload pair.
+
+    :param actual: Supplied callback and its overloads.
+    :param expected: Callback signatures required at the call site.
+    :param mapping: Type arguments collected for the current candidate.
+    """
+    for supplied in actual.signatures:
+        for required in expected.signatures:
+            pairs = match_callback(supplied, required)
+            if pairs is None:
+                continue
+            for given, wanted in pairs:
+                collect_arguments(given.type, wanted.type, mapping)
+            collect_arguments(supplied.return_type, required.return_type, mapping)
 
 
 def specialize_receiver(

@@ -13,6 +13,7 @@ from lclang.lang.stdlib.signature_types import (
     INTEGER,
     TEXT,
     UNKNOWN,
+    declare_function,
     make_callable,
     make_generic,
     make_method,
@@ -20,7 +21,6 @@ from lclang.lang.stdlib.signature_types import (
     make_union,
 )
 from lclang.lang.types import (
-    CallableSignature,
     MemberSpec,
     ParameterSpec,
     TypeDeclaration,
@@ -40,7 +40,7 @@ def get_standard_types() -> TypeSnapshot:
     :returns: Standard type declarations and visible bindings for a canonical Frame.
     """
     environment = TypeEnvironment()
-    environment.define_function("lhs", signatures=(CallableSignature((), TEXT),))
+    declare_function(environment, "lhs", TEXT)
     declare_builtins(environment)
     declare_utilities(environment)
     declare_namespaces(environment)
@@ -76,26 +76,18 @@ def declare_utilities(environment: TypeEnvironment) -> None:
 
     :param environment: Destination for non-namespace LCL utility bindings.
     """
-    environment.define_function(
-        "parse_ymd", signatures=(CallableSignature((ParameterSpec("ymd", TEXT),), DATE),)
-    )
-    environment.define_function(
-        "to_ymd", signatures=(CallableSignature((ParameterSpec("d", DATE),), TEXT),)
-    )
+    declare_function(environment, "parse_ymd", DATE, ParameterSpec("ymd", TEXT))
+    declare_function(environment, "to_ymd", TEXT, ParameterSpec("d", DATE))
     path = ParameterSpec("fp", make_union(TEXT, make_generic("PathLike", TEXT)))
     encoding = ParameterSpec("encoding", TEXT, required=False)
-    environment.define_function(
-        "read_text_file", signatures=(CallableSignature((path, encoding), TEXT),)
-    )
+    declare_function(environment, "read_text_file", TEXT, path, encoding)
     function = make_callable(
         UNKNOWN,
         ParameterSpec("args", UNKNOWN, kind="var_positional"),
         ParameterSpec("kwargs", UNKNOWN, kind="var_keyword"),
     )
     builder = make_callable(function, make_positional("recurse", function))
-    environment.define_function(
-        "recursive", signatures=(CallableSignature((ParameterSpec("builder", builder),), function),)
-    )
+    declare_function(environment, "recursive", function, ParameterSpec("builder", builder))
     environment.define_class(
         "SnowflakeGenerator",
         members=(
@@ -107,6 +99,4 @@ def declare_utilities(environment: TypeEnvironment) -> None:
     generator = TypeDescriptor("instance", name="SnowflakeGenerator")
     worker = ParameterSpec("worker_id", INTEGER)
     epoch = ParameterSpec("epoch_ms", INTEGER, kind="keyword_only", required=False)
-    environment.define_function(
-        "SnowflakeGenerator", signatures=(CallableSignature((worker, epoch), generator),)
-    )
+    declare_function(environment, "SnowflakeGenerator", generator, worker, epoch)
