@@ -189,3 +189,62 @@ def test_dynamic_environment_lookup_without_overrides() -> None:
     env.define_variable("key", str)
     result = analyze_expression("env.get(key)", environment=env.freeze())
     assert describe_type(result.expression_types[0].type) == "str | None"
+
+
+@pytest.mark.parametrize("expose_alias", [False, True])
+def test_calendar_parameters_and_aliases_keep_their_nominal_identity(expose_alias: bool) -> None:
+    """A foreign enum with the same short name and values cannot supply a calendar day."""
+    from lclang.utils.calendar import DayType as CalendarDayType
+
+    class DayType(StrEnum):
+        Holiday = "Holiday"
+
+    def classify(value: CalendarDayType) -> CalendarDayType:
+        raise AssertionError("No callback should run during analysis.")
+
+    def inspect_class(value: type[CalendarDayType]) -> bool:
+        raise AssertionError("No callback should run during analysis.")
+
+    host = TypeEnvironment()
+    host.define_function("classify", classify)
+    host.define_function("inspect_class", inspect_class)
+    host.define_variable("selected", CalendarDayType)
+    host.define_enum("LocalDay", DayType)
+    if expose_alias:
+        host.define_enum("Kind", CalendarDayType)
+    snapshot = host.freeze()
+    member = TypeDescriptor("enum", name="calendars.DayType")
+    owner = TypeDescriptor("class", name="calendars.DayType")
+    assert snapshot.bindings["selected"].type == member
+    assert snapshot.bindings["LocalDay"].type.name == "DayType"
+    for name in ("calendars.DayType", "Kind") if expose_alias else ("calendars.DayType",):
+        valid = analyze_expression(
+            f"(classify({name}.Holiday), inspect_class({name}), classify(selected))",
+            environment=snapshot,
+        )
+        assert not valid.diagnostics
+        assert valid.expression_types[0].type.args == (
+            member,
+            TypeDescriptor("named", name="bool"),
+            member,
+        )
+        draft = analyze_expression(f"classify({name}.", environment=snapshot)
+        cursor = draft.documents[0].syntax.document.span.end
+        context = draft.get_context_at(cursor)
+        assert context and context.receiver_type == owner and context.expected_type == member
+        assert context.signature and context.signature.signatures[0].parameters[0].type == member
+        assert {item.label: item.type for item in draft.get_completions_at(cursor)} == {
+            "BusinessDay": member,
+            "Holiday": member,
+            "Undefined": member,
+        }
+    invalid = analyze_expression(
+        "(classify(calendars.DayType), inspect_class(calendars.DayType.Holiday), "
+        "classify(LocalDay.Holiday))",
+        environment=snapshot,
+    )
+    assert [(d.code, d.expected_type, d.actual_type) for d in invalid.diagnostics] == [
+        ("LCL152191", "calendars.DayType", "type[calendars.DayType]"),
+        ("LCL152191", "type[calendars.DayType]", "calendars.DayType"),
+        ("LCL152191", "calendars.DayType", "DayType"),
+    ]

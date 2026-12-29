@@ -164,6 +164,17 @@ configuration analysis use the same signatures for `my_cal.shift_bd` and
 in the host snapshot are available. A snapshot built with `base=standard`
 already includes those signatures.
 
+In LCL, `calendars.DayType` refers to the enum class. A parameter or
+configuration field annotated with `type[DayType]` accepts that class.
+For a `DayType` parameter, pass a member such as
+`calendars.DayType.BusinessDay` or the result of
+`calendars.ALL_WEEKDAYS.get_day_type(day)`. Both refer to the same
+[Python enum](host-types.md#read-trusted-python-annotations).
+
+The version 1 catalog describes the namespace entry with `kind="enum"`.
+Expression and configuration queries report `kind="class"` for the class
+itself and `kind="enum"` for a member.
+
 The numeric overloads include date differences. For two dates `a` and `b`,
 `abs(a - b)` returns a `timedelta`. Dividing one duration by another with
 `divmod` returns an integer quotient and a `timedelta` remainder.

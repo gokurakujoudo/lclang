@@ -279,3 +279,58 @@ def test_overloaded_builtins_keep_argument_boundaries() -> None:
         bindings["SnowflakeGenerator"].type.signatures[0].return_type.name == "SnowflakeGenerator"
     )
     assert bindings["recursive"].type.signatures[0].return_type.kind == "callable"
+
+
+@pytest.mark.asyncio
+async def test_calendar_enum_entry_is_a_class_at_runtime_and_in_editor_queries() -> None:
+    """Keep the catalog and version 1 metadata stable while projecting the class object."""
+    from datetime import date
+
+    from lclang.lang import define_frame, define_module
+    from lclang.lang.analysis import AnalysisOptions, analyze_expression
+    from lclang.lang.types import export_type_metadata
+
+    module = define_module(
+        "day_types",
+        {
+            "owner": "calendars.DayType",
+            "member": "calendars.DayType.BusinessDay",
+            "value": "calendars.ALL_WEEKDAYS.get_day_type(day)",
+        },
+    )
+    async with define_frame(module, preset={"day": date(2026, 12, 21)}) as frame:
+        assert await frame.get("owner") is DayType
+        assert await frame.get("member") is DayType.BusinessDay
+        assert await frame.get("value") is DayType.BusinessDay
+
+    catalog = get_standard_types()
+    before = export_type_metadata(catalog)
+    assert before["schema_version"] == 1
+    owner = TypeDescriptor("class", name="calendars.DayType")
+    member = TypeDescriptor("enum", name="calendars.DayType")
+    options = AnalysisOptions(include_standard_types=False)
+    draft = analyze_expression("calendars.Day", environment=catalog, options=options)
+    (choice,) = draft.get_completions_at(draft.documents[0].syntax.document.span.end)
+    assert choice.label == "DayType" and choice.type == owner
+    result = analyze_expression("calendars.DayType", environment=catalog, options=options)
+    assert not result.diagnostics and result.expression_types[0].type == owner
+    symbol = next(s for s in result.symbols if s.qualified_name == "calendars.DayType")
+    assert symbol.type == owner
+    assert get_members(catalog, "calendars")["DayType"].type == member
+    assert export_type_metadata(catalog) == before
+
+    host = TypeEnvironment(base=catalog)
+    host.define_member("calendars", MemberSpec("DayType", member))
+    explicit = analyze_expression("calendars.DayType", environment=host.freeze())
+    assert explicit.expression_types[0].type == member
+
+
+def test_python_class_named_after_the_full_calendar_path_stays_separate() -> None:
+    """A dynamically named class cannot inherit the calendar enum's members."""
+    host = TypeEnvironment(base=get_standard_types())
+    host.define_variable("custom", type("calendars.DayType", (), {}))
+    snapshot = host.freeze()
+    assert snapshot.bindings["custom"].type == TypeDescriptor(
+        "instance", name="host.calendars.DayType"
+    )
+    assert snapshot.declarations["calendars.DayType"].kind == "enum"

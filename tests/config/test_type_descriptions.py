@@ -88,3 +88,63 @@ def test_enum_annotation_and_runtime_fallback_distinguish_class_objects() -> Non
     ]
     assert result.diagnostics[0].actual_type == "State"
     assert result.diagnostics[0].expected_type == "type[State]"
+
+
+def test_calendar_fields_distinguish_the_enum_class_and_members() -> None:
+    """Match calendar results to the same Python enum as a direct member reference."""
+    from datetime import date
+    from typing import cast
+
+    from lclang.lang.types import TypeEnvironment
+    from lclang.utils.calendar import DayType
+
+    host = TypeEnvironment()
+    host.define_variable("day", date)
+    schema = ConfigSchema()
+    schema.define_field("values.*", DayType)
+    schema.define_field("classes.*", type[DayType])
+    draft = (
+        "values.a: calendars.DayType.BusinessDay\n"
+        "values.b: calendars.ALL_WEEKDAYS.get_day_type(day)\n"
+        "values.c: calendars.DayType\n"
+        "classes.a: calendars.DayType\n"
+        "classes.b: calendars.DayType.BusinessDay\n"
+        "classes.c: calendars.ALL_WEEKDAYS.get_day_type(day)"
+    )
+    result = analyze_config(draft, schema=schema, environment=host.freeze())
+    member = "calendars.DayType"
+    owner = "type[calendars.DayType]"
+    assert [
+        (d.code, d.span.start.line, d.expected_type, d.actual_type)
+        for d in result.diagnostics
+        if d.span
+    ] == [
+        ("LCL341191", 3, member, owner),
+        ("LCL341191", 5, owner, member),
+        ("LCL341191", 6, owner, member),
+    ]
+    fields = cast(dict[str, dict[str, object]], schema.export_metadata()["fields"])
+    assert fields["values.*"]["type"] == {"kind": "enum", "name": member}
+    assert fields["classes.*"]["type"] == {"kind": "class", "name": member}
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_calendar_field_compatibility_only_relaxes_published_member_values(strict: bool) -> None:
+    """Matching strings still cannot supply a class object, even in compatibility mode."""
+    from lclang.lang.analysis import AnalysisOptions
+    from lclang.utils.calendar import DayType
+
+    schema = ConfigSchema()
+    schema.define_field("day", DayType)
+    schema.define_field("owner", type[DayType])
+    schema.define_field("other", DayType)
+    result = analyze_config(
+        'day: "Holiday"\nowner: "Holiday"\nother: "Workday"',
+        schema=schema,
+        options=AnalysisOptions(strict_enums=strict),
+    )
+    assert [(d.code, d.severity) for d in result.diagnostics] == [
+        ("LCL341191", "error" if strict else "warning"),
+        ("LCL341191", "error"),
+        ("LCL341191", "error"),
+    ]

@@ -1,10 +1,12 @@
 """Static type catalog for the canonical LCL environment.
 
-Defines ``get_standard_types`` and ``declare_utilities``.
+Defines ``get_standard_types``, ``resolve_standard_members`` and ``declare_utilities``.
 """
 
+from dataclasses import replace
+
 from lclang.lang.stdlib.builtin_signatures import declare_builtins
-from lclang.lang.stdlib.calendar_signatures import declare_calendars
+from lclang.lang.stdlib.calendar_signatures import DAY_TYPE_ENTRY, declare_calendars
 from lclang.lang.stdlib.namespace_signatures import declare_environment, declare_namespaces
 from lclang.lang.stdlib.signature_types import (
     DATE,
@@ -21,6 +23,7 @@ from lclang.lang.types import (
     CallableSignature,
     MemberSpec,
     ParameterSpec,
+    TypeDeclaration,
     TypeDescriptor,
     TypeEnvironment,
     TypeSnapshot,
@@ -44,6 +47,28 @@ def get_standard_types() -> TypeSnapshot:
     declare_environment(environment)
     declare_calendars(environment)
     return environment.freeze()
+
+
+def resolve_standard_members(declarations: dict[str, TypeDeclaration]) -> None:
+    """Give the standard enum entry its class type for inference and editor queries.
+
+    The version 1 catalog uses an enum descriptor for both the class and its members.
+    Only the original namespace entry denotes the class. A host replacement can
+    describe an ordinary enum value under the same name.
+
+    :param declarations: Local copy of the merged declarations for one analysis.
+    """
+    calendars = declarations.get("calendars")
+    if calendars is not None:
+        members = tuple(
+            (
+                replace(member, type=replace(member.type, kind="class"))
+                if member is DAY_TYPE_ENTRY
+                else member
+            )
+            for member in calendars.members
+        )
+        declarations["calendars"] = replace(calendars, members=members)
 
 
 def declare_utilities(environment: TypeEnvironment) -> None:

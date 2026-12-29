@@ -89,6 +89,13 @@ by passing an explicit `MemberSpec` with `public_value`. If you register
 the declaration retains the Python name `State`. This keeps annotations
 and member references tied to the same enum.
 
+For `DayType` from `lclang.utils.calendar`, annotations and enum aliases
+use the standard identifier `calendars.DayType`. If your editor previously
+looked up this Python type as `DayType`, use `calendars.DayType` in type
+metadata and manual descriptors. A host enum with the Python name
+`DayType` keeps its own identity. The visible alias you choose in
+`define_enum("Kind", DayType)` remains `Kind`.
+
 The reader handles ordinary and keyword-only parameters, positional-only
 parameters, both variadic forms, overloads, inherited annotations,
 properties, static and class methods, and operators such as `__and__`.
