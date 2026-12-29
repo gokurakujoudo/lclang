@@ -114,6 +114,16 @@
 - Constructing a Frame or dependency graph no longer scans every binding
   for each definition.
 
+### Configuration expansion
+
+- Set `ConfigLoadLimits(max_placements=...)` to count repeated introductions
+  of a cached document. Each load or analysis counts its own root and children.
+  The default leaves the number of placements unrestricted.
+- Static analysis now shares immutable editor tokens for repeated imports.
+  Each occurrence keeps its own declarations, diagnostics and symbols.
+- Tutorial 19 uses reviewed text for execution. An additional example
+  rejects a new dynamic path until the host has reviewed it.
+
 ### Expression editing
 
 - An empty argument in a draft call no longer redirects member references
