@@ -1,6 +1,6 @@
 """Shared validation helpers for CLI declarations and values.
 
-Defines ``normalize_text``, ``is_lcl_identifier``, ``require_lcl_qualified_name``,
+Defines ``normalize_text``, ``require_lcl_qualified_name``,
 ``require_command_segment``, ``freeze_mapping``.
 """
 
@@ -11,11 +11,9 @@ from collections.abc import Mapping
 from types import MappingProxyType
 
 from lclang.cli.invocation_key import CLI_RUNTIME_KEYS
-from lclang.error import CliErrorCode, LclCliError, LclSyntaxError
+from lclang.error import CliErrorCode, LclCliError
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_failure
-from lclang.lang import parse_expression
-from lclang.lang.ast import LclName
 from lclang.lang.common.binding_names import validate_qualified_name
 
 # Scoped names used to resolve effective logger configuration.
@@ -43,21 +41,6 @@ def normalize_text(value: str, field: str) -> str:
             f"{field} must be text", code=CliErrorCode.E13_ARGUMENT_MUST_BE_TEXT
         )
     return " ".join(value.split())
-
-
-@guard_failure(LclCliError, CliErrorCode.E13_CLI_DECLARATION_VALIDATION_NATIVE_FAILURE)
-def is_lcl_identifier(value: object) -> bool:
-    """Report whether a value is one complete LCL identifier.
-
-    :param value: Candidate value.
-    :returns: Whether parsing selects exactly an identifier node.
-    """
-    if not isinstance(value, str) or not value:
-        return False
-    try:
-        return isinstance(parse_expression(value), LclName)
-    except LclSyntaxError, ValueError, LclValidationError:
-        return False
 
 
 @guard_failure(LclCliError, CliErrorCode.E13_CLI_DECLARATION_VALIDATION_NATIVE_FAILURE)

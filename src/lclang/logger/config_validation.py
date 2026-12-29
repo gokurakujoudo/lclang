@@ -1,7 +1,7 @@
 """Shared validation and immutable declaration snapshots.
 
-Defines ``mapping``, ``fields``, ``freeze``, ``level``, ``boolean``, ``positive``,
-``names``.
+Defines ``make_setting_error``, ``mapping``, ``fields``, ``freeze``, ``level``,
+``boolean``, ``positive``, ``names``.
 """
 
 from __future__ import annotations
@@ -17,6 +17,19 @@ from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_failure
 
 
+def make_setting_error(path: str, detail: str, *, code: LoggerErrorCode) -> LclValidationError:
+    """Keep the setting address separate from the explanation shown to readers.
+
+    :param path: Qualified name of the invalid field.
+    :param detail: Description of the rejected value or missing setting.
+    :param code: Stable failure category chosen by the validator.
+    :returns: Validation error carrying the original field path.
+    """
+    error = LclValidationError(f"{path}: {detail}", code=code)
+    error.field_path = path
+    return error
+
+
 @guard_failure(LclLoggerError, LoggerErrorCode.E12_LOGGER_CONFIGURATION_VALIDATION_NATIVE_FAILURE)
 def mapping(value: object, path: str) -> dict[str, object]:
     """Copy a string-keyed mapping.
@@ -29,8 +42,9 @@ def mapping(value: object, path: str) -> dict[str, object]:
     if not isinstance(value, Mapping) or any(
         not isinstance(key, str) for key in cast(Mapping[object, object], value)
     ):
-        raise LclValidationError(
-            f"{path}: expected a string-keyed mapping",
+        raise make_setting_error(
+            path,
+            "expected a string-keyed mapping",
             code=LoggerErrorCode.E12_LOGGER_CONFIGURATION_REQUIRES_STRING_KEYS,
         )
     return dict(cast(Mapping[str, object], value))
@@ -49,24 +63,27 @@ def fields(value: object, allowed: set[str], path: str) -> dict[str, object]:
     result = mapping(value, path)
     unknown = result.keys() - allowed
     if unknown:
-        raise LclValidationError(
-            f"{path}.{sorted(unknown)[0]}: unknown logger field",
+        raise make_setting_error(
+            f"{path}.{sorted(unknown)[0]}",
+            "unknown logger field",
             code=LoggerErrorCode.E12_UNKNOWN_LOGGER_CONFIGURATION_FIELD,
         )
     return result
 
 
 @guard_failure(LclLoggerError, LoggerErrorCode.E12_LOGGER_CONFIGURATION_VALIDATION_NATIVE_FAILURE)
-def freeze(value: Mapping[str, object]) -> Mapping[str, object]:
+def freeze(value: object, path: str) -> Mapping[str, object]:
     """Detach nested configuration containers without copying streams.
 
     :param value: Validated declaration.
+    :param path: Qualified path for nested mapping failures.
     :returns: Read-only declaration retaining absent fields.
+    :raises LclValidationError: If a nested declaration has a non-string key.
     """
     return MappingProxyType(
         {
             key: (
-                freeze(mapping(cast(Mapping[object, object], item), key))
+                freeze(cast(Mapping[object, object], item), f"{path}.{key}")
                 if isinstance(item, Mapping)
                 else (
                     tuple(cast(list[object] | tuple[object, ...], item))
@@ -74,7 +91,7 @@ def freeze(value: Mapping[str, object]) -> Mapping[str, object]:
                     else item
                 )
             )
-            for key, item in value.items()
+            for key, item in mapping(value, path).items()
         }
     )
 
@@ -91,8 +108,9 @@ def level(value: object, path: str) -> int:
     if isinstance(value, str):
         value = logging.getLevelNamesMapping().get(value.upper())
     if type(value) is not int or value < 0:
-        raise LclValidationError(
-            f"{path}: expected a logging level",
+        raise make_setting_error(
+            path,
+            "expected a logging level",
             code=LoggerErrorCode.E12_INVALID_LOGGING_LEVEL,
         )
     return value
@@ -108,8 +126,9 @@ def boolean(value: object, path: str) -> bool:
     :raises LclValidationError: If the value is not Boolean.
     """
     if not isinstance(value, bool):
-        raise LclValidationError(
-            f"{path}: expected bool (use LCL[False] in CLI overrides)",
+        raise make_setting_error(
+            path,
+            "expected bool (use LCL[False] in CLI overrides)",
             code=LoggerErrorCode.E12_LOGGER_FLAG_MUST_BE_BOOLEAN,
         )
     return value
@@ -125,13 +144,15 @@ def positive(value: object, path: str) -> float:
     :raises LclValidationError: If the duration is invalid.
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise LclValidationError(
-            f"{path}: expected positive seconds",
+        raise make_setting_error(
+            path,
+            "expected positive seconds",
             code=LoggerErrorCode.E12_LOGGER_DURATION_MUST_BE_POSITIVE_SECONDS,
         )
     if not math.isfinite(value) or value <= 0:
-        raise LclValidationError(
-            f"{path}: expected positive seconds",
+        raise make_setting_error(
+            path,
+            "expected positive seconds",
             code=LoggerErrorCode.E12_LOGGER_DURATION_MUST_BE_POSITIVE_SECONDS,
         )
     return float(value)
@@ -150,8 +171,9 @@ def names(value: object, path: str) -> tuple[str, ...]:
         not isinstance(item, str) or not item
         for item in cast(list[object] | tuple[object, ...], value)
     ):
-        raise LclValidationError(
-            f"{path}: expected nonempty logger names in a list or tuple",
+        raise make_setting_error(
+            path,
+            "expected nonempty logger names in a list or tuple",
             code=LoggerErrorCode.E12_LOGGER_NAMES_REQUIRE_NONEMPTY_TEXT_SEQUENCE,
         )
     return tuple(cast(list[str] | tuple[str, ...], value))

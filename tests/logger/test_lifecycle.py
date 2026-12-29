@@ -201,6 +201,7 @@ async def test_cancelled_exit_waits_for_drain_and_drops_late_records() -> None:
         assert not awaitable_logger.isEnabledFor(20)
         awaitable_logger.info("late")
         runtime.handler.emit(logging.makeLogRecord({"msg": "late raw"}))
+        assert runtime.metrics.records_pending == runtime.metrics.peak_pending == 1
         with pytest.raises(LclStateError, match="closing"):
             await use_logger()
     finally:
@@ -210,6 +211,8 @@ async def test_cancelled_exit_waits_for_drain_and_drops_late_records() -> None:
     assert logging.root.handlers is original
     assert "accepted" in stream.getvalue() and "late" not in stream.getvalue()
     assert runtime.metrics.records_written == 1
+    assert runtime.metrics.records_enqueued == runtime.metrics.records_dispatched == 1
+    assert runtime.metrics.records_pending == 0
 
 
 @pytest.mark.asyncio

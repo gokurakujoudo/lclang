@@ -1,13 +1,16 @@
 """Public Frame configuration resolution without a CLI invocation."""
 
 import logging
+from copy import copy
 from io import StringIO
+from unittest.mock import patch
 
 import pytest
 
 from lclang.error import LclValidationError
 from lclang.lang import define_frame, define_module
 from lclang.lang.runtime import Frame
+from lclang.lang.runtime.frame.scoped_proxy import FrameProxy
 from lclang.logger import (
     ConsoleConfig,
     FileConfig,
@@ -22,6 +25,107 @@ from lclang.logger import (
     use_logger_handler,
 )
 from lclang.logger.frame_logger_config import logger_source, verbose_config
+
+
+@pytest.mark.asyncio
+async def test_leaf_validation_keeps_path_and_native_control_flow() -> None:
+    """The logger annotates ordinary errors and preserves stop signals by identity."""
+    async with define_frame(define_module("bad", {"logger.level": '"INFO"'})) as frame:
+        signal = StopAsyncIteration()
+        with (
+            patch.object(FrameProxy, "get", side_effect=signal),
+            pytest.raises(StopAsyncIteration) as stopped,
+        ):
+            await resolve_logger_config(frame)
+        assert stopped.value is signal
+        cause = ValueError("invalid value")
+        with (
+            patch.object(FrameProxy, "get", side_effect=cause),
+            pytest.raises(LclValidationError) as caught,
+        ):
+            await resolve_logger_config(frame)
+        assert caught.value.field_path == "logger.level"
+        assert caught.value.__cause__ is cause
+
+
+def test_verbose_changes_thresholds_without_rebuilding_other_policies() -> None:
+    """Borrowed streams and disabled sinks retain their original settings."""
+    stream = StringIO()
+    config = LoggerHandlerConfig(
+        level="ERROR",
+        timezone="utc",
+        traceback_style="full",
+        capture_warnings=True,
+        takeover_loggers=("service",),
+        console={"stream": stream, "level": "WARNING"},
+        file={"default": {"enabled": False}, "audit": {"level": "ERROR"}},
+    )
+    with patch.object(
+        LoggerHandlerConfig,
+        "resolved_console",
+        autospec=True,
+        side_effect=LoggerHandlerConfig.resolved_console,
+    ) as resolve:
+        verbose = verbose_config(config)
+    assert sum(call.args[0] is config for call in resolve.call_args_list) == 1
+    assert verbose.resolved_console().stream is stream
+    assert verbose.level == verbose.resolved_console().level == logging.DEBUG
+    assert verbose.timezone == "utc" and verbose.traceback_style == "full"
+    assert verbose.capture_warnings and verbose.takeover_loggers == ("service",)
+    assert not verbose.resolved_files()["audit"].enabled
+    assert verbose.resolved_files()["audit"].level == logging.ERROR
+    assert config.level == logging.ERROR and config.resolved_console().level == logging.WARNING
+
+
+def test_verbose_preserves_explicit_and_inherited_low_thresholds() -> None:
+    """An already verbose sink needs no local override of its template."""
+    config = LoggerHandlerConfig(
+        console={"level": "DEBUG"},
+        file={"default": {"directory": "unused", "level": "NOTSET"}, "service": {}},
+    )
+    verbose = verbose_config(config)
+    assert verbose.file["service"] == {}
+    assert verbose.console == config.console
+    assert verbose.resolved_files()["service"].level == logging.NOTSET
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"app": {"rotation": 42}},
+        {"app": {"rotation": {1: "mode"}}},
+    ],
+)
+def test_invalid_nested_logger_settings_have_their_complete_path(files: dict[str, object]) -> None:
+    """A malformed nested mapping retains the sink and namespace."""
+    with pytest.raises(LclValidationError) as caught:
+        LoggerHandlerConfig(file=files)
+    assert caught.value.field_path == "logger.file.app.rotation"
+    assert copy(caught.value).field_path == caught.value.field_path
+    assert copy(LclValidationError("generic")).field_path is None
+
+
+@pytest.mark.asyncio
+async def test_source_lookup_uses_the_field_even_when_message_changes() -> None:
+    """A changed explanation cannot redirect lookup to another declaration."""
+    with pytest.raises(LclValidationError) as caught:
+        LoggerHandlerConfig(file={"audit": {"enabled": False, "encoding": "no-such-codec"}})
+    error = caught.value
+    assert error.field_path == "logger.file.audit.encoding"
+    assert isinstance(error.__cause__, LookupError)
+    error.args = ("new wording: no field prefix",)
+    async with (
+        define_frame(define_module("parent", {"logger.file.audit.encoding": '"utf-8"'})) as parent,
+        parent.derive(define_module("child", {"logger.level": '"INFO"'})) as child,
+    ):
+        with (
+            patch("lclang.logger.frame_logger_config.handler_config", side_effect=error),
+            pytest.raises(LclValidationError, match="new wording.*parent") as located,
+        ):
+            await resolve_logger_config(child)
+    assert located.value.field_path == error.field_path
+    assert located.value.__cause__ is error.__cause__
+    assert located.value.code == error.code
 
 
 @pytest.mark.asyncio
@@ -93,11 +197,13 @@ async def test_present_namespace_is_never_treated_as_absent(source: str) -> None
 async def test_invalid_logger_namespace_and_expression_report_paths() -> None:
     """Scalar replacement and failing configuration expressions fail before entry."""
     async with define_frame(define_module("bad", {"logger": "1"})) as frame:
-        with pytest.raises(LclValidationError, match="FrameProxy"):
+        with pytest.raises(LclValidationError, match="FrameProxy") as caught:
             await resolve_logger_config(frame)
+        assert caught.value.field_path == "logger"
     async with define_frame(define_module("bad", {"logger.console.level": "1 / 0"})) as frame:
-        with pytest.raises(LclValidationError, match="logger.console.level"):
+        with pytest.raises(LclValidationError, match="logger.console.level") as caught:
             await resolve_logger_config(frame)
+        assert caught.value.field_path == "logger.console.level"
 
 
 def test_verbose_preserves_disabled_console_level() -> None:

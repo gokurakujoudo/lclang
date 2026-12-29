@@ -17,7 +17,14 @@ from typing import cast
 from lclang.error import LclLoggerError, LoggerErrorCode
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_constructor, guard_failure
-from lclang.logger.config_validation import boolean, fields, level, names, positive
+from lclang.logger.config_validation import (
+    boolean,
+    fields,
+    level,
+    make_setting_error,
+    names,
+    positive,
+)
 from lclang.logger.rotation_policy import RotationConfig, rotation_config
 
 # Unitless field names from the public logger schema; shared with the CLI adapter for validation.
@@ -88,8 +95,9 @@ def console_config(value: object) -> ConsoleConfig:
     if stream not in ("stdout", "stderr") and not (
         callable(getattr(stream, "write", None)) and callable(getattr(stream, "flush", None))
     ):
-        raise LclValidationError(
-            f"{path}.stream: expected stdout, stderr, or a text stream",
+        raise make_setting_error(
+            f"{path}.stream",
+            "expected stdout, stderr, or a text stream",
             code=LoggerErrorCode.E31_CONSOLE_STREAM_TYPE,
         )
     return ConsoleConfig(
@@ -109,23 +117,26 @@ def leaf_filename(value: object, path: str) -> str:
     :raises LclValidationError: If the name or substitution is invalid.
     """
     if not isinstance(value, str) or not value or value in (".", ".."):
-        raise LclValidationError(
-            f"{path}: expected nonempty leaf filename",
+        raise make_setting_error(
+            path,
+            "expected nonempty leaf filename",
             code=LoggerErrorCode.E31_SINK_FILENAME_MUST_BE_NONEMPTY_LEAF,
         )
     if any(char in value for char in '/\\\x00\n\r<>:"|?*') or value.endswith((" ", ".")):
-        raise LclValidationError(
-            f"{path}: expected portable leaf filename",
+        raise make_setting_error(
+            path,
+            "expected portable leaf filename",
             code=LoggerErrorCode.E31_SINK_FILENAME_MUST_BE_PORTABLE_LEAF,
         )
     try:
         parts = list(Formatter().parse(value))
     except (ValueError, LclValidationError) as error:
-        raise LclValidationError(f"{path}: {error}", code=LoggerErrorCode.E31_VALUE) from error
+        raise make_setting_error(path, str(error), code=LoggerErrorCode.E31_VALUE) from error
     for _, key, spec, conversion in parts:
         if key is not None and (key not in ("pid", "process") or spec or conversion):
-            raise LclValidationError(
-                f"{path}: only {{pid}} and {{process}} are supported",
+            raise make_setting_error(
+                path,
+                "only {pid} and {process} are supported",
                 code=LoggerErrorCode.E31_UNSUPPORTED_SINK_FILENAME_PLACEHOLDER,
             )
     return value
@@ -147,26 +158,29 @@ def file_config(name: str, value: Mapping[str, object], *, template: bool = Fals
     enabled = boolean(data.get("enabled", True), f"{path}.enabled")
     directory = data.get("directory")
     if directory is not None and not isinstance(directory, (str, os.PathLike)):
-        raise LclValidationError(
-            f"{path}.directory: expected a path",
+        raise make_setting_error(
+            f"{path}.directory",
+            "expected a path",
             code=LoggerErrorCode.E31_SINK_DIRECTORY_TYPE,
         )
     if enabled and not template and not directory:
-        raise LclValidationError(
-            f"{path}.directory: enabled sink requires a directory",
+        raise make_setting_error(
+            f"{path}.directory",
+            "enabled sink requires a directory",
             code=LoggerErrorCode.E31_ENABLED_SINK_REQUIRES_DIRECTORY,
         )
     encoding = data.get("encoding", "utf-8")
     if not isinstance(encoding, str):
-        raise LclValidationError(
-            f"{path}.encoding: expected encoding name",
+        raise make_setting_error(
+            f"{path}.encoding",
+            "expected encoding name",
             code=LoggerErrorCode.E31_SINK_ENCODING_NAME_TYPE,
         )
     try:
         codecs.lookup(encoding)
     except LookupError as error:
-        raise LclValidationError(
-            f"{path}.encoding: {error}", code=LoggerErrorCode.E31_UNKNOWN_SINK_ENCODING
+        raise make_setting_error(
+            f"{path}.encoding", str(error), code=LoggerErrorCode.E31_UNKNOWN_SINK_ENCODING
         ) from error
     return FileConfig(
         enabled,
