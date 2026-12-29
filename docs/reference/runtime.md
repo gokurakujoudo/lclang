@@ -317,6 +317,17 @@ reconciliation. Before evaluation all static edges are inactive. Cached reads
 do not add observations. Deferred function/generator lookups extend their
 defining source's published trace. Parent lookups route to the owner.
 
+Before the first evaluation, the static edges reflect the bindings visible
+now. For example, if `total` reads `service.port` and its Frame has no
+`service` scope, the static target is `service`. Mix in `{"service.port": 3}`
+on that Frame or an ancestor and the target becomes `service.port`.
+
+Once an evaluation publishes a value or an ordinary failure, its static
+edges describe the names in scope when that evaluation began. Later calls
+to `mixin` leave that evidence and the cached outcome together. Call
+`await frame.recalculate("total")` to evaluate against the new bindings.
+Snapshots you already hold stay unchanged.
+
 `lclang.lang.runtime.build_dependency_graph(frame)` performs a separate static,
 non-evaluating hierarchy analysis. It returns `FrameDependencyGraph` with
 qualified `FrameDependencyBinding` definitions/value terminals and

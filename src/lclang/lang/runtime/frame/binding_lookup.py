@@ -256,33 +256,39 @@ def validate_frame_hierarchy(frame: object) -> None:
     :param frame: Child-most effective Frame.
     :raises LclValidationError: If real ancestor/descendant keys coexist.
     """
-    validate_real_conflicts(hierarchy_real_names(frame))
+    names = hierarchy_real_names(frame)
+    validate_real_conflicts(names)
     validate_namespace_conflicts(
         (name for owner in walk_hierarchy(frame) for name in owner.module.namespace_names),
-        hierarchy_real_names(frame),
+        names,
     )
 
 
 @guard_failure(LclValidationError, RuntimeErrorCode.E32_BINDING_LOOKUP_NATIVE_FAILURE)
-def validate_mixin_tree(frame: object, values: Mapping[str, object]) -> None:
+def validate_mixin_tree(frame: object, values: Mapping[str, object]) -> tuple[Frame, ...]:
     """Validate a prospective mixin against every live descendant.
 
     :param frame: Frame receiving the update.
     :param values: Complete prospective local values.
+    :returns: Open Frames whose visible names change together on commit.
     :raises LclValidationError: If any affected hierarchy would conflict.
     """
+    affected: list[Frame] = []
     pending = [cast("Frame", frame)]
     while pending:
         current = pending.pop()
         lifecycle = current._lifecycle
         if bool(getattr(lifecycle, "closing", False) or getattr(lifecycle, "closed", False)):
             continue
-        validate_real_conflicts(hierarchy_real_names(current, (frame, values)))
+        names = hierarchy_real_names(current, (frame, values))
+        validate_real_conflicts(names)
         validate_namespace_conflicts(
             (name for owner in walk_hierarchy(current) for name in owner.module.namespace_names),
-            hierarchy_real_names(current, (frame, values)),
+            names,
         )
+        affected.append(current)
         pending.extend(tuple(current._children))
+    return tuple(affected)
 
 
 @guard_failure(LclEvaluationError, RuntimeErrorCode.E32_BINDING_LOOKUP_NATIVE_FAILURE)

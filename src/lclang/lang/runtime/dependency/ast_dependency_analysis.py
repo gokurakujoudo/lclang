@@ -1,12 +1,13 @@
 """Pure scope-aware static dependency analysis over semantic AST.
 
-Defines ``analyze_dependencies``, ``internal_visit``, ``internal_visit_comprehension``,
+Defines ``analyze_dependencies``, ``analyze_scoped_dependencies``, ``internal_visit``,
+``internal_visit_comprehension``,
 ``internal_visit_try``, ``internal_visit_handler``, ``internal_weaken``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Set
 
 from lclang.error import LclEvaluationError, RuntimeErrorCode
 from lclang.error.operation_guard import guard_failure
@@ -28,7 +29,10 @@ from lclang.lang.ast import (
     LclWith,
 )
 from lclang.lang.runtime.dependency.dependency_types import DependencyKind, DependencyReference
-from lclang.lang.runtime.dependency.qualified_dependency import qualify_dependency_references
+from lclang.lang.runtime.dependency.qualified_dependency import (
+    collect_scoped_roots,
+    qualify_dependency_references,
+)
 
 type Comprehension = (
     LclGenerator | LclListComprehension | LclSetComprehension | LclDictComprehension
@@ -59,9 +63,21 @@ def analyze_dependencies(
     .. note::
        Attribute names, keyword labels, and lexical binding sites are excluded.
     """
+    return analyze_scoped_dependencies(node, collect_scoped_roots(scoped_names))
+
+
+def analyze_scoped_dependencies(
+    node: LclAstNode, roots: Set[str]
+) -> tuple[DependencyReference, ...]:
+    """Analyze one definition with an index shared by its siblings.
+
+    :param node: Expression to visit in evaluation order.
+    :param roots: Visible scoped roots prepared by the graph or Frame.
+    :returns: Free references with their qualified names and original ranges.
+    """
     references: list[DependencyReference] = []
     internal_visit(node, DependencyKind.EAGER, frozenset(), references)
-    return qualify_dependency_references(node, tuple(references), scoped_names)
+    return qualify_dependency_references(node, tuple(references), roots)
 
 
 def internal_visit(

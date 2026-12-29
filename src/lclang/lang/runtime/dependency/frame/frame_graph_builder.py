@@ -1,6 +1,6 @@
 """Pure Frame hierarchy dependency graph construction.
 
-Defines ``build_frame_dependency_graph``, ``build_frame_edges``, ``edges_for_node``.
+Defines ``build_frame_dependency_graph``, ``build_frame_edges``.
 """
 
 from __future__ import annotations
@@ -13,9 +13,8 @@ from lclang.error.operation_guard import guard_failure
 if TYPE_CHECKING:
     from lclang.lang.runtime.frame.frame import Frame
 
-from lclang.lang.ast import LclAstNode
 from lclang.lang.common.identifiers import VarName
-from lclang.lang.runtime.dependency.ast_dependency_analysis import analyze_dependencies
+from lclang.lang.runtime.dependency.ast_dependency_analysis import analyze_scoped_dependencies
 from lclang.lang.runtime.dependency.frame.frame_binding_resolution import (
     collect_frames,
     resolve_frame_binding,
@@ -26,6 +25,7 @@ from lclang.lang.runtime.dependency.frame.frame_dependency_graph import (
     FrameDependencyEdge,
     FrameDependencyGraph,
 )
+from lclang.lang.runtime.dependency.qualified_dependency import collect_scoped_roots
 
 
 @guard_failure(LclEvaluationError, RuntimeErrorCode.E44_DEPENDENCY_RESOLUTION_NATIVE_FAILURE)
@@ -61,7 +61,7 @@ def build_frame_dependency_graph(frame: Frame) -> FrameDependencyGraph:
                 )
                 values.append(selected)
                 value_map[(index, name)] = selected
-    edges = build_frame_edges(frames, definitions, definition_map, value_map)
+    edges = build_frame_edges(frames, definition_map, value_map)
     return FrameDependencyGraph(
         frames[0].frame_id,
         tuple(definitions),
@@ -73,14 +73,12 @@ def build_frame_dependency_graph(frame: Frame) -> FrameDependencyGraph:
 @guard_failure(LclEvaluationError, RuntimeErrorCode.E44_DEPENDENCY_RESOLUTION_NATIVE_FAILURE)
 def build_frame_edges(
     frames: tuple[Frame, ...],
-    definitions: list[FrameDependencyBinding],
     definition_map: dict[tuple[int, str], FrameDependencyBinding],
     value_map: dict[tuple[int, str], FrameDependencyBinding],
 ) -> tuple[FrameDependencyEdge, ...]:
     """Resolve every static occurrence from its defining owner.
 
     :param frames: Complete child-to-parent hierarchy.
-    :param definitions: Qualified definitions in matching hierarchy order.
     :param definition_map: Owner-index/name definition lookup.
     :param value_map: Owner-index/name host-value lookup.
     :returns: Occurrence-preserving resolved Frame dependency edges.
@@ -89,68 +87,21 @@ def build_frame_edges(
        Each parent definition starts lookup at its own hierarchy index.
     """
     edges: list[FrameDependencyEdge] = []
-    definition_index = 0
     for owner_index, frame in enumerate(frames):
-        for node in frame.module.definitions.values():
-            source = definitions[definition_index]
-            definition_index += 1
-            edges.extend(
-                edges_for_node(
-                    frames,
-                    owner_index,
-                    source,
-                    node,
-                    definition_map,
-                    value_map,
+        roots = collect_scoped_roots(
+            name
+            for owner in frames[owner_index:]
+            for name in (*owner.module.definitions, *owner.values)
+        )
+        for name, node in frame.module.definitions.items():
+            source = definition_map[owner_index, name]
+            for reference in analyze_scoped_dependencies(node, roots):
+                target, lookup_path = resolve_frame_binding(
+                    frames, owner_index, str(reference.name), definition_map, value_map
                 )
-            )
+                edges.append(
+                    FrameDependencyEdge(
+                        source, reference.name, target, reference.kind, reference.span, lookup_path
+                    )
+                )
     return tuple(edges)
-
-
-@guard_failure(LclEvaluationError, RuntimeErrorCode.E44_DEPENDENCY_RESOLUTION_NATIVE_FAILURE)
-def edges_for_node(
-    frames: tuple[Frame, ...],
-    owner_index: int,
-    source: FrameDependencyBinding,
-    node: LclAstNode,
-    definition_map: dict[tuple[int, str], FrameDependencyBinding],
-    value_map: dict[tuple[int, str], FrameDependencyBinding],
-) -> tuple[FrameDependencyEdge, ...]:
-    """Resolve one definition's free-name occurrences.
-
-    :param frames: Complete child-to-parent hierarchy.
-    :param owner_index: Index where definition evaluation starts lookup.
-    :param source: Qualified definition owning every returned edge.
-    :param node: Immutable definition syntax to analyze.
-    :param definition_map: Owner-index/name definition lookup.
-    :param value_map: Owner-index/name host-value lookup.
-    :returns: Ordered resolved edges for *node*.
-
-    .. note::
-       Static analysis preserves lazy and conditional dependency kinds.
-    """
-    result: list[FrameDependencyEdge] = []
-    scoped_names = tuple(
-        name
-        for frame in frames[owner_index:]
-        for name in (*frame.module.definitions, *frame.values)
-    )
-    for reference in analyze_dependencies(node, scoped_names=scoped_names):
-        target, lookup_path = resolve_frame_binding(
-            frames,
-            owner_index,
-            str(reference.name),
-            definition_map,
-            value_map,
-        )
-        result.append(
-            FrameDependencyEdge(
-                source,
-                reference.name,
-                target,
-                reference.kind,
-                reference.span,
-                lookup_path,
-            )
-        )
-    return tuple(result)
