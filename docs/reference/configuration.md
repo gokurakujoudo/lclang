@@ -343,9 +343,13 @@ Register the editor's current text for each available source. The analyzer
 normalizes paths without following symbolic links. It never opens a path,
 calls a source resolver or evaluates a file target.
 
+### Follow a definition across files
+
 <!-- lclang-doc-case: unsaved-analysis -->
 
-The root file imports the same set of defaults twice.
+The root file imports the same defaults for London and Tokyo. It changes
+the retry count for London only. Both copies of `limit` use the word
+`retries` at the same offset. Which line should an editor open?
 
 <!-- lclang-doc-file: root.lclcfg -->
 ```lclcfg
@@ -377,15 +381,59 @@ assert result.documents[1].syntax.revision == "draft-7"
 assert result.documents[2].alias == "tokyo"
 assert [ref.document_id for ref in result.references] == [1, 2]
 assert result.references[0].symbol_id != result.references[1].symbol_id
+
+# Each row gives the use document, definition document and definition line.
+for owner, destination, line in [(1, 0, 3), (2, 2, 2)]:
+    source = result.documents[owner].syntax.source
+    cursor = source.get_position_at(defaults.index("retries"))
+    definition = result.find_definition_at(cursor, document_id=owner)
+    assert definition and definition.span
+    assert definition.document_id == destination
+    assert definition.span.start.line == line
+
+    use, = result.find_references_of(
+        definition.span.start, document_id=definition.document_id
+    )
+    assert use.document_id == owner and use.span.start == cursor
+    assert use.symbol_id == definition.symbol_id
 ```
 
 <!-- /lclang-doc-case -->
 
-The host reads the two drafts in this example. An editor can pass unsaved
-strings instead. Both copies of `limit` refer to a local `retries` declaration.
-The London override changes only the first copy's binding. Documents retain
-their original positions, the parent document ID and the introduction span.
-Use the matching `document_id` for position queries. The root ID is zero.
+The host reads the drafts here. An editor can pass unsaved strings instead.
+London's use in document 1 points to the override on line 3 of the root
+document, whose ID is 0. Tokyo's use in document 2 points to line 2 of
+document 2. Each reverse query returns one [reference](analysis.md#read-a-reference)
+in the document where the query started. Use each reference's own
+`document_id` and `span` to highlight it.
+
+These IDs belong to one analysis result. After an edit, get the document
+IDs and positions from the new result together. Each imported document
+also records its parent ID and the span of the directive in that parent.
+
+### Read directive results
+
+Each `ImportResolution` in `result.imports` describes one directive.
+The analyzer visits a child and its directives before continuing with
+the next directive in the parent.
+
+| Field | Meaning |
+| --- | --- |
+| `site` | An `ImportSite` with the source path or logical name, revision, zero-based keyword offset and chain of parent sites. Pass it to `map_target()` to select a dynamic path for this occurrence. |
+| `kind` | `"using"` for an include or `"import"` for a named import. |
+| `optional` | `True` for `using?` and `import?`. Only a confirmed direct absence can be skipped. |
+| `alias` | The name written after `as`, including any dots, or `None` for an include. |
+| `status` | One of the five outcomes below. |
+| `target_path` | The normalized absolute path as a string when known, otherwise `None`. A path alone does not establish that the source exists. |
+| `document_id` | Index of the child in `result.documents` for a resolved directive, otherwise `None`. |
+
+| Status | What the editor knows |
+| --- | --- |
+| `resolved` | The analyzer added a document. An empty source counts, and a source with errors can still have diagnostics. |
+| `unresolved` | The analyzer needs a source, a path context or a current host selection. |
+| `missing` | The host confirmed absence. A required file produces an error. |
+| `cycle` | The target would reintroduce the current document or an ancestor. |
+| `invalid` | The analyzer rejected the path or reached a loading limit while following it. |
 
 `define_source(path, text, *, source_name=None, revision="")` records one
 revision. Empty text describes an existing source. `mark_missing(path)`
@@ -410,6 +458,58 @@ An unrelated file outside that scope still reports its own unbound names.
 Required absences, cycles, invalid targets and exceeded
 `ConfigLoadLimits` appear in the diagnostics. Character and declaration
 budgets count each distinct source once.
+
+<!-- lclang-doc-case: directive-outcomes -->
+
+In this draft, the host has an empty defaults file and knows that one
+file is missing. It has no information yet about `pending.lclcfg`.
+
+<!-- lclang-doc-file: root.lclcfg -->
+```lclcfg
+import f"{__dir__}/empty.lclcfg" as defaults
+using? f"{__dir__}/pending.lclcfg"
+using? f"{__dir__}/missing.lclcfg"
+using f"{__dir__}/missing.lclcfg"
+import f"{__dir__}/root.lclcfg" as again
+using f"{__dir__}/bad.json"
+```
+
+<!-- lclang-doc-exec -->
+```python
+from pathlib import Path
+
+from lclang.config import ConfigSources, analyze_config
+
+sources = ConfigSources()
+sources.define_source("empty.lclcfg", "")
+sources.mark_missing("missing.lclcfg")
+text = Path("root.lclcfg").read_text(encoding="utf-8")
+result = analyze_config(text, source_path="root.lclcfg", sources=sources, revision="3")
+empty, pending, optional, required, cycle, invalid = result.imports
+assert empty.site.revision == "3" and empty.site.offset == 0
+assert empty.kind == "import" and empty.alias == "defaults"
+assert empty.status == "resolved" and empty.document_id == 1
+assert pending.status == "unresolved" and pending.document_id is None
+assert pending.target_path == str(Path("pending.lclcfg").absolute())
+assert optional.kind == "using" and optional.alias is None
+assert optional.status == required.status == "missing"
+assert optional.optional and not required.optional
+assert cycle.status == "cycle" and cycle.document_id is None
+assert invalid.status == "invalid" and invalid.target_path is None
+assert [(d.span.start.line, d.code) for d in result.diagnostics if d.span] == [
+    (2, "LCL342381"),
+    (4, "LCL321711"),
+    (5, "LCL323960"),
+    (6, "LCL324982"),
+]
+```
+
+<!-- /lclang-doc-case -->
+
+The second line still needs a decision from the host. Lines 3 and 4
+name the same missing file. Only line 4 requires it, so only that line
+reports a missing-file error. Line 5 points back to the root and line 6
+has the wrong file extension.
 
 ### Select a dynamic target
 
@@ -456,6 +556,18 @@ position = draft.source.get_position_at(text.rindex("priority"))
 field_type = second.get_type_at(position)
 assert field_type is not None and field_type.name == "int"
 assert first.imports[0].status == "unresolved"
+
+edited = parse_config_tolerant(text, source_path="tasks.lclcfg", revision="8")
+stale = analyze_config(edited, sources=sources)
+new_site = stale.imports[0].site
+assert new_site.offset == directive.site.offset
+assert new_site.revision == "8"
+assert stale.imports[0].status == "unresolved"
+assert [d.code for d in stale.diagnostics] == ["LCL342242"]
+sources.map_target(new_site, uk)
+updated = analyze_config(edited, sources=sources)
+assert updated.imports[0].status == "resolved" and not updated.diagnostics
+assert stale.imports[0].status == "unresolved"
 ```
 
 <!-- /lclang-doc-case -->
@@ -505,6 +617,10 @@ present. Pass `None` to confirm that this direct target is missing, or call
 `mark_missing()` to confirm the absence of a path for the whole catalog.
 Only a confirmed direct absence allows `using?` or `import?` to skip the
 file. Static paths keep the target written in the source.
+
+Revision 8 keeps the import at the same offset. The host must confirm
+its selection for the new revision. The old result still describes the
+draft before that confirmation.
 
 Mapping the same site again updates the next analysis. The key includes
 the source identity, revision and keyword offset of the directive and

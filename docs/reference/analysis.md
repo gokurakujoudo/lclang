@@ -128,6 +128,60 @@ declared or inferred value type. An incompatible key or an unhashable
 list, dictionary or set produces an index diagnostic. Mixed displays preserve distinct
 alternatives, and an empty list starts with an unknown element type.
 
+### Read a reference
+
+A `Reference` describes one use of a name. To jump to its declaration,
+pass `ref.span.start` and `document_id=ref.document_id` to
+`find_definition_at()` on the same analysis result.
+
+| Field | Meaning |
+| --- | --- |
+| `document_id` | Which document contains the use. Two imports of the same file have different IDs. |
+| `span` | The half-open range of the token in that document, including the quotes for a string key used to access a scoped field. |
+| `name` | The identifier, member name or qualified path that the analyzer looked up. Use the span to recover the original spelling. |
+| `kind` | `"name"` for a bare identifier, `"member"` for an attribute or `"path"` for a scoped lookup. |
+| `symbol_id` | The identity of the selected declaration in this result. `None` means the analyzer could not establish a binding. |
+
+Two tokens with the same spelling can refer to different declarations.
+In this expression the arrow parameter hides the host's `items` only
+inside the function body.
+
+<!-- lclang-doc-exec -->
+```python
+from lclang.lang.analysis import analyze_expression
+from lclang.lang.types import TypeEnvironment
+
+host = TypeEnvironment()
+host.define_variable("items", list[int])
+text = "(items -> len(items))(items)"
+result = analyze_expression(text, environment=host.freeze())
+assert not result.diagnostics
+position = result.documents[0].syntax.source.get_position_at
+body = position(text.index("items", text.index("len")))
+argument = position(text.rindex("items"))
+local = result.find_definition_at(body)
+assert local and local.kind == "parameter" and local.span
+assert local.span.start == position(text.index("items"))
+use, = result.find_references_of(local.span.start)
+assert use.span.start == body and use.symbol_id == local.symbol_id
+
+external = result.find_definition_at(argument)
+assert external and external.kind == "variable"
+assert external.document_id is None and external.span is None
+other, = result.find_references_of(argument)
+assert other.span.start == argument and other.symbol_id != use.symbol_id
+assert result.find_definition_at(position(0)) is None
+```
+
+The call argument identifies the host variable. The editor can list its
+uses even though the host supplied no location to open. The opening
+parenthesis has no symbol, so the query returns `None`. An unbound name
+also has no destination. An implicit prefix such as `tasks` in a reference
+to `tasks.nav` can have uses without a declaration of its own.
+
+For [references across files](configuration.md#follow-a-definition-across-files),
+switch to the declaration's document ID when you look up its uses.
+
 ## Type evidence and options
 
 All `AnalysisOptions` arguments are keyword-only Booleans.

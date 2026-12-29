@@ -325,8 +325,10 @@ data, [select a target](docs/reference/configuration.md#select-a-dynamic-target)
 for each import or include.
 
 The [configuration editor example](docs/reference/analysis.md#connect-a-configuration-editor)
-shows how to inspect an unfinished call, find the selected definition and
-list its uses across source files.
+shows how to inspect an unfinished call. To
+[follow a definition across files](docs/reference/configuration.md#follow-a-definition-across-files),
+use the document ID of the occurrence under the cursor. The example imports
+one file twice and traces each reference back to its own definition.
 
 ### Dependency analysis and runtime inspection
 
