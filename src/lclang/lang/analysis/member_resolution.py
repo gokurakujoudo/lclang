@@ -1,7 +1,7 @@
 """Resolve public members and bind type parameters without touching host values.
 
 Defines ``expand_literals``, ``substitute_signature``, ``substitute_type``,
-``resolve_member``.
+``specialize_member``, ``resolve_member``.
 """
 
 from collections.abc import Mapping
@@ -15,6 +15,7 @@ from lclang.lang.analysis.type_compatibility import (
     make_union,
 )
 from lclang.lang.types import CallableSignature, MemberSpec, TypeDeclaration, TypeDescriptor
+from lclang.lang.types.type_declaration import get_unbound_method
 
 
 def expand_literals(value: TypeDescriptor) -> tuple[TypeDescriptor, ...]:
@@ -83,6 +84,30 @@ def substitute_type(
     return value
 
 
+def specialize_member(
+    receiver: TypeDescriptor, declaration: TypeDeclaration, member: MemberSpec
+) -> TypeDescriptor:
+    """Choose the callable for this access before substituting Self and type arguments.
+
+    :param receiver: Type of the expression before the dot.
+    :param declaration: Type declaring the member.
+    :param member: Member selected by lookup or completion.
+    :returns: The type visible at this use of the member.
+    """
+    bound = {
+        str(variable.name): actual
+        for variable, actual in zip(declaration.type_parameters, receiver.args, strict=False)
+    }
+    if receiver.kind == "class":
+        unbound = get_unbound_method(member)
+        target = replace(receiver, kind="instance")
+        if declaration.type_parameters and unbound is not None:
+            # The explicit argument supplies the class's type variables during call inference.
+            target = TypeDescriptor("generic", name=receiver.name, args=declaration.type_parameters)
+        return substitute_type(unbound or member.type, bound, target)
+    return substitute_type(member.type, bound, receiver)
+
+
 def resolve_member(
     receiver: TypeDescriptor, name: str, declarations: Mapping[str, TypeDeclaration]
 ) -> tuple[TypeDescriptor | None, MemberSpec | None]:
@@ -106,9 +131,4 @@ def resolve_member(
         if not declaration.members and declaration.kind == "class":
             return UNKNOWN, None
         return None, None
-    bound = {
-        str(variable.name): actual
-        for variable, actual in zip(declaration.type_parameters, receiver.args, strict=False)
-    }
-    target = replace(receiver, kind="instance") if receiver.kind == "class" else receiver
-    return substitute_type(member.type, bound, target), member
+    return specialize_member(receiver, declaration, member), member

@@ -16,7 +16,7 @@ from lclang.lang.types.declaration_validation import (
 )
 from lclang.lang.types.python_annotations import AnnotationReader, read_hints
 from lclang.lang.types.python_signatures import read_function
-from lclang.lang.types.type_declaration import MemberSpec, TypeDeclaration
+from lclang.lang.types.type_declaration import MemberSpec, TypeDeclaration, make_instance_method
 from lclang.lang.types.type_descriptor import TypeDescriptor
 
 # The unitless Python data model names map to the LCL operators that dispatch to them.
@@ -78,7 +78,7 @@ def read_declaration(
             target = TypeDescriptor("enum", name=name)
             fields.update((n, MemberSpec(n, target, kind="enum_member")) for n in member_names)
         else:
-            fields = read_members(reader, cls, {m.name for m in overrides})
+            fields = read_members(reader, cls, {m.name for m in overrides}, kind == "class")
             variables: tuple[object, ...] = getattr_static(type, "__type_params__").__get__(
                 cls
             ) or getattr_static(cls, "__parameters__", ())
@@ -94,12 +94,15 @@ def read_declaration(
     )
 
 
-def read_members(reader: AnnotationReader, cls: type, skip: set[str]) -> dict[str, MemberSpec]:
+def read_members(
+    reader: AnnotationReader, cls: type, skip: set[str], expose_class: bool
+) -> dict[str, MemberSpec]:
     """Read declared attributes and unbound methods in inheritance order.
 
     :param reader: Collector for this registration.
     :param cls: Trusted Python class.
     :param skip: Names with hand-written replacements.
+    :param expose_class: Whether the host declares a class with unbound methods.
     :returns: Member records keyed by their LCL names.
     """
     bases: tuple[type, ...] = tuple(reversed(getattr_static(type, "__mro__").__get__(cls)[:-1]))
@@ -135,7 +138,7 @@ def read_members(reader: AnnotationReader, cls: type, skip: set[str]) -> dict[st
             )
             fields[name] = MemberSpec(name, member.read_type(result, result=True), kind="property")
         elif type(value) in (FunctionType, staticmethod, classmethod):
-            method = read_method(member, cls, name, value, key in OPERATORS)
+            method = read_method(member, cls, name, value, key in OPERATORS, expose_class)
             if method.kind == "operator" and name in fields:
                 previous = fields[name].type.signatures
                 combined = TypeDescriptor(
@@ -158,21 +161,28 @@ def read_method(
     name: str,
     value: Any,
     operator: bool,
+    expose_class: bool,
 ) -> MemberSpec:
-    """Describe a method with the receiver already bound where appropriate.
+    """Retain an explicit receiver only for ordinary methods on a class.
 
     :param reader: Collector for this registration.
     :param cls: Class containing the method.
     :param name: Public member or operator spelling.
     :param value: Static class dictionary entry.
     :param operator: Whether the name is a supported operator.
+    :param expose_class: Whether class access can leave the receiver unbound.
     :returns: One member with detached overloads.
     """
     kind = "method"
     if isinstance(value, (staticmethod, classmethod)):
         kind = "staticmethod" if isinstance(value, staticmethod) else "classmethod"
         value = cast(Any, value).__func__
+    function = cast(Callable[..., object], value)
+    if expose_class and kind == "method" and not operator:
+        return make_instance_method(
+            name, read_function(reader, function, owner=cls, mode="unbound")
+        )
     method = read_function(
-        reader, cast(Callable[..., object], value), owner=cls, bound=kind != "staticmethod"
+        reader, function, owner=cls, mode="plain" if kind == "staticmethod" else "bound"
     )
     return MemberSpec(name, method, kind="operator" if operator else kind)

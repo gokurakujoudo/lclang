@@ -81,8 +81,15 @@ assert members["prev_bd"].type.signatures[0].return_type.name == "date"
 assert snapshot.bindings["prices"].type.kind == "instance"
 ```
 
-The signature for `require` starts at `state` because the receiver is already
-bound. The result of `prev_bd` is the date that LCL gets after awaiting
+The snapshot and its JSON export show the signature for
+`prices.require(State.SUCCESS)`. It starts at `state` because Python supplies
+`prices` as the first argument. To expose the class itself, also register
+`env.define_variable("Reference", type[Reference])` before freezing.
+Then `Reference.require(prices, State.SUCCESS)` takes an explicit instance.
+The [call checker](analysis.md#calls-and-operators) and editor queries
+use the signature for the way you access the method.
+
+The result of `prev_bd` is the date that LCL gets after awaiting
 the call. `define_enum` reads the member names. Publish a stored value only
 by passing an explicit `MemberSpec` with `public_value`. If you register
 `define_enum("TaskState", State)`, the binding is named `TaskState` and
@@ -114,6 +121,9 @@ unwraps nested awaitables in each alternative of a result union.
 For a callable without an inspectable signature, supply one directly.
 Explicit signatures bypass callable inspection. A manually supplied
 member replaces just that member and leaves the rest of the class intact.
+For a manual method, list the arguments callers supply. The analyzer
+uses that signature for both class and instance access, even if the
+member replaces a method read from Python.
 
 <!-- lclang-doc-exec -->
 ```python

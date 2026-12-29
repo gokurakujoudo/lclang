@@ -14,13 +14,13 @@ from lclang.lang.analysis.field_completions import (
     find_field,
     get_field_prefix,
 )
-from lclang.lang.analysis.member_resolution import substitute_type
+from lclang.lang.analysis.member_resolution import specialize_member
 from lclang.lang.analysis.query_index import FieldHint, QueryIndex, get_range
 from lclang.lang.analysis.signature_help import get_call_hints
 from lclang.lang.analysis.type_compatibility import get_alternatives, make_union
 from lclang.lang.common.source_location import SourcePosition, SourceSpan
 from lclang.lang.engine.parser.tolerant_parse_result import TolerantParseResult
-from lclang.lang.types import MemberSpec, ParameterSpec, TypeDescriptor
+from lclang.lang.types import MemberSpec, ParameterSpec, TypeDeclaration, TypeDescriptor
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,27 +108,23 @@ def complete_members(
     alternatives = [t for t in get_alternatives(receiver) if t.kind not in ("none", "unknown")]
     if not alternatives:
         return ()
-    tables: list[tuple[dict[str, MemberSpec], dict[str, TypeDescriptor], TypeDescriptor]] = []
+    tables: list[tuple[dict[str, MemberSpec], TypeDeclaration, TypeDescriptor]] = []
     for option in alternatives:
         declaration = index.declarations.get(str(option.name))
         if declaration is None:
             return ()
         candidates = {m.name: m for m in declaration.members if m.name.startswith(prefix)}
-        mapping = {
-            str(v.name): a for v, a in zip(declaration.type_parameters, option.args, strict=False)
-        }
-        target = replace(option, kind="instance") if option.kind == "class" else option
-        tables.append((candidates, mapping, target))
+        tables.append((candidates, declaration, option))
     members: list[Completion] = []
     for member in tables[0][0].values():
         if member.kind == "operator":
             continue
         values: list[TypeDescriptor] = []
-        for candidates, mapping, target in tables:
+        for candidates, declaration, option in tables:
             spec = candidates.get(member.name)
             if spec is None:
                 break
-            values.append(substitute_type(spec.type, mapping, target))
+            values.append(specialize_member(option, declaration, spec))
         else:
             members.append(
                 Completion(

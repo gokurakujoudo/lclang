@@ -8,7 +8,7 @@ from lclang.error import DataModelErrorCode, LclValidationError
 from lclang.error.operation_guard import guard_failure
 from lclang.lang.types.callable_signature import CallableSignature
 from lclang.lang.types.declaration_validation import require_declaration
-from lclang.lang.types.type_declaration import MemberSpec, TypeDeclaration
+from lclang.lang.types.type_declaration import MemberSpec, TypeDeclaration, iter_member_types
 from lclang.lang.types.type_descriptor import TypeDescriptor
 from lclang.lang.types.type_snapshot import TypeSnapshot
 
@@ -101,9 +101,8 @@ def find_referenced_types(
     """
     reached = set(declarations)
     pending = [snapshot.bindings[name].type for name in bindings]
-    pending.extend(
-        member.type for name in declarations for member in snapshot.declarations[name].members
-    )
+    for root in declarations:
+        pending.extend(iter_member_types(snapshot.declarations[root]))
     seen: set[int] = set()
     while pending:
         item = pending.pop()
@@ -118,7 +117,7 @@ def find_referenced_types(
             and name in snapshot.declarations
         ):
             reached.add(name)
-            pending.extend(member.type for member in snapshot.declarations[name].members)
+            pending.extend(iter_member_types(snapshot.declarations[name]))
         pending.extend(item.args)
         for signature in item.signatures:
             pending.append(signature.return_type)

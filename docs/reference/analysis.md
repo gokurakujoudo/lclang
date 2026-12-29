@@ -170,8 +170,18 @@ warning [`LCL154591`](errors.md) and continues checking independent expressions.
 
 Declare a signature for each callable the expression may use. The analyzer
 matches positional and keyword arguments, specializes generic parameters
-and checks bound methods without invoking them. It can use an async
+and checks methods without invoking them. It can use an async
 function's declared result even when no event loop is running.
+
+For an [instance method read from Python](host-types.md#read-trusted-python-annotations),
+the expression before the dot determines which arguments you supply.
+For example, `prices.require(state)` passes `prices` automatically.
+Through the class, write `Reference.require(prices, state)`. If you save
+`Reference.require` under another name, calls through that name still
+need the instance. Signature help and completions follow the same rule.
+Each overload keeps its first parameter's name, calling convention and
+optional status. If the parameter has no annotation, the analyzer expects
+an instance of the class.
 
 <!-- lclang-doc-exec -->
 ```python

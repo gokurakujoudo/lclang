@@ -1,10 +1,11 @@
 """Named host types and their visible bindings.
 
-Defines ``MemberSpec``, ``TypeDeclaration`` and ``TypeBinding``.
+Defines ``MemberSpec``, ``make_instance_method``, ``get_unbound_method``,
+``TypeDeclaration``, ``iter_member_types`` and ``TypeBinding``.
 """
 
-from collections.abc import Sequence
-from dataclasses import KW_ONLY, dataclass
+from collections.abc import Iterator, Sequence
+from dataclasses import KW_ONLY, dataclass, field, replace
 
 from lclang.error import DataModelErrorCode, LclValidationError
 from lclang.error.operation_guard import guard_constructor
@@ -56,6 +57,7 @@ class MemberSpec:
     description: str = ""
     public_value: Scalar = None
     span: SourceSpan | None = None
+    _unbound: TypeDescriptor | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         """Validate access spelling and restrict enum values to public scalars."""
@@ -81,6 +83,36 @@ class MemberSpec:
         )
         validate_scalar(self.public_value)
         object.__setattr__(self, "span", detach_location(self.span))
+
+
+def make_instance_method(name: str, unbound: TypeDescriptor) -> MemberSpec:
+    """Derive the bound signature from each complete Python overload.
+
+    :param name: Public method name.
+    :param unbound: Full callable descriptor, or unknown if inspection failed.
+    :returns: A bound member retaining its original signature for class access.
+    """
+    signatures = tuple(
+        (
+            replace(signature, parameters=signature.parameters[1:])
+            if signature.parameters and signature.parameters[0].kind.startswith("positional")
+            else signature
+        )
+        for signature in unbound.signatures
+    )
+    member = MemberSpec(name, replace(unbound, signatures=signatures), kind="method")
+    object.__setattr__(member, "_unbound", unbound)
+    return member
+
+
+def get_unbound_method(member: MemberSpec) -> TypeDescriptor | None:
+    """Read the complete callable for an instance method registered from Python.
+
+    :param member: Detached declaration.
+    :returns: The unbound method, or None for a member with a single declaration.
+    """
+    # Keep registration details private to this module alongside the constructor.
+    return member._unbound  # pyright: ignore[reportPrivateUsage]
 
 
 @guard_constructor(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
@@ -131,6 +163,16 @@ class TypeDeclaration:
                 )
         object.__setattr__(self, "members", members)
         object.__setattr__(self, "type_parameters", parameters)
+
+
+def iter_member_types(declaration: TypeDeclaration) -> Iterator[TypeDescriptor]:
+    """Include receiver references in snapshot validation and metadata masking.
+
+    :param declaration: Type whose members may refer to other declarations.
+    :returns: Member types with all parameters, including any explicit receiver.
+    """
+    for member in declaration.members:
+        yield get_unbound_method(member) or member.type
 
 
 @guard_constructor(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
