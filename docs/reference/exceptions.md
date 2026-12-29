@@ -1056,6 +1056,13 @@ async def main():
             assert len(failures) == (5 if phase == "all" else 2)
             assert failures[0].code == "LCL021811"
             assert all(error.code == "LCL622811" for error in failures[1:])
+            body = failures[0].__cause__
+            assert isinstance(body, ValueError)
+            for failure in failures[1:]:
+                native = failure.__cause__
+                assert isinstance(native, OSError)
+                expected = None if native.args == ("join",) else body
+                assert native.__context__ is expected
             print(phase + ":")
             print(errors)
         else:
@@ -1144,14 +1151,22 @@ Error in logging [LCL622911: execution and cleanup failed]
 │        └─ Error in handling failure [LCL622811: restore]
 │           └─ Cause
 │              └─ OSError: restore
+│                 └─ During handling
+│                    └─ ValueError: scope body (already shown)
 └─ Failure 2
    └─ Error in handling failure [LCL622811: close]
       └─ Cause
          └─ OSError: close
+            └─ During handling
+               └─ ValueError: scope body (already shown)
 Handlers restored: True
 All scopes reusable: True
 ```
 <!-- /lclang-doc-case -->
+
+Each synchronous failure refers back to the same body exception.
+The join runs in a separate task and keeps its own exception context.
+The group shows the body once and marks later references as `(already shown)`.
 
 Every phase is attempted even after an earlier ordinary failure. Nested LCL622911 groups retain the body and every LCL622811 cleanup failure in encounter order. The writer has stopped and the process scope is reusable. An existing body-only native exception retains its native type when cleanup succeeds; aggregation wraps native ordinary members so their causes remain selectable through LCL leaves.
 

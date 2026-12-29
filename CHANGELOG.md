@@ -187,6 +187,12 @@
 
 ### Resource cleanup
 
+- CLI, logger and nested workflow cleanup now retain a cleanup task's
+  original cancellation and report failures once when a caller cancels
+  repeatedly. Bound commands close their stack before writing the result.
+- A workflow records completion once per context. A context that returns
+  `None` on entry still runs its normal exit and output mapping.
+
 - A workflow now reports a root error if a resource created for a default
   value fails to close. The exception record retains any earlier task failure.
 - `evaluate_config()` preserves both evaluation and cleanup failures. A

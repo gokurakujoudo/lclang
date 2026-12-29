@@ -1,11 +1,11 @@
 # Shared implementation modules intentionally access owner state.
 # pyright: reportPrivateUsage=false
 
-"""Parent-first depth-first workflow execution.
+"""Action execution, result publication and task status updates.
 
 Defines ``WorkflowRunState``, ``task_context_for``, ``record_exception``,
-``raise_for_status``, ``finalize_manager``, ``add_skipped_task``,
-``execute_task_action``, ``execute_action_and_children``.
+``raise_for_status``, ``finalize_manager``,
+``execute_task_action``, ``execute_action_stage``.
 """
 
 from __future__ import annotations
@@ -156,25 +156,6 @@ def finalize_manager(manager: ExecutionStatusManager) -> None:
     manager.finalize()
 
 
-@guard_failure(LclWorkflowError, WorkflowErrorCode.E31_TASK_EXECUTION_NATIVE_FAILURE)
-def add_skipped_task(parent: ExecutionStatusManager, task: TaskNode) -> None:
-    """Materialize one complete unexecuted task branch as skipped.
-
-    :param parent: Parent status manager.
-    :param task: Unexecuted task definition.
-    """
-    manager = parent.add_sub_task(task.task_id, task.title, ExecutionStatus.SKIPPED)
-    for context in task.context_tasks:
-        manager.add_sub_task(context.task_id, context.title, ExecutionStatus.SKIPPED).finalize()
-    if task.task_action is not None:
-        manager.add_sub_task(
-            f"{task.task_id}$action", task.title, ExecutionStatus.SKIPPED
-        ).finalize()
-    for child in task.children:
-        add_skipped_task(manager, child)
-    manager.finalize()
-
-
 @guard_async_failure(LclWorkflowError, WorkflowErrorCode.E31_TASK_EXECUTION_NATIVE_FAILURE)
 async def execute_task_action(
     state: WorkflowRunState,
@@ -251,21 +232,20 @@ async def execute_task_action(
 
 
 @guard_async_failure(LclWorkflowError, WorkflowErrorCode.E31_TASK_EXECUTION_NATIVE_FAILURE)
-async def execute_action_and_children(
+async def execute_action_stage(
     state: WorkflowRunState,
     task: TaskNode,
     context: TaskContext,
     manager: ExecutionStatusManager,
     stack: tuple[TaskID, ...],
-) -> bool:
-    """Execute one action and its ordered declared children.
+) -> None:
+    """Run a declared action in its own status node and enforce stopping statuses.
 
     :param state: Current workflow execution state.
     :param task: Current task definition.
     :param context: Current task context.
     :param manager: Current task status manager.
     :param stack: Root-to-current task path.
-    :returns: Whether traversal may continue.
     """
     action = task.task_action
     if action is not None:
@@ -286,10 +266,3 @@ async def execute_action_and_children(
         finally:
             finalize_manager(action_manager)
         raise_for_status(state, action_manager, stack)
-    if context._child_execution.children_skipped:
-        return True
-    for child in task.children:
-        from lclang.workflow.workflow_runner import execute_task
-
-        await execute_task(state, child, manager, (*stack, child.task_id), context.frame)
-    return True

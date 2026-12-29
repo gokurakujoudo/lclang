@@ -10,6 +10,7 @@ import lclang.workflow as wf
 from lclang.error.failure_aggregation import contains_failure
 from lclang.lang import define_frame
 from tests.workflow.call_support import Value, install_call_resource, make_child, run_parent
+from tests.workflow.status_support import record_sub_tasks
 
 
 @pytest.mark.asyncio
@@ -22,20 +23,7 @@ async def test_cancellation_during_child_execution_unwinds_context_resources(
     entered = asyncio.Event()
     closed: list[str] = []
     cleanup_failure = OSError("cleanup after cancelled execution")
-    captured: dict[str, wf.ExecutionStatusTree] = {}
-    add_sub_task = wf.ExecutionStatusManager.add_sub_task
-
-    def capture_sub_task(
-        manager: wf.ExecutionStatusManager,
-        name: str,
-        description: str,
-        status: wf.ExecutionStatus = wf.ExecutionStatus.PENDING,
-    ) -> wf.ExecutionStatusManager:
-        child_manager = add_sub_task(manager, name, description, status)
-        captured[name] = child_manager.current
-        return child_manager
-
-    monkeypatch.setattr(wf.ExecutionStatusManager, "add_sub_task", capture_sub_task)
+    nodes = record_sub_tasks(monkeypatch)
 
     class Resource:
         def close(self) -> None:
@@ -93,6 +81,7 @@ async def test_cancellation_during_child_execution_unwinds_context_resources(
             assert caught.value.__cause__ is not None
             assert contains_failure(caught.value.__cause__, cleanup_failure)
         else:
+            captured = {node.task_name: node for node in nodes}
             for name in ("parent", "parent$action", "waiting"):
                 assert captured[name].status is wf.ExecutionStatus.FAILURE
         assert closed == ["context", "frame"]

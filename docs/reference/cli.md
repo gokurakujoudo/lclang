@@ -85,6 +85,12 @@ Dynamic using targets emit one resolution event with the target path, declaratio
 position and evaluation ID. Group reports share identical call prefixes and keep
 member order. Python callables include their implementation location when known.
 
+Once a command starts, its Frames close in reverse order while the invocation
+logger is still active. The CLI writes the result after cleanup and then logs
+any workflow summary. If cancellation interrupts a close, the CLI waits for
+the remaining Frames before propagating the first cancellation. Its cause
+retains later interruptions and cleanup failures in order.
+
 Command execution and resource cleanup produce one final exception report on
 stderr. File reports retain application and external-library Python stacks and
 native causes by default; `-o logger.traceback_style full` includes lclang frames.
