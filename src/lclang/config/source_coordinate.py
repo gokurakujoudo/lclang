@@ -1,6 +1,6 @@
 """Small source-coordinate helpers for configuration parsing.
 
-Defines ``advance_position``, ``physical_end``, ``span_for_physical``, ``end_position``.
+Defines ``advance_position``, ``physical_end`` and ``span_for_physical``.
 """
 
 from lclang.error import ConfigurationErrorCode, LclConfigError
@@ -56,19 +56,3 @@ def span_for_physical(origin: SourceOrigin, item: tuple[str, str, int, int]) -> 
     """
     _, _, line, offset = item
     return SourceSpan(origin, SourcePosition(line, 1, offset), physical_end(item))
-
-
-@guard_failure(LclConfigError, ConfigurationErrorCode.E11_CONFIG_PARSING_NATIVE_FAILURE)
-def end_position(text: str) -> SourcePosition:
-    """Calculate the exclusive position after complete source text.
-
-    :param text: Complete Unicode source.
-    :returns: Final source position.
-
-    .. note::
-       Empty text uses the conventional initial source position.
-    """
-    from lclang.config.logical_line import split_physical_lines
-
-    lines = split_physical_lines(text)
-    return SourcePosition(1, 1, 0) if not lines else physical_end(lines[-1])

@@ -73,7 +73,7 @@ def parse_import(
     boundary = separator.span.start.offset - line.start.offset
     alias_start = separator.span.end.offset - line.start.offset
     alias = line.text[alias_start:].strip()
-    validate_definition_name(alias, line, origin)
+    validate_definition_name(alias, line)
     target = parse_using(
         replace(line, text=line.text[:boundary]),
         leading,

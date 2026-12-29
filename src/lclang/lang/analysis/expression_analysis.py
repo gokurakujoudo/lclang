@@ -1,7 +1,7 @@
 """Synchronous, non-executing expression analysis.
 
 Defines ``analyze_expression``, ``select_expression``, ``collect_declarations``,
-``build_result``.
+``build_result`` and ``resolve_expression_scope``.
 """
 
 from dataclasses import replace
@@ -19,6 +19,7 @@ from lclang.lang.analysis.function_inference import prepare_functions
 from lclang.lang.analysis.inference_state import InferenceState
 from lclang.lang.analysis.query_index import freeze_query_index
 from lclang.lang.analysis.scope_resolution import ScopeResolver
+from lclang.lang.analysis.symbols import Symbol, SymbolIndex
 from lclang.lang.common.language_version import LCL_V1, LanguageVersion
 from lclang.lang.common.source_location import SourceOrigin
 from lclang.lang.engine.parser.tolerant_parse_result import (
@@ -55,16 +56,29 @@ def analyze_expression(
     policy = resolve_options(environment, options)
     syntax = select_expression(text, origin, version, revision)
     standard = get_standard_catalog() if policy.include_standard_types else None
+    scope, iterations = resolve_expression_scope(syntax, environment, standard)
+    roots = scope.roots
+    state = InferenceState(scope, collect_declarations(standard, environment), policy)
+    prepare_functions(state, roots, {})
+    infer_fragments(state, roots, iterations)
+    return build_result(syntax, state)
+
+
+def resolve_expression_scope(
+    syntax: TolerantParseResult, environment: TypeSnapshot | None, standard: TypeSnapshot | None
+) -> tuple[SymbolIndex, dict[int, Symbol]]:
+    """Resolve complete and recovered expressions using their original token positions.
+
+    :param syntax: Expression revision selected by the caller.
+    :param environment: Host bindings available to the expression.
+    :param standard: Standard bindings selected by the analysis options.
+    :returns: Frozen references and the iteration targets needed for type inference.
+    """
     resolver = ScopeResolver(get_source_tokens(syntax), 0, environment, standard, None, None)
     resolver.select_bindings({})
     roots = get_expression_fragments(syntax)
     iterations = visit_fragments(resolver, syntax, roots)
-    state = InferenceState(
-        resolver.freeze(roots), collect_declarations(standard, environment), policy
-    )
-    prepare_functions(state, roots, {})
-    infer_fragments(state, roots, iterations)
-    return build_result(syntax, state)
+    return resolver.freeze(roots), iterations
 
 
 def select_expression(

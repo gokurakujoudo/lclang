@@ -1,13 +1,14 @@
 """Keep directive identities and outcomes independent of the file system.
 
-Defines ``ImportSite``, ``ImportResolution``, ``is_site_key`` and ``collect_imports``.
+Defines ``ImportSite``, ``ImportResolution``, ``is_site_key`` and ``iter_imports``.
 """
 
+from collections.abc import Iterator
 from dataclasses import KW_ONLY, dataclass
 from typing import Literal
 
 from lclang.config.config_document import ConfigDocument, ConfigImport, ConfigUsing
-from lclang.error import AnalysisDiagnostic, ConfigurationErrorCode, LclValidationError
+from lclang.error import ConfigurationErrorCode, LclValidationError
 from lclang.error.operation_guard import guard_constructor
 from lclang.lang.engine.lexer.source_tokens import SourceTokens
 
@@ -85,22 +86,18 @@ class ImportResolution:
     document_id: int | None
 
 
-def collect_imports(
+def iter_imports(
     document: ConfigDocument,
     source: SourceTokens,
-    document_id: int = 0,
     chain: tuple[tuple[str, str, int], ...] = (),
-) -> tuple[tuple[ImportResolution, ...], tuple[AnalysisDiagnostic, ...]]:
-    """Index directives without evaluating targets or assuming a file is missing.
+) -> Iterator[tuple[ConfigImport | ConfigUsing, ImportResolution]]:
+    """Pair each directive with its position in the current document expansion.
 
-    :param document: Unexpanded configuration declarations.
+    :param document: Parsed declarations in source order.
     :param source: Original characters and revision for this document.
-    :param document_id: Instance that contains the directives.
     :param chain: Upstream source locations for this instance.
-    :returns: One outcome and informational diagnostic per unresolved site.
+    :returns: Directives and their initial state before target resolution.
     """
-    imports: list[ImportResolution] = []
-    diagnostics: list[AnalysisDiagnostic] = []
     path = str(document.origin.path or document.origin.name)
     for declaration in document.declarations:
         if not isinstance(declaration, (ConfigImport, ConfigUsing)):
@@ -111,24 +108,12 @@ def collect_imports(
         offset = start + len(line) - len(line.lstrip(" \t\f"))
         site = ImportSite(path, source.revision, offset, chain=chain)
         alias = declaration.alias if isinstance(declaration, ConfigImport) else None
-        imports.append(
-            ImportResolution(
-                site,
-                "using" if alias is None else "import",
-                declaration.optional,
-                alias,
-                "unresolved",
-                None,
-                None,
-            )
+        yield declaration, ImportResolution(
+            site,
+            "using" if alias is None else "import",
+            declaration.optional,
+            alias,
+            "unresolved",
+            None,
+            None,
         )
-        diagnostics.append(
-            AnalysisDiagnostic(
-                ConfigurationErrorCode.E42_UNRESOLVED_TARGET,
-                "information",
-                "The source for this directive is unresolved.",
-                span,
-                document_id=document_id,
-            )
-        )
-    return tuple(imports), tuple(diagnostics)

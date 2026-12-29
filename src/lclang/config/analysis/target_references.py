@@ -5,7 +5,6 @@ Defines ``TargetScope``, ``iter_target_scopes``, ``index_targets`` and
 """
 
 from collections.abc import Iterator
-from copy import copy
 from dataclasses import replace
 
 from lclang.config.analysis.expanded_declarations import (
@@ -88,7 +87,7 @@ class TargetScope:
             return
         # Only a completed imported subtree qualifies its local names. Reuse
         # the lexical spelling, never the value selected at the end of the file.
-        source = root.node_symbols.get(id(first))
+        source = root.tables.node_symbols.get(id(first))
         if item.expansion.prefix != self.prefix and source is not None:
             namespace = source.qualified_name.rpartition(".")[0]
             if not self.prefix or namespace.startswith(f"{self.prefix}."):
@@ -138,19 +137,20 @@ class TargetScope:
         :param resolver: Path resolver for this physical source.
         :param expression: Complete path expression with original coordinates.
         """
-        resolver.bindings = self.bindings
         resolver.visit(expression, {})
         for node in expression.walk():
             identity = id(node)
-            symbol = resolver.node_symbols.get(identity)
-            if symbol is None or symbol.symbol_id in resolver.visibility:
+            symbol = resolver.tables.node_symbols.get(identity)
+            if symbol is None or symbol.symbol_id in resolver.tables.visibility:
                 continue
             if self.can_replace(symbol):
-                del resolver.node_symbols[identity]
-                reference = resolver.node_references[identity]
-                resolver.node_references[identity] = replace(reference, symbol_id=None)
+                del resolver.tables.node_symbols[identity]
+                reference = resolver.tables.node_references[identity]
+                resolver.tables.node_references[identity] = replace(reference, symbol_id=None)
             elif symbol.symbol_id in self.aliases:
-                resolver.node_symbols[identity] = replace(symbol, type=self.infer_alias(symbol))
+                resolver.tables.node_symbols[identity] = replace(
+                    symbol, type=self.infer_alias(symbol)
+                )
 
 
 def iter_target_scopes(
@@ -211,20 +211,16 @@ def index_targets(
     }
     # Keep the symbol IDs and source coordinates, but isolate path references
     # from the final-value pass that defers names affected by later directives.
-    paths = copy(root)
-    paths.bindings = initial.bindings
-    paths.node_symbols = {}
-    paths.node_references = {}
+    paths = root.derive_target(initial.bindings)
     symbols = iter(history)
     unresolved: set[int] = set()
     for order, item in enumerate(sequence, 1):
         owner = item.expansion
         if isinstance(item, DirectiveSite):
             if expression := targets.get(id(item)):
-                local = copy(resolvers[owner.document.document_id])
-                local.node_symbols = paths.node_symbols
-                local.node_references = paths.node_references
-                active[owner.scope_id].visit(local, expression)
+                scope = active[owner.scope_id]
+                resolver = resolvers[owner.document.document_id]
+                scope.visit(resolver.derive_target(scope.bindings, paths), expression)
             if item.edge.status == "unresolved":
                 unresolved.add(id(item.declaration))
                 path = join_path(owner.prefix, item.edge.alias) if item.edge.alias else owner.prefix

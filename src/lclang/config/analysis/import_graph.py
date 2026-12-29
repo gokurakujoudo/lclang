@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from lclang.config.analysis.config_sources import SourceCatalog
-from lclang.config.analysis.import_resolution import ImportResolution, collect_imports
+from lclang.config.analysis.import_resolution import ImportResolution, iter_imports
 from lclang.config.analysis.target_resolution import resolve_target
 from lclang.config.config_document import ConfigImport, ConfigUsing
 from lclang.config.loading_limit import ConfigLoadLimits
@@ -75,10 +75,8 @@ def iter_directives(
     syntax = parent.syntax
     document = get_config_document(syntax)
     origins = (*ancestors, document.origin.path)
-    imports, _ = collect_imports(document, get_source_tokens(syntax), parent.document_id, chain)
-    directives = (d for d in document.declarations if isinstance(d, (ConfigUsing, ConfigImport)))
-    for item, occurrence in zip(directives, imports, strict=True):
-        yield PendingImport(parent, item, occurrence, origins)
+    for declaration, occurrence in iter_imports(document, get_source_tokens(syntax), chain):
+        yield PendingImport(parent, declaration, occurrence, origins)
 
 
 def count_declarations(syntax: TolerantParseResult) -> int:

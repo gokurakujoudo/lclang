@@ -2,14 +2,13 @@
 
 from datetime import date
 
-from lclang.lang import parse_expression
+from lclang.lang import parse_expression_tolerant
 from lclang.lang.analysis import analyze_expression
 from lclang.lang.analysis.analysis_options import AnalysisOptions
+from lclang.lang.analysis.expression_analysis import resolve_expression_scope
 from lclang.lang.analysis.function_inference import MAX_TYPE_SIZE, fits_budget, prepare_functions
 from lclang.lang.analysis.inference_state import InferenceState
-from lclang.lang.analysis.scope_resolution import index_expression
 from lclang.lang.analysis.type_compatibility import UNKNOWN, make_generic, make_named, make_union
-from lclang.lang.engine.lexer.source_tokens import scan_source_tokens
 from lclang.lang.stdlib import get_standard_types
 from lclang.lang.types import (
     CallableSignature,
@@ -30,9 +29,7 @@ def get_state(text: str, environment: TypeEnvironment | None = None) -> Inferenc
     """Solve an expression in a frozen catalog, leaving diagnostics to the main pass."""
     standard = get_standard_types()
     host = (environment or TypeEnvironment()).freeze()
-    root = parse_expression(text)
-    tokens = scan_source_tokens(text, origin=root.span.origin)
-    scope = index_expression(root, source=tokens, environment=host, standard_types=standard)
+    scope, _ = resolve_expression_scope(parse_expression_tolerant(text), host, standard)
     state = InferenceState(scope, {**standard.declarations, **host.declarations}, AnalysisOptions())
     assert prepare_functions(state, scope.roots, {}) == ()
     assert state.diagnostics == []

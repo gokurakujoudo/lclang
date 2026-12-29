@@ -1,23 +1,20 @@
 """Exercise single-document indexing with unresolved directives and host catalogs."""
 
-from lclang.config import parse_config
-from lclang.config.analysis.declaration_index import DeclarationIndex, index_config
-from lclang.config.expression_adapter import scan_config_tokens
+from lclang.config import ConfigSources, analyze_config
+from lclang.config.analysis.declaration_index import DeclarationIndex
 from lclang.error import DataModelErrorCode
 from lclang.lang.ast import LclFunction
 from lclang.lang.stdlib import get_standard_types
 from lclang.lang.types import TypeBinding, TypeDescriptor, TypeEnvironment
+from tests.config.support import index_declarations
 
 
 def collect(text: str, *host_names: str) -> DeclarationIndex:
     """Parse one document with optional host declarations."""
-    doc = parse_config(text)
     env = TypeEnvironment()
     for name in host_names:
         env.define_variable(name, TypeDescriptor("named", name="int"))
-    return index_config(
-        doc, source=scan_config_tokens(text, origin=doc.origin), environment=env.freeze()
-    )
+    return index_declarations(text, environment=env.freeze())
 
 
 def test_later_definitions_resolve_forward_references_without_losing_source_order() -> None:
@@ -63,25 +60,20 @@ def test_later_definitions_resolve_forward_references_without_losing_source_orde
 
 
 def test_repeated_introductions_keep_distinct_instances_and_revisions() -> None:
-    """Retain each introduction site even when the same syntax tree is reused."""
-    parent = parse_config('using "shared.lclcfg"\nusing "shared.lclcfg"')
-    text = "call: (x) -> x"
-    doc = parse_config(text)
-    first, second = [
-        index_config(
-            doc,
-            source=scan_config_tokens(text, origin=doc.origin, revision="r1"),
-            document_id=ordinal,
-            parent_id=0,
-            introduction_span=directive.span,
-        )
-        for ordinal, directive in enumerate(parent.declarations, 1)
-    ]
-    assert first.scope.document.introduction_span != second.scope.document.introduction_span
-    assert first.scope.document.revision == second.scope.document.revision == "r1"
-    assert first.scope.references[0].document_id == 1
-    assert second.scope.references[0].document_id == 2
-    assert first.effective["call"].symbol != second.effective["call"].symbol
+    """Follow two occurrences of one revision through the public analyzer."""
+    sources = ConfigSources()
+    sources.define_source("shared.lclcfg", "call: (x) -> x", revision="r1")
+    result = analyze_config(
+        'using "shared.lclcfg"\nusing "shared.lclcfg"', source_path="root.lclcfg", sources=sources
+    )
+    root, first, second = result.documents
+    assert first.parent_id == second.parent_id == root.document_id == 0
+    assert first.introduction_span != second.introduction_span
+    assert first.syntax.revision == second.syntax.revision == "r1"
+    assert [r.document_id for r in result.references] == [1, 2]
+    left, right = (symbol for symbol in result.symbols if symbol.name == "call")
+    assert left != right and (left.document_id, right.document_id) == (1, 2)
+    assert result.references[0].symbol_id != result.references[1].symbol_id
 
 
 def test_multiline_paths_local_shadowing_and_recursive_function() -> None:
@@ -162,13 +154,11 @@ def test_host_and_document_override_the_standard_catalog_without_reading_environ
         "values: (env.PORT, env.USER, env.get, env.field_names, len, name, abs)\n"
         "abs: 7"
     )
-    doc = parse_config(text)
     env = TypeEnvironment()
     env.define_binding(TypeBinding("name", TypeDescriptor("named", name="str"), masked=True))
     env.define_variable("len", TypeDescriptor("named", name="str"))
-    result = index_config(
-        doc,
-        source=scan_config_tokens(text, origin=doc.origin),
+    result = index_declarations(
+        text,
         environment=env.freeze(),
         standard_types=get_standard_types(),
     )

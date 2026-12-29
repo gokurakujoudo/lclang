@@ -183,12 +183,22 @@ def test_only_explicit_public_enum_spellings_can_relax_to_warnings() -> None:
     assert result.diagnostics[0].severity == "error"
 
 
-def test_dynamic_environment_lookup_without_overrides() -> None:
-    """The catalog's default type applies if no scoped value can intervene."""
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ('env.get("PORT")', "str | None"),
+        ("env.get(key)", "str | None"),
+        ('env.get("PORT", 0)', "str | int"),
+        ("env.get(default=0, name=key)", "str | int"),
+    ],
+)
+def test_environment_lookup_without_overrides(expression: str, expected: str) -> None:
+    """Static and dynamic names retain the bound default type without a scoped override."""
     env = TypeEnvironment()
     env.define_variable("key", str)
-    result = analyze_expression("env.get(key)", environment=env.freeze())
-    assert describe_type(result.expression_types[0].type) == "str | None"
+    result = analyze_expression(expression, environment=env.freeze())
+    assert not result.diagnostics
+    assert describe_type(result.expression_types[0].type) == expected
 
 
 @pytest.mark.parametrize("expose_alias", [False, True])
