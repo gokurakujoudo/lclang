@@ -16,17 +16,13 @@ from lclang.error.operation_guard import guard_async_failure, guard_constructor,
 from lclang.lang.common.source_location import SourceSpan
 from lclang.utils.awaitable_resolution import resolve_awaitable
 
-# Unitless unique sentinel distinguishes an absent cache entry from every valid cached value,
-# including None.
-_MISSING = object()
-
 
 @guard_constructor(LclValidationError, RuntimeErrorCode.E36_FRAME_CLEANUP_NATIVE_FAILURE)
 class InternalFrameLifecycle:
     """Own Frame cache commits, closure state, and resource retirement.
 
     .. note::
-       Results are snapshots; replacement retires prior closeable values.
+       Binding replacement never changes the order or ownership of earlier acquisitions.
     """
 
     def __init__(
@@ -50,7 +46,7 @@ class InternalFrameLifecycle:
         self.inflight = inflight
         self.refreshes = refreshes
         self.clear_dependencies = clear_dependencies
-        self.retired: list[object] = []
+        self.acquisitions: dict[int, tuple[object, bool]] = {}
         self.closing = False
         self.closed = False
         self.close_task: asyncio.Task[BaseException | None] | None = None
@@ -68,28 +64,25 @@ class InternalFrameLifecycle:
             )
 
     @guard_failure(LclEvaluationError, RuntimeErrorCode.E36_FRAME_CLEANUP_NATIVE_FAILURE)
-    def commit_result(self, name: str, result: object) -> None:
-        """Publish one successful snapshot and retire its replacement.
+    def commit_result(self, name: str, result: object, *, borrowed: bool) -> None:
+        """Publish a snapshot without moving or reclaiming an earlier acquisition.
 
         :param name: Evaluated definition name.
         :param result: Successful value to cache.
+        :param borrowed: Whether another owner already holds this value.
         """
-        previous = self.results.get(name, _MISSING)
-        if previous is not _MISSING and previous is not result:
-            self.retired.append(previous)
+        self.acquisitions.setdefault(id(result), (result, borrowed))
         self.results[name] = result
         self.failures.pop(name, None)
 
     @guard_failure(LclEvaluationError, RuntimeErrorCode.E36_FRAME_CLEANUP_NATIVE_FAILURE)
     def commit_failure(self, name: str, error: Exception) -> None:
-        """Publish one failed snapshot and retire any successful value.
+        """Replace a snapshot while retaining every earlier acquisition for cleanup.
 
         :param name: Evaluated definition name.
         :param error: Failure to cache for later requests.
         """
-        previous = self.results.pop(name, _MISSING)
-        if previous is not _MISSING:
-            self.retired.append(previous)
+        self.results.pop(name, None)
         self.failures[name] = error
 
     @guard_async_failure(LclEvaluationError, RuntimeErrorCode.E36_FRAME_CLEANUP_NATIVE_FAILURE)
@@ -116,13 +109,9 @@ class InternalFrameLifecycle:
                 task.cancel()
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
-            resources = [*self.retired, *self.results.values()]
-            seen: set[int] = set()
-            for resource in reversed(resources):
-                identity = id(resource)
-                if identity in seen:
+            for resource, borrowed in reversed(self.acquisitions.values()):
+                if borrowed:
                     continue
-                seen.add(identity)
                 try:
                     await internal_close_resource(resource)
                 except BaseException as cleanup_error:
@@ -132,7 +121,7 @@ class InternalFrameLifecycle:
             self.failures.clear()
             self.inflight.clear()
             self.refreshes.clear()
-            self.retired.clear()
+            self.acquisitions.clear()
             self.clear_dependencies()
             self.closing = False
             self.closed = True

@@ -341,8 +341,24 @@ suppresses an exception raised by the block.
 `await frame.close()` is the lower-level explicit equivalent. It rejects new
 work, cancels and settles owned tasks, and cleans cached resources once in
 reverse acquisition order. It recognizes sync `close` and async `aclose`.
-Parent resources remain parent-owned. Cleanup errors are stable, and cancelling
-a waiter does not cancel shared close work.
+The first time a named definition caches a new object, the Frame takes
+responsibility for its cleanup. A second name for the same object does not
+change its place in the cleanup order. If the Frame acquires X, then Y,
+then replaces X with X2, it closes X2, Y and X in that order. A failed
+refresh also leaves the earlier resource available for cleanup.
+
+Direct host inputs and objects already owned by an ancestor are borrowed.
+This applies even when a function returns its argument unchanged. A child
+can cache a parent's result without closing it, even if the parent later
+refreshes that name. A new wrapper created by the child belongs to the
+child. The wrapper must respect the lifetime of any resource it borrows.
+Replacing a host binding during an asynchronous call does not transfer
+ownership of the input that the call already received.
+
+If you previously relied on a definition to close an object you supplied
+directly, close it in the host instead. To transfer ownership, supply a
+factory that creates a fresh object. Cleanup errors are stable, and
+cancelling a waiter does not cancel shared close work.
 
 ## Standard preset and errors
 

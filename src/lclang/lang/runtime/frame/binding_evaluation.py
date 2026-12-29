@@ -42,8 +42,10 @@ from lclang.lang.engine.evaluator.evaluation_journal import record_value_read
 from lclang.lang.engine.evaluator.name_resolver import Resolver
 from lclang.lang.engine.parser import parse_expression
 from lclang.lang.runtime.frame.binding_lookup import (
+    ACTIVE_HOST_INPUTS,
     BindingSelection,
     find_scoped_factory,
+    is_borrowed_result,
     is_name_masked,
     select_binding,
 )
@@ -289,6 +291,8 @@ async def read_binding_result(
         return result
     source = "native-provided" if frame.native_values else "external-provided"
     value = frame.values[name]
+    if (inputs := ACTIVE_HOST_INPUTS.get()) is not None:
+        inputs[id(value)] = value
     try:
         result = await resolve_operation_value(
             value,
@@ -324,11 +328,13 @@ async def evaluate_definition(requester: Frame, name: str) -> object:
        Flight cleanup occurs even for cancellation or base exceptions.
     """
     frame = requester
+    inputs: dict[int, object] = {}
     try:
         trace, resolver = frame._dependencies.stage(name, cast(Resolver, requester))
         try:
             with (
                 track_task_owner(name),
+                ACTIVE_HOST_INPUTS.set(inputs),
                 definition_scope(name),
                 internal_budget_scope(frame.limits),
                 internal_masked_scope(is_name_masked(frame, name)),
@@ -341,8 +347,10 @@ async def evaluate_definition(requester: Frame, name: str) -> object:
             trace_cached_failure_publication(name, error, owner=str(frame.frame_id))
             frame._dependencies.publish(name, trace)
             raise
-        frame._lifecycle.commit_result(name, result)
+        borrowed = id(result) in inputs or is_borrowed_result(frame, result)
+        frame._lifecycle.commit_result(name, result, borrowed=borrowed)
         frame._dependencies.publish(name, trace)
         return result
     finally:
+        inputs.clear()
         frame._inflight.pop(name, None)

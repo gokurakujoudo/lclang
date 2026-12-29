@@ -60,4 +60,5 @@ def update_host_bindings(frame: Frame, values: dict[str, object]) -> None:
     prospective.update(updates)
     validate_mixin_tree(frame, prospective)
     frame._values.update(updates)
+    frame._host_ids = set(map(id, frame.values.values()))
     frame.masked_names = frozenset(frame.masked_names | masked_names)
