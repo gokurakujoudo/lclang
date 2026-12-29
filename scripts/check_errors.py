@@ -49,20 +49,25 @@ NATIVE_FAILURES = frozenset(
 def check_error_source(source: str, path: Path) -> list[str]:
     """Find uncoded ordinary raises and unregistered code references in one module."""
     tree = ast.parse(source, filename=str(path))
+    return check_error_nodes(tuple(ast.walk(tree)), path)
+
+
+def check_error_nodes(nodes: tuple[ast.AST, ...], path: Path) -> list[str]:
+    """Resolve aliases before checking uses in the original breadth-first order."""
+    members = {group.__name__: group.__members__ for group in CODE_ENUMS}
     aliases = {
         alias.asname or alias.name: alias.name
-        for statement in ast.walk(tree)
+        for statement in nodes
         if isinstance(statement, ast.ImportFrom)
         and (
             (statement.module or "").startswith("lclang.error.codes.")
             or statement.module == "lclang.error"
         )
         for alias in statement.names
-        if alias.name in {group.__name__ for group in CODE_ENUMS}
+        if alias.name in members
     }
-    members = {group.__name__: set(group.__members__) for group in CODE_ENUMS}
     failures: list[str] = []
-    for node in ast.walk(tree):
+    for node in nodes:
         reason: str | None = None
         if isinstance(node, ast.Assert):
             reason = "ordinary assertions must raise an encoded LCL failure"

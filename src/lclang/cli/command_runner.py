@@ -9,11 +9,10 @@ import sys
 from collections.abc import Sequence
 from dataclasses import replace
 
-from lclang.cli.argv_adapter import ArgvParts, split_argv
+from lclang.cli.argv_adapter import split_argv
 from lclang.cli.cli_models import CliConfig, CliResultStatus
 from lclang.cli.command_definition import Command
 from lclang.cli.command_entrance import CliEntrance
-from lclang.cli.command_execution import execute_command
 from lclang.cli.command_routing import RouteAction, route_command
 from lclang.cli.help_rendering import render_command_help, render_group_help, render_usage_error
 from lclang.cli.option_parser import help_requested, parse_cli_params
@@ -51,37 +50,50 @@ async def run_command(command: Command, args: Sequence[str] | None = None) -> in
             print(render_command_help(parts.script_label, command, (command.name,)), end="")
             return 0
         params = parse_cli_params(parts, (command.name,), tokens)
+        from lclang.cli.command_execution import execute_command
+
         return await execute_command(command, params, CliConfig())
     except Exception as error:
         if not is_ordinary_failure(error):
             raise
-        error = wrap_failure(error, LclCliError, CliErrorCode.E52_COMMAND_RUNNER_NATIVE_FAILURE)
+        failure = wrap_failure(error, LclCliError, CliErrorCode.E52_COMMAND_RUNNER_NATIVE_FAILURE)
         label = script_label_from_args(args)
         help_text = render_command_help(label, command, (command.name,))
-        print(render_usage_error(str(error), help_text), file=sys.stderr, end="")
+        print(render_usage_error(str(failure), help_text), file=sys.stderr, end="")
         return int(CliResultStatus.EXCEPTION)
 
 
 @guard_async_failure(LclCliError, CliErrorCode.E52_COMMAND_RUNNER_NATIVE_FAILURE)
-async def run_entrance(entrance: CliEntrance, args: Sequence[str] | None = None) -> int:
+async def run_entrance(
+    entrance: CliEntrance,
+    args: Sequence[str] | None = None,
+    *,
+    usage_label: str | None = None,
+    example: str = "",
+) -> int:
     """Route and execute one entrance from full argv.
 
     :param entrance: Root group, version, and framework defaults.
     :param args: Full argv, or ``None`` for process adaptation.
+    :param usage_label: Invocation to show in help, leaving version and audit tokens intact.
+    :param example: Optional copyable example for the root group.
     :returns: Integer program status.
     :raises LclStateError: Internally converted if routing yields no command.
     """
-    parts: ArgvParts | None = None
+    label = usage_label
     try:
         parts = split_argv(args)
+        label = label or parts.script_label
         route = route_command(entrance.command_group, parts.tokens)
         if route.action is RouteAction.HELP:
             help_text = render_group_help(
-                parts.script_label,
+                label,
                 route.group,
                 route.path,
                 not route.path,
             )
+            if example and not route.path:
+                help_text += f"\nExample:\n  {example}\n"
             print(help_text, end="")
             return 0
         if route.action is RouteAction.VERSION:
@@ -100,20 +112,22 @@ async def run_entrance(entrance: CliEntrance, args: Sequence[str] | None = None)
             masked_names=masked_names | command.masked_names,
         )
         if help_requested(route.remaining):
-            print(render_command_help(parts.script_label, command, route.path), end="")
+            print(render_command_help(label, command, route.path), end="")
             return 0
         params = parse_cli_params(parts, route.path, route.remaining)
+        from lclang.cli.command_execution import execute_command
+
         return await execute_command(command, params, entrance.cli_config)
     except RouteFailure as error:
-        label = script_label_from_args(args) if parts is None else parts.script_label
+        label = label or script_label_from_args(args)
         help_text = render_group_help(label, error.group, error.path, not error.path)
         print(render_usage_error(str(error), help_text), file=sys.stderr, end="")
         return int(CliResultStatus.EXCEPTION)
     except Exception as error:
         if not is_ordinary_failure(error):
             raise
-        error = wrap_failure(error, LclCliError, CliErrorCode.E52_COMMAND_RUNNER_NATIVE_FAILURE)
-        label = script_label_from_args(args) if parts is None else parts.script_label
+        failure = wrap_failure(error, LclCliError, CliErrorCode.E52_COMMAND_RUNNER_NATIVE_FAILURE)
+        label = label or script_label_from_args(args)
         help_text = render_group_help(label, entrance.command_group, (), True)
-        print(render_usage_error(str(error), help_text), file=sys.stderr, end="")
+        print(render_usage_error(str(failure), help_text), file=sys.stderr, end="")
         return int(CliResultStatus.EXCEPTION)

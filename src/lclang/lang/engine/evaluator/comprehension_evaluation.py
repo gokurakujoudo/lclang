@@ -1,12 +1,12 @@
 """Scoped sync/async comprehension and lazy generator evaluation.
 
-Defines ``internal_evaluate_comprehension``, ``internal_sequence``, ``internal_dictionary``,
-``internal_bindings``, ``internal_conditions``.
+Defines ``evaluate_comprehension``, ``iterate_comprehension_items``,
+``evaluate_dictionary_comprehension``, ``iterate_bindings``, ``matches_conditions``.
 """
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, Mapping
 from typing import cast
 
 from lclang.error import LanguageErrorCode, LclEvaluationError
@@ -21,16 +21,18 @@ from lclang.lang.ast import (
     LclStarred,
 )
 from lclang.lang.ast.comprehension_nodes import LclComprehensionClause
+from lclang.lang.engine.evaluator.collection_evaluation import merge_mapping, store_item
+from lclang.lang.engine.evaluator.evaluation_budget import check_collection_size
 from lclang.lang.engine.evaluator.evaluation_callback import EvaluateNode
 from lclang.lang.engine.evaluator.name_resolver import Resolver, ScopedResolver
-from lclang.lang.engine.evaluator.value_iteration import iterate_values
+from lclang.lang.engine.evaluator.value_iteration import iterate_values, manage_iteration
 
 type ComprehensionNode = (
     LclGenerator | LclListComprehension | LclSetComprehension | LclDictComprehension
 )
 
 
-async def internal_evaluate_comprehension(
+async def evaluate_comprehension(
     node: ComprehensionNode,
     resolver: Resolver,
     evaluate: EvaluateNode,
@@ -48,21 +50,23 @@ async def internal_evaluate_comprehension(
        returned iterator is consumed; other forms consume it immediately.
     """
     if isinstance(node, LclDictComprehension):
-        return await internal_dictionary(node, resolver, evaluate)
-    stream = internal_sequence(node.element, node.clauses, resolver, evaluate)
+        return await evaluate_dictionary_comprehension(node, resolver, evaluate)
+    stream = iterate_comprehension_items(node.element, node.clauses, resolver, evaluate)
     if isinstance(node, LclGenerator):
         return stream
-    if isinstance(node, LclListComprehension):
-        return [value async for value in stream]
-    return {value async for value in stream}
+    result: list[object] | set[object] = [] if isinstance(node, LclListComprehension) else set()
+    async with manage_iteration(stream):
+        async for item in stream:
+            store_item(result, item, node.element)
+    return result
 
 
-async def internal_sequence(
+async def iterate_comprehension_items(
     element: LclAstNode,
     clauses: tuple[LclComprehensionClause, ...],
     resolver: Resolver,
     evaluate: EvaluateNode,
-) -> AsyncIterator[object]:
+) -> AsyncGenerator[object]:
     """Yield sequence-comprehension elements for each matching scope.
 
     :param element: Element expression evaluated in every matching scope.
@@ -75,16 +79,19 @@ async def internal_sequence(
        A starred element is flattened through the shared sync/async iteration
        adapter, while an ordinary element contributes one yielded value.
     """
-    async for scope in internal_bindings(clauses, resolver, evaluate):
-        if isinstance(element, LclStarred):
-            expanded = await evaluate(element.value, scope)
-            async for value in iterate_values(expanded):
-                yield value
-        else:
-            yield await evaluate(element, scope)
+    async with manage_iteration(iterate_bindings(clauses, resolver, evaluate)) as bindings:
+        async for scope in bindings:
+            if isinstance(element, LclStarred):
+                expanded = await evaluate(element.value, scope)
+                items = iterate_values(expanded, owned=isinstance(element.value, LclGenerator))
+                async with manage_iteration(items):
+                    async for value in items:
+                        yield value
+            else:
+                yield await evaluate(element, scope)
 
 
-async def internal_dictionary(
+async def evaluate_dictionary_comprehension(
     node: LclDictComprehension,
     resolver: Resolver,
     evaluate: EvaluateNode,
@@ -96,39 +103,42 @@ async def internal_dictionary(
     :param evaluate: Recursive evaluator for keys, values, and unpacked maps.
     :returns: Dictionary assembled in comprehension iteration order.
     :raises LclEvaluationError: If the head has an unsupported AST type or a
-       dictionary-unpacking value is not a mapping.
+       dictionary-unpacking value is not a mapping, or the result exceeds its limit.
 
     .. note::
        Later entries replace earlier values for the same key, following normal
        dictionary assignment semantics.
     """
     result: dict[object, object] = {}
-    async for scope in internal_bindings(node.clauses, resolver, evaluate):
-        if isinstance(node.entry, LclKeyValue):
-            key = await evaluate(node.entry.key, scope)
-            result[key] = await evaluate(node.entry.value, scope)
-        elif isinstance(node.entry, LclDictUnpack):
-            value = await evaluate(node.entry.value, scope)
-            if not isinstance(value, Mapping):
+    bindings = iterate_bindings(node.clauses, resolver, evaluate)
+    async with manage_iteration(bindings):
+        async for scope in bindings:
+            if isinstance(node.entry, LclKeyValue):
+                key = await evaluate(node.entry.key, scope)
+                result[key] = await evaluate(node.entry.value, scope)
+                check_collection_size(len(result), node.entry.span)
+            elif isinstance(node.entry, LclDictUnpack):
+                value = await evaluate(node.entry.value, scope)
+                if not isinstance(value, Mapping):
+                    raise LclEvaluationError(
+                        "dictionary unpacking requires a mapping",
+                        code=LanguageErrorCode.E35_DICTIONARY_UNPACKING_REQUIRES_A_MAPPING,
+                    )
+                await merge_mapping(result, cast(Mapping[object, object], value), node.entry)
+            else:
                 raise LclEvaluationError(
-                    "dictionary unpacking requires a mapping",
-                    code=LanguageErrorCode.E35_DICTIONARY_UNPACKING_REQUIRES_A_MAPPING,
+                    "unsupported dictionary comprehension entry",
+                    code=LanguageErrorCode.E35_UNSUPPORTED_DICTIONARY_COMPREHENSION_ENTRY,
                 )
-            result.update(cast(Mapping[object, object], value))
-        else:
-            raise LclEvaluationError(
-                "unsupported dictionary comprehension entry",
-                code=LanguageErrorCode.E35_UNSUPPORTED_DICTIONARY_COMPREHENSION_ENTRY,
-            )
     return result
 
 
-async def internal_bindings(
+async def iterate_bindings(
     clauses: tuple[LclComprehensionClause, ...],
     resolver: Resolver,
     evaluate: EvaluateNode,
     index: int = 0,
-) -> AsyncIterator[Resolver]:
+) -> AsyncGenerator[Resolver]:
     """Yield lexical scopes satisfying the remaining comprehension clauses.
 
     :param clauses: Ordered generators and filters to traverse.
@@ -146,14 +156,18 @@ async def internal_bindings(
         return
     clause = clauses[index]
     iterable = await evaluate(clause.iterable, resolver)
-    async for item in iterate_values(iterable):
-        scope = ScopedResolver({str(clause.target.identifier): item}, resolver)
-        if await internal_conditions(clause, scope, evaluate):
-            async for nested in internal_bindings(clauses, scope, evaluate, index + 1):
-                yield nested
+    items = iterate_values(iterable, owned=isinstance(clause.iterable, LclGenerator))
+    async with manage_iteration(items):
+        async for item in items:
+            scope = ScopedResolver({str(clause.target.identifier): item}, resolver)
+            if await matches_conditions(clause, scope, evaluate):
+                children = iterate_bindings(clauses, scope, evaluate, index + 1)
+                async with manage_iteration(children):
+                    async for nested in children:
+                        yield nested
 
 
-async def internal_conditions(
+async def matches_conditions(
     clause: LclComprehensionClause,
     resolver: Resolver,
     evaluate: EvaluateNode,

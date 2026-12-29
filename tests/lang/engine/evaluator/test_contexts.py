@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from lclang.error import LclEvaluationError
+from lclang.error import LclErrorGroup, LclEvaluationError
 from lclang.lang.engine.evaluator.ast_interpreter import interpret_expression
 from lclang.lang.engine.parser import parse_expression
 from tests.lang.engine.evaluator.context_support import AsyncManager, SyncManager
@@ -153,3 +153,63 @@ async def test_cancellation_unwinds_and_is_not_wrapped() -> None:
         )
     assert isinstance(manager.seen_error, asyncio.CancelledError)
     assert events == ["enter manager", "exit manager"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_exit", [False, True])
+async def test_incomplete_protocol_never_starts_acquisition(invalid_exit: bool) -> None:
+    """A later manager with no usable exit cannot acquire a resource."""
+    events: list[str] = []
+
+    class Partial:
+        def __enter__(self) -> None:
+            events.append("leaked")
+
+    class Invalid(Partial):
+        __exit__ = None
+
+    first = SyncManager("first", events)
+    partial = Invalid() if invalid_exit else Partial()
+    with pytest.raises(LclEvaluationError) as caught:
+        await interpret_expression(
+            parse_expression("with first, partial: 1"), {"first": first, "partial": partial}
+        )
+    assert caught.value.code == "LCL138811"
+    assert first.seen_error is caught.value
+    assert events == ["enter first", "exit first"]
+
+
+@pytest.mark.asyncio
+async def test_suppression_truth_failure_preserves_execution_error() -> None:
+    """A failing truth test is part of cleanup, and only failures require that test."""
+    events: list[str] = []
+    original = ValueError("body")
+    cleanup = RuntimeError("truth")
+
+    def fail() -> None:
+        raise original
+
+    class Manager:
+        def __enter__(self) -> None:
+            events.append("enter")
+
+        def __exit__(self, *details: object) -> object:
+            events.append("exit")
+            return self
+
+        def __bool__(self) -> bool:
+            events.append("truth")
+            raise cleanup
+
+    values = {"manager": Manager(), "fail": fail}
+    assert await interpret_expression(parse_expression("with manager: 42"), values) == 42
+    assert events == ["enter", "exit"]
+    with pytest.raises(LclErrorGroup) as caught:
+        await interpret_expression(parse_expression("with manager: fail()"), values)
+    assert events == ["enter", "exit", "enter", "exit", "truth"]
+    assert caught.value.code == "LCL138911"
+    body, exit_error = caught.value.exceptions
+    assert body.__cause__ is original
+    assert isinstance(exit_error, LclEvaluationError)
+    assert exit_error.code == "LCL138812"
+    assert exit_error.__cause__ is cleanup

@@ -14,7 +14,8 @@ from lclang.lang.analysis.assignability import check_assignment
 from lclang.lang.analysis.call_results import BoundArgument, CallIssue, CallResolution, ReadType
 from lclang.lang.analysis.generic_inference import get_type_variables, specialize_signature
 from lclang.lang.analysis.type_compatibility import UNKNOWN, get_alternatives, make_union
-from lclang.lang.ast import LclCall
+from lclang.lang.ast import LclCall, LclFunction
+from lclang.lang.stdlib.builtin_signatures import SYNCHRONOUS_CALLBACK
 from lclang.lang.types import CallableSignature, TypeDeclaration, TypeDescriptor
 
 # Count candidate input combinations, not overloads. Six independent binary
@@ -70,12 +71,12 @@ def check_candidate(
     :param inputs: Expanded arguments shared by all candidates.
     :param signature: One original overload.
     :param infer: Read types of nested values.
-    :param declarations: Available enum declarations.
+    :param declarations: Published class relationships and enum values.
     :param strict_enums: Require enum identity even for published string values.
     :returns: Candidate with specialized types and a comparable score.
     """
     bound, errors = bind_arguments(node, inputs, signature)
-    result = specialize_signature(signature, bound)
+    result = specialize_signature(signature, bound, declarations)
     arguments: list[BoundArgument] = []
     issues = list(errors)
     cost = 0
@@ -83,6 +84,17 @@ def check_candidate(
         parameter = result.parameters[item.parameter_index]
         arguments.append(replace(item, parameter=parameter))
         cost += rank_argument(item.actual, item.parameter.type)
+        if item.parameter.type is SYNCHRONOUS_CALLBACK and isinstance(item.value, LclFunction):
+            issues.append(
+                CallIssue(
+                    "argument_type_mismatch",
+                    item.value,
+                    parameter.name,
+                    SYNCHRONOUS_CALLBACK,
+                    item.actual,
+                )
+            )
+            continue
         problems = check_assignment(
             item.value,
             item.actual,
@@ -118,7 +130,7 @@ def resolve_call(
     :param node: Parsed call, with arguments in source order.
     :param signatures: Declared overloads after member binding.
     :param infer: Read a cached static expression type.
-    :param declarations: Types containing any explicitly published enum values.
+    :param declarations: Published class relationships and enum values.
     :param strict_enums: Reject string aliases unless explicitly disabled.
     :returns: Matching overload indices, argument context, result and diagnostics.
     """

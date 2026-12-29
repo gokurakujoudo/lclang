@@ -14,6 +14,7 @@ from lclang.lang.stdlib.signature_types import (
     TEXT_OR_BYTES,
     UNKNOWN,
     VALUE,
+    declare_function,
     make_generic,
     make_positional,
     make_union,
@@ -30,13 +31,13 @@ def declare_constructors(environment: TypeEnvironment, items: TypeDescriptor) ->
     for name, parameter in (("bool", "object"), ("float", "x")):
         argument = make_positional(parameter, UNKNOWN, required=False)
         result = TypeDescriptor("named", name=name)
-        environment.define_function(name, signatures=(CallableSignature((argument,), result),))
+        declare_function(environment, name, result, argument)
     for name in ("list", "tuple", "set", "frozenset"):
         source = make_positional("iterable", items, required=False)
         result = (
             make_generic("tuple", ITEM, ELLIPSIS) if name == "tuple" else make_generic(name, ITEM)
         )
-        environment.define_function(name, signatures=(CallableSignature((source,), result),))
+        declare_function(environment, name, result, source)
     for name, index in (("range", INTEGER), ("slice", UNKNOWN)):
         result = TypeDescriptor("named", name=name)
         start = make_positional("start", index)

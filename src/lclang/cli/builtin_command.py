@@ -22,14 +22,14 @@ RESULT_PARAMETER = ParameterDoc(
     "RESULT",
     object,
     True,
-    "Result binding to inspect or evaluate",
+    "Use literal text or LCL[...] for an expression. Malformed markers fall back to text.",
 )
 # Optional evaluated-inspection switch for the parse command.
 EVAL_PARAMETER = ParameterDoc(
     "EVAL",
     bool,
     False,
-    "Evaluate RESULT before rendering its inspection tree",
+    "Evaluate RESULT and render the tree. A failure tree can still return status 0.",
     False,
 )
 # Optional strict parsing switch shared by expression-oriented commands.
@@ -37,7 +37,7 @@ FORCE_PARAMETER = ParameterDoc(
     "FORCE",
     bool,
     False,
-    "Require marked RESULT text to contain valid LCL",
+    "Require valid LCL in a marked RESULT. Put --verbose before a valueless -o FORCE.",
     False,
 )
 # Boolean opt-in preserves the eval command's value-oriented stdout contract.
@@ -100,10 +100,11 @@ async def builtins_command(context: CliContext) -> CliResult:
     return CliResult.success(render_builtin_docs())
 
 
-# Root container for the three executable lclang module commands.
+# These three runtime commands share the Frame-based application entrance.
 LCLANG_CLI_GROUP = CommandGroup(
     "lclang",
-    "Inspect, evaluate, and document LCL builtins",
+    "Inspect, evaluate, and document LCL builtins. To check source without evaluation, "
+    "run python -m lclang.cli check_lcl --help.",
     (parse_lcl_command, eval_lcl_command, builtins_command),
 )
 # Public entrance used by the module adapter and in-process callers.

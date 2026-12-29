@@ -58,6 +58,55 @@ async def test_scoped_definitions_infer_lazy_python_proxies() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name", ["path", "get", "field_names", "frame", "trace", "as_record", "key"]
+)
+async def test_proxy_index_selects_fields_even_when_python_attributes_exist(name: str) -> None:
+    """Python and LCL indexes select the same leaf without replacing the Python API."""
+    module = define_module("fields", {f"q.{name}": "42", "result": f"q['{name}']"})
+    async with define_frame(module) as frame:
+        proxy = await frame.get("q")
+        assert isinstance(proxy, FrameProxy)
+        assert proxy.path == ("q",)
+        assert await proxy.field_names() == [name]
+        assert await proxy.get(name, 0) == 42
+        assert await proxy[name] == await frame.get("result") == 42
+        edges = frame.dependency_snapshot("result").dynamic_edges
+        assert [str(edge.target) for edge in edges] == [f"q.{name}"]
+
+
+@pytest.mark.asyncio
+async def test_nested_proxy_index_preserves_trace_and_absent_child_semantics() -> None:
+    """Only absent fields use defaults, even when an attribute has the same name."""
+    module = define_module(
+        "nested",
+        {"q.path.get": "None", "q.path.bad": "1 / 0", "result": "q['path']['get']"},
+    )
+    async with define_frame(module) as frame:
+        proxy = await frame.get("q")
+        assert isinstance(proxy, FrameProxy)
+        traced = proxy.with_trace(lambda name, span: None)
+        child = traced["path"]
+        assert isinstance(child, FrameProxy) and child.trace is traced.trace
+        assert child.path == ("q", "path")
+        assert await child["get"] is await frame.get("result") is None
+        assert await child.get("get", 42) is None
+        assert await child.get("path", 42) == 42
+        assert await child.get("path") is None
+        with pytest.raises(LclEvaluationError, match="division by zero"):
+            await child.get("bad", 42)
+        with pytest.raises(LclAttributeError, match="q.path.field_names") as missing:
+            child["field_names"]
+        assert missing.value.code == "LCL261392"
+        with pytest.raises(LclAttributeError) as private:
+            child["__class__"]
+        assert private.value.code == "LCL261391"
+        with pytest.raises(LclValidationError) as invalid:
+            child[1]  # type: ignore[index]
+        assert invalid.value.code == "LCL261111"
+
+
+@pytest.mark.asyncio
 async def test_proxy_index_names_and_records_share_scoped_lookup() -> None:
     """Indexed children materialize sorted override-aware dataclass records."""
     parent = define_frame(

@@ -1,26 +1,27 @@
 """Shared validation and safe date traversal helpers.
 
 Defines ``dependency_date``, ``require_calendar_date``, ``resolve_result``,
-``safe_add_days``, ``year_dates``, ``require_day_type``.
+``safe_add_days``, ``find_business_day``, ``year_dates``, ``require_day_type``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import date, timedelta
 from inspect import isawaitable
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
-from lclang.error import LclError, LclUtilityError, UtilityErrorCode
+from lclang.error import LclUtilityError, UtilityErrorCode
 from lclang.error.calendar_exception import (
     CalendarCannotLoadException,
     CalendarLogicException,
     DateOperationOutOfScopeException,
     UnappliedCalendarOperationException,
-    wrap_calendar_failure,
+    wrap_calendar_operation,
 )
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_async_failure, guard_failure
+from lclang.utils.calendar.calendar_limit import MAX_BUSINESS_DAY_GAP_DAYS
 from lclang.utils.calendar.calendar_type import DayType
 
 if TYPE_CHECKING:
@@ -52,16 +53,11 @@ async def dependency_date(calendar: BDCalendar, value: Awaitable[date]) -> date:
     except CALENDAR_ERRORS:
         raise
     except Exception as error:
-        failure = wrap_calendar_failure(
+        failure = wrap_calendar_operation(
             error,
-            CalendarLogicException(
-                calendar.calendar_id,
-                code=(
-                    error.code
-                    if isinstance(error, LclError)
-                    else UtilityErrorCode.E19_DEPENDENCY_DATE_FAILURE
-                ),
-            ),
+            calendar.calendar_id,
+            CalendarLogicException,
+            UtilityErrorCode.E19_DEPENDENCY_DATE_FAILURE,
         )
         raise failure from failure.__cause__
 
@@ -106,6 +102,23 @@ def safe_add_days(d: date, days: int) -> date | None:
         return d + timedelta(days=days)
     except OverflowError:
         return None
+
+
+async def find_business_day(
+    start: date, direction: Literal[-1, 1], classify: Callable[[date], Awaitable[DayType]]
+) -> date | None:
+    """Search from the adjacent day through the inclusive business-day gap limit.
+
+    :param start: Source date, excluded from the search.
+    :param direction: One for later dates or minus one for earlier dates.
+    :param classify: Bound classifier that owns the strategy's cache.
+    :returns: First business date, or ``None`` at the gap or date boundary.
+    """
+    for distance in range(1, MAX_BUSINESS_DAY_GAP_DAYS + 1):
+        candidate = safe_add_days(start, direction * distance)
+        if candidate is None or await classify(candidate) is DayType.BusinessDay:
+            return candidate
+    return None
 
 
 def year_dates(year: int) -> Iterator[date]:

@@ -1,16 +1,13 @@
 """Publish tested Markdown as flat GitHub Wiki pages without changing examples."""
 
 import argparse
-import re
 import subprocess
 from pathlib import Path
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
+from urllib.parse import quote
 
-ROOT = Path(__file__).resolve().parents[1]
-REPOSITORY = "https://github.com/gokurakujoudo/lclang"
+from scripts.document_links import REPOSITORY, ROOT, repository_url, rewrite_local_links
+
 WIKI = f"{REPOSITORY}/wiki"
-# Code spans and fenced blocks precede links so source examples stay byte-for-byte intact.
-MARKDOWN_LINK = re.compile(r"(```.*?```|`[^`\n]*`)|(\[[^\]\n]+\]\()([^\s)]+)(\))", re.DOTALL)
 
 
 def page_name(relative: Path) -> str:
@@ -35,25 +32,12 @@ def rewrite_links(text: str, source: Path, root: Path, ref: str) -> str:
     :raises ValueError: If a local destination is absent or outside the repository.
     """
 
-    def replace(match: re.Match[str]) -> str:
-        if match[1]:
-            return match[0]
-        parsed = urlsplit(match[3])
-        if parsed.scheme or parsed.netloc or not parsed.path:
-            return match[0]
-        destination = (source.parent / unquote(parsed.path)).resolve()
-        if not destination.is_relative_to(root) or not destination.is_file():
-            raise ValueError(f"{source}: invalid local link {match[3]}")
-        if destination.suffix == ".md" and destination.is_relative_to(root / "docs"):
-            url = f"{WIKI}/{page_name(destination.relative_to(root / 'docs'))}"
-        else:
-            relative = destination.relative_to(root).as_posix()
-            url = f"{REPOSITORY}/blob/{quote(ref, safe='')}/{relative}"
-        target = urlsplit(url)
-        url = urlunsplit((target.scheme, target.netloc, target.path, parsed.query, parsed.fragment))
-        return f"{match[2]}{url}{match[4]}"
+    def destination(path: Path) -> str:
+        if path.suffix == ".md" and path.is_relative_to(root / "docs"):
+            return f"{WIKI}/{quote(page_name(path.relative_to(root / 'docs')))}"
+        return repository_url(path, root, ref)
 
-    return MARKDOWN_LINK.sub(replace, text)
+    return rewrite_local_links(text, source, root, destination)
 
 
 def export_wiki(root: Path, output: Path, ref: str) -> list[Path]:
@@ -74,7 +58,7 @@ def export_wiki(root: Path, output: Path, ref: str) -> list[Path]:
         if name.casefold() in {key.casefold() for key in pages}:
             raise ValueError(f"Duplicate Wiki page: {name}")
         content = rewrite_links(source.read_text(encoding="utf-8"), source, root, ref)
-        origin = f"{REPOSITORY}/blob/{quote(ref, safe='')}/{source.relative_to(root).as_posix()}"
+        origin = repository_url(source, root, ref)
         pages[name] = f"{content.rstrip()}\n\n---\n[Edit the tested source]({origin}).\n"
     pages["_Sidebar"] = (
         '<img src="https://gokurakujoudo.github.io/lclang/assets/logo.png" '

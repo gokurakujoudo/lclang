@@ -8,10 +8,49 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from lclang.error import LclSyntaxError
-from lclang.lang import parse_expression, to_source
+from lclang.lang import Frame, define_module, parse_expression, to_source
 from lclang.lang.ast import LclAstNode
 from lclang.lang.engine.evaluator.ast_interpreter import interpret_expression
 from tests.support.property_strategies import AST_VALUES, ast_shape
+
+
+@given(
+    st.sampled_from(
+        (
+            "observe(x) if flag else observe(-x)",
+            "data[(observe(x),)]",
+            "[observe(y) for y in [x, -x] if (flag if y else True)]",
+            'f"{ {observe(x)} }"',
+            "((n=(observe(x) if flag else 0)) -> n + n)()",
+        )
+    ),
+    st.integers(-20, 20),
+    st.booleans(),
+)
+def test_public_frame_preserves_callback_order_after_printing(
+    source: str, x: int, flag: bool
+) -> None:
+    """A second spelling must choose the same branches and evaluate each input once."""
+    calls: list[int] = []
+
+    def observe(value: int) -> int:
+        calls.append(value)
+        return value
+
+    async def compare() -> None:
+        printed = to_source(parse_expression(source))
+        module = define_module("pair", {"original": source, "printed": printed})
+        values: dict[str, object] = {"observe": observe, "flag": flag, "x": x, "data": {(x,): x}}
+        async with Frame(module, values=values) as frame:
+            result = await frame.get("original")
+            original_calls = calls.copy()
+            calls.clear()
+            assert await frame.get("printed") == result
+            assert calls == original_calls
+            assert await frame.get("printed") == result
+            assert calls == original_calls
+
+    asyncio.run(compare())
 
 
 @given(AST_VALUES)

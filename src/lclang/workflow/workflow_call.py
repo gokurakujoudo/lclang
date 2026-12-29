@@ -11,6 +11,7 @@ from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 
 from lclang.error import LclWorkflowError, WorkflowErrorCode
+from lclang.error.cleanup_wait import collect_cleanup
 from lclang.error.diagnostic_rendering import render_failure
 from lclang.error.exception_base import LclStateError, LclValidationError
 from lclang.error.failure_aggregation import combine_failures, contains_ordinary_failure
@@ -52,26 +53,21 @@ async def close_call_frame(frame: Frame) -> tuple[BaseException | None, bool]:
             return error
         return None
 
-    closing = asyncio.create_task(capture_close())
-    failure: BaseException | None = None
-    cleanup_failed = False
-    while not closing.done():
-        try:
-            await asyncio.wait({closing})
-        except BaseException as error:
-            failure = combine_failures(failure, error, code=WorkflowErrorCode.E35_COMPOSITE_FAILURE)
-    close_failure = closing.result()
-    if close_failure is not None:
-        cleanup_failed = contains_ordinary_failure(close_failure)
-        cleanup = (
-            wrap_failure(
-                close_failure, LclWorkflowError, WorkflowErrorCode.E41_CALL_CLEANUP_FAILURE
-            )
-            if is_ordinary_failure(close_failure)
-            else close_failure
-        )
-        failure = combine_failures(failure, cleanup, code=WorkflowErrorCode.E35_COMPOSITE_FAILURE)
-    return failure, cleanup_failed
+    failure, close_failure = await collect_cleanup(
+        asyncio.create_task(capture_close()), code=WorkflowErrorCode.E35_COMPOSITE_FAILURE
+    )
+    if close_failure is None:
+        return failure, False
+    cleanup_failed = contains_ordinary_failure(close_failure)
+    cleanup = (
+        wrap_failure(close_failure, LclWorkflowError, WorkflowErrorCode.E41_CALL_CLEANUP_FAILURE)
+        if is_ordinary_failure(close_failure)
+        else close_failure
+    )
+    return (
+        combine_failures(failure, cleanup, code=WorkflowErrorCode.E35_COMPOSITE_FAILURE),
+        cleanup_failed,
+    )
 
 
 @asynccontextmanager

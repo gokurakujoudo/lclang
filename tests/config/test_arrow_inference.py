@@ -4,9 +4,7 @@ from datetime import date
 
 import pytest
 
-from lclang.config import ConfigSchema, ConfigSources, analyze_config, parse_config
-from lclang.config.analysis.declaration_index import index_config
-from lclang.config.expression_adapter import scan_config_tokens
+from lclang.config import ConfigSchema, ConfigSources, analyze_config
 from lclang.lang.analysis.analysis_options import AnalysisOptions
 from lclang.lang.analysis.function_inference import prepare_functions
 from lclang.lang.analysis.inference_state import InferenceState
@@ -14,6 +12,7 @@ from lclang.lang.analysis.type_compatibility import UNKNOWN, make_generic, make_
 from lclang.lang.ast import LclAstNode
 from lclang.lang.stdlib import get_standard_types
 from lclang.lang.types import TypeDescriptor, TypeEnvironment
+from tests.config.support import index_declarations
 
 INTEGER = make_named("int")
 TEXT = make_named("str")
@@ -22,16 +21,12 @@ DATE = make_named("date")
 
 def infer_config(text: str) -> tuple[dict[str, TypeDescriptor], tuple[LclAstNode, ...]]:
     """Solve effective definitions and keep bindings from the same snapshot."""
-    document = parse_config(text)
     environment = TypeEnvironment()
     environment.define_variable("business_day", date)
     environment.define_variable("task_id", str)
     environment.define_variable("portfolio", str)
     standard = get_standard_types()
-    tokens = scan_config_tokens(text, origin=document.origin)
-    index = index_config(
-        document, source=tokens, environment=environment.freeze(), standard_types=standard
-    )
+    index = index_declarations(text, environment=environment.freeze(), standard_types=standard)
     definitions = {
         site.symbol.symbol_id: site.expression
         for name, site in index.effective.items()
@@ -144,12 +139,13 @@ def test_public_analysis_warns_for_growth_without_losing_independent_fields() ->
 def test_inference_limit_uses_the_enclosing_declaration_document() -> None:
     """A nested function has its owner's document ID even in a shared inference state."""
     source = "f: x->[f(x)]\nanswer: f(1)"
-    document = parse_config(source)
-    index = index_config(
-        document,
-        document_id=7,
-        source=scan_config_tokens(source, origin=document.origin),
+    sources = ConfigSources()
+    sources.define_source("empty.lclcfg", "")
+    sources.define_source("part.lclcfg", source)
+    index = index_declarations(
+        'using "empty.lclcfg"\n' * 6 + 'using "part.lclcfg"', sources=sources
     )
+    assert {site.symbol.document_id for site in index.declarations} == {7}
     state = InferenceState(index.scope, {}, AnalysisOptions())
     state.document_id = 0
     definitions = {s.symbol.symbol_id: s.expression for s in index.declarations}

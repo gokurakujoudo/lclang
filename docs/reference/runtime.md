@@ -41,11 +41,17 @@ declaration order, for example `LclRecord(a=1, b=2)`.
 
 ## Preferred definitions and canonical hierarchy
 
-`define_module(name, exprs)` parses a string-keyed dictionary into an immutable
-`Module`. Values are expression strings or the singleton declaration markers
-`FRAME_PROXY`, `NEED_OVERRIDE`, and `RUNTIME_OVERRIDE`.
+`define_module(name, exprs)` accepts a string-keyed `Mapping`, including
+`dict` and `MappingProxyType`. Values are expression strings or the declaration
+markers `FRAME_PROXY`, `NEED_OVERRIDE`, and `RUNTIME_OVERRIDE`. The function
+copies the entries in iteration order before validating names, checking mask
+conflicts and parsing expressions. Later edits to the mapping cannot change
+the resulting `Module`. If reading a custom mapping raises a native exception,
+the validation error retains it in `__cause__`.
+
 `define_frame(module=None, base=LCL_RUNTIME, preset=None)`
-creates a fresh user Frame. Lookup proceeds from the nearest layer through:
+creates a fresh user Frame. Supply a dictionary for `preset` when you need
+host bindings. Lookup proceeds from the nearest layer through:
 
 `user module -> LCL_IMPORTS -> LCL_RUNTIME -> LCL_BUILTINS -> LCL_ROOT`.
 
@@ -70,16 +76,22 @@ Frame; they create no nested Frames or separate caches. `FRAME_PROXY` may be
 used as an optional complete binding value to document a prefix explicitly.
 Real ancestor/descendant binding pairs are rejected eagerly.
 
-Python may use `await frame.get("service.database.port")`, or obtain the root
-proxy and use `await service.database.port`. String indexing is identical, so
-`await service["database"].port` in Python and `service["database"].port` in LCL
-retain the same lookup, tracing, caching, and errors. A non-string proxy index
-raises `LclValidationError`; a missing attribute or index raises the same
-`LclAttributeError`. References remain fully qualified: `service.total` and
-`total` are separate.
+In Python, use `await frame.get("service.database.port")` or get the
+`service` proxy and use `await service["database"]["port"]`. Each prefix
+returns another proxy immediately. Await the final field to read its value.
+LCL resolves the same field with `service["database"]["port"]` and records
+the fully qualified name when tracing dependencies.
 
-`await proxy.get(name, default=None)` performs direct-child lookup and returns
-the default only when that child is absent. `await proxy.field_names()` returns
+String indexes always select configuration fields. If your configuration
+defines `service.path` and `service.get`, Python reads their values with
+`await service["path"]` and `await service["get"]`. The Python attributes
+`service.path` and `service.get` still give you the proxy path and its
+lookup method. A missing field raises `LclAttributeError` on indexing, and
+a non-string index raises `LclValidationError`.
+
+`await proxy.get(name, default=None)` returns the default only when the
+child is absent. A field that evaluates to `None` returns `None`, and a
+field that fails to evaluate still raises its error. `await proxy.field_names()` returns
 the sorted, unique immediate effective child identifiers across the Frame
 hierarchy, including inferred prefixes but excluding the proxy marker.
 `await proxy.as_record(DataclassType)` resolves present initializer fields in
@@ -133,10 +145,14 @@ Frame mixins, and CLI binding sources share this spelling. Their immutable
 an effective Frame hierarchy, a same-name override stays masked; unrelated or
 derived names do not inherit the flag. Direct `Frame(..., masked_names=...)` and
 `frame.derive(..., masked_names=...)` calls may also overlay an exact inherited
-name, which lets an application boundary redact a borrowed parent value without
-copying it. Module and Preset trailing-`!` declarations still name bindings in
-their own source. A
-`FrameFactory` retains a Module, optional Preset, and optional default
+name. For example, if a child masks `token`, its logs, evaluation tree, and
+failure diagnostics hide the parent's `token` even when the child starts the
+evaluation, joins a running task, reads a cached result, or requests a refresh.
+The child still receives the actual value. The parent keeps its own masking
+policy and shares the same work and cache with the child. Module and Preset
+trailing-`!` declarations still name bindings in their own source.
+
+A `FrameFactory` retains a Module, optional Preset, and optional default
 `EvaluationLimits`. Each `create` call has fresh cache, task, dependency, and
 lifecycle state. Call-level values and limits override factory policy. Parent
 Frames are borrowed, not owned. `create()` and direct `Frame(module)` both
@@ -178,9 +194,12 @@ returned unchanged and is not cached. `None` is a valid fallback. The exported
 Fallbacks do not replace failures raised while evaluating an existing
 definition.
 
-Concurrent callers in one event loop share one owner task. Waiter cancellation
-is isolated. Circular dependency paths raise a structured error before an owner
-can deadlock. Parent definitions always run in their defining Frame.
+Concurrent callers in one event loop share one owner task. Cancelling one
+caller leaves that task running for the others. If two or more evaluations
+start independently and then wait on each other, the lookup that closes the
+cycle raises `LclCircularDependencyError` with the dependency path. The same
+check applies to refreshes. Parent definitions always run in their defining
+Frame.
 
 Structured errors raised while evaluating Frame definitions expose
 `variable_stack`, an immutable direct-to-failing owner tuple. Multiline
@@ -207,9 +226,20 @@ Snapshots are fixed at failure time. Normal execution does not call `repr` for
 diagnostics; failure capture redacts first, applies the existing 200-character
 single-value budget, and tolerates failed representations. The records retain
 no Frame, resolver, AST, or host object. Rendering performs no lookup, evaluation,
-or file access. Cached failures retain their first scene and exception identity;
-recalculation creates a new scene. Concurrent evaluations have independent read
-journals. A masked function also protects its invocation arguments and body.
+or file access. Cached failures retain their first scene and exception identity.
+Each definition saves the traceback at the point where evaluation failed.
+Reading the failure again restores that traceback before raising the exception.
+Earlier readers' call stacks do not accumulate. Concurrent readers share one
+exception, so its outer traceback frames can reflect the latest reader. Capture
+the traceback in your handler if you need to keep that particular call path.
+Recalculation publishes a fresh result or failure.
+A child that masks an otherwise visible failure receives a masked copy so a
+direct parent lookup can still report the original error. Recalculation creates
+a new scene. Concurrent evaluations have independent read
+journals. When an LCL expression calls a function through a masked binding,
+the call's diagnostics hide the arguments and function body. The caller's mask
+does not change the function itself. A later independent Python call uses the
+mask from the function's definition.
 
 `SourceSpan.snapshot` is optional keyword-only `SourceSnapshot(text, start)`
 metadata. It does not affect span comparison, and parsing preserves a supplied
@@ -225,11 +255,28 @@ code metadata; diagnostics do not read source files to locate functions.
 Applications can opt into the same uncaught-error reports with
 `install_exception_hooks` from `lclang.logger`; see [text display](text-display.md).
 
+An LCL generator expression yields an asynchronous iterator. Use a
+comprehension or `iter.collect(rows)` to produce a list before passing
+asynchronous input to a synchronous Python function such as `sum`.
+
 All synchronous and asynchronous iterable items pass through the recursive
 auto-await boundary before comprehensions, starred expansion, or reviewed
 `iter.collect`/`iter.first` helpers consume them. In particular,
 `[*map((x) -> x.lower(), ["A", "B"])]` evaluates to `["a", "b"]` without
 retaining coroutine objects.
+
+Python's `filter` tests a predicate result immediately. Likewise, `sorted`,
+`min` and `max` compare the results of their `key` functions synchronously.
+Pass a synchronous Python callback to these built-ins. For an LCL predicate,
+write `[x for x in [-1, 2] if x > 0]` to get `[2]`. To sort by an asynchronous
+key, compute the keys in a comprehension before sorting.
+
+The evaluator rejects LCL functions and known coroutine functions in those
+callback positions with `LCL132197`, even on empty input. Aliases of the
+built-ins follow the same rule. If a synchronous Python function returns an
+awaitable, the error occurs when the built-in calls it. For a lazy filter
+this can happen during iteration. The evaluator closes a newly returned,
+unstarted coroutine. The host retains ownership of existing tasks and futures.
 
 `frame.has(name)` checks whether that same recursive lookup selects either a
 definition or host value. `frame.get_definition(name)` returns the selected
@@ -274,9 +321,18 @@ Mixin validation includes every open descendant that borrows the updated
 Frame. A conflicting update is rejected before any value changes.
 
 `await frame.recalculate(name)` atomically replaces only the named definition's
-snapshot; it never invalidates a dependant. Old values remain readable during
-refresh. Ordinary success/failure replaces value/failure and dependency trace;
-owner cancellation preserves the prior snapshots.
+snapshot. It never invalidates a dependant. A reader can still use the previous
+value during a refresh. A result or an ordinary failure replaces the snapshot
+and its dependency trace. Cancellation and iterator termination leave the
+previous snapshot intact. A refresh waiting for an initial read propagates
+iterator termination without starting a second evaluation. If the initial
+task cancels itself and another reader retries first, a pending refresh waits
+for that retry to finish before it recalculates. The retry and refresh never
+evaluate the same definition concurrently.
+
+Concurrent refreshes share one pending task. Once it finishes, the next
+refresh starts a new evaluation. The Frame registers each task before the
+task starts, even when the event loop uses `asyncio.eager_task_factory`.
 
 ## Dependency snapshots
 
@@ -285,6 +341,17 @@ returns static edges, observed dynamic edges, and confirmed/inactive/unexpected
 reconciliation. Before evaluation all static edges are inactive. Cached reads
 do not add observations. Deferred function/generator lookups extend their
 defining source's published trace. Parent lookups route to the owner.
+
+Before the first evaluation, the static edges reflect the bindings visible
+now. For example, if `total` reads `service.port` and its Frame has no
+`service` scope, the static target is `service`. Mix in `{"service.port": 3}`
+on that Frame or an ancestor and the target becomes `service.port`.
+
+Once an evaluation publishes a value or an ordinary failure, its static
+edges describe the names in scope when that evaluation began. Later calls
+to `mixin` leave that evidence and the cached outcome together. Call
+`await frame.recalculate("total")` to evaluate against the new bindings.
+Snapshots you already hold stay unchanged.
 
 `lclang.lang.runtime.build_dependency_graph(frame)` performs a separate static,
 non-evaluating hierarchy analysis. It returns `FrameDependencyGraph` with
@@ -302,6 +369,20 @@ for the progressive static-to-runtime workflow and expected results.
 collection. One root evaluation chain shares its task-local budget; cached reads
 consume none and recalculate starts fresh.
 
+The collection limit applies as a display or comprehension builds its result.
+With `max_collection_items=2`, `[*values]` reads at most three items. The
+third item raises a collection limit error at the unpacking expression.
+No fourth item is requested. Lists and tuples count positions. Sets count
+distinct values and dictionaries count distinct keys, so replacing an
+existing key is allowed. Record fields count toward the same limit.
+
+A generator expression stays lazy until a consumer requests its items.
+When a collection stops early, the evaluator closes the generators it
+created for iteration. An iterator supplied directly by the caller stays
+with the caller, positioned after the last item requested. Host functions
+can allocate memory before returning. This limit cannot bound those
+allocations or the number of inputs filtered out by a comprehension.
+
 Frames implement the asynchronous context-manager protocol. Prefer
 `async with lclang.lang.define_frame(...) as frame:` so leaving the block always
 awaits owned cleanup. The context manager returns the same Frame and never
@@ -310,8 +391,24 @@ suppresses an exception raised by the block.
 `await frame.close()` is the lower-level explicit equivalent. It rejects new
 work, cancels and settles owned tasks, and cleans cached resources once in
 reverse acquisition order. It recognizes sync `close` and async `aclose`.
-Parent resources remain parent-owned. Cleanup errors are stable, and cancelling
-a waiter does not cancel shared close work.
+The first time a named definition caches a new object, the Frame takes
+responsibility for its cleanup. A second name for the same object does not
+change its place in the cleanup order. If the Frame acquires X, then Y,
+then replaces X with X2, it closes X2, Y and X in that order. A failed
+refresh also leaves the earlier resource available for cleanup.
+
+Direct host inputs and objects already owned by an ancestor are borrowed.
+This applies even when a function returns its argument unchanged. A child
+can cache a parent's result without closing it, even if the parent later
+refreshes that name. A new wrapper created by the child belongs to the
+child. The wrapper must respect the lifetime of any resource it borrows.
+Replacing a host binding during an asynchronous call does not transfer
+ownership of the input that the call already received.
+
+If you previously relied on a definition to close an object you supplied
+directly, close it in the host instead. To transfer ownership, supply a
+factory that creates a fresh object. Cleanup errors are stable, and
+cancelling a waiter does not cancel shared close work.
 
 ## Standard preset and errors
 

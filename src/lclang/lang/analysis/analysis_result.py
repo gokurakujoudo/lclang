@@ -1,15 +1,19 @@
 """Immutable results and location queries for one analysis.
 
-Defines ``AnalysisResult``, ``resolve_cursor``, ``attach_queries`` and ``get_document``.
+Defines ``AnalysisResult``, ``resolve_cursor``, ``freeze_result`` and ``get_document``.
 """
 
+from bisect import bisect_right
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from lclang.error import AnalysisDiagnostic, DataModelErrorCode, LclValidationError
 from lclang.lang.analysis.analysis_context import AnalysisContext, Completion, SignatureHelp
 from lclang.lang.analysis.analysis_document import AnalysisDocument, TypedExpression
 from lclang.lang.analysis.completions import Cursor, find_cursor, get_completions
-from lclang.lang.analysis.query_index import QueryIndex
+from lclang.lang.analysis.expression_ranges import TypeRanges, index_expression_ranges
+from lclang.lang.analysis.inference_state import InferenceState
+from lclang.lang.analysis.query_index import QueryBuilder, QueryIndex, QuerySettings
 from lclang.lang.analysis.symbol_navigation import SymbolNavigation, build_navigation
 from lclang.lang.analysis.symbols import Reference, Symbol
 from lclang.lang.common.source_location import SourcePosition
@@ -35,10 +39,12 @@ class AnalysisResult:
     _queries: tuple[QueryIndex, ...] = field(default=(), init=False, repr=False, compare=False)
 
     _navigation: SymbolNavigation = field(init=False, repr=False, compare=False)
+    _ranges: TypeRanges = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """Index the immutable evidence once for all navigation queries."""
         object.__setattr__(self, "_navigation", build_navigation(self.symbols, self.references))
+        object.__setattr__(self, "_ranges", index_expression_ranges(self.expression_types))
 
     def find_definition_at(
         self, position: SourcePosition, *, document_id: int = 0
@@ -121,16 +127,9 @@ class AnalysisResult:
         """
         document = get_document(self, document_id)
         offset = document.syntax.source.get_offset_at(position)
-        candidates = (
-            item
-            for item in self.expression_types
-            if item.document_id == document_id
-            and item.span.start.offset <= offset < item.span.end.offset
-        )
-        best = min(
-            candidates, key=lambda item: item.span.end.offset - item.span.start.offset, default=None
-        )
-        return best.type if best is not None else None
+        ranges = self._ranges.get(document_id, ())
+        index = bisect_right(ranges, offset, key=lambda item: item[0])
+        return ranges[index - 1][1] if index else None
 
 
 def resolve_cursor(
@@ -151,13 +150,43 @@ def resolve_cursor(
     return find_cursor(queries[document.document_id], syntax, position)
 
 
-def attach_queries[T: AnalysisResult](result: T, queries: tuple[QueryIndex, ...]) -> T:
-    """Attach frozen semantic tables once, before returning an analysis result.
+def freeze_result[T: AnalysisResult](
+    construct: Callable[
+        [
+            tuple[AnalysisDocument, ...],
+            tuple[Symbol, ...],
+            tuple[TypedExpression, ...],
+            tuple[Reference, ...],
+            tuple[AnalysisDiagnostic, ...],
+        ],
+        T,
+    ],
+    documents: tuple[AnalysisDocument, ...],
+    state: InferenceState,
+    diagnostics: tuple[AnalysisDiagnostic, ...],
+    settings: Iterable[QuerySettings] = (QuerySettings(),),
+) -> T:
+    """Publish expression evidence and cursor indexes from one completed pass.
 
-    :param result: Newly constructed result whose public fields are final.
-    :param queries: One immutable index per document in expansion order.
-    :returns: The same result ready for position queries.
+    :param construct: Result constructor with any adapter-specific fields supplied.
+    :param documents: Source instances in expansion order.
+    :param state: Completed solver state.
+    :param diagnostics: Syntax and semantic issues in the adapter's public order.
+    :param settings: Per-document names, overrides and hints in expansion order.
+    :returns: The frozen result with one independent index per document.
     """
+    expressions = sorted(
+        state.expressions.values(),
+        key=lambda item: (item.document_id, item.span.start.offset, -item.span.end.offset),
+    )
+    references = sorted(
+        state.references.values(), key=lambda ref: (ref.document_id, ref.span.start.offset)
+    )
+    result = construct(
+        documents, tuple(state.symbols), tuple(expressions), tuple(references), diagnostics
+    )
+    builder = QueryBuilder(state)
+    queries = tuple(builder.freeze_document(i, view) for i, view in enumerate(settings))
     object.__setattr__(result, "_queries", queries)
     return result
 

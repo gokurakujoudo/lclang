@@ -1,13 +1,11 @@
 """Windows/POSIX token and subprocess integration tests for the CLI."""
 
-import os
-import subprocess
-import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from lclang.cli.option_parser import parse_cli_params, split_argv
 from tests.cli.platform_support import materialize_platform_case
+from tests.support.process_execution import run_source_python
 
 
 def test_foreign_path_separators_and_opaque_tokens_are_host_neutral() -> None:
@@ -51,13 +49,8 @@ def test_unicode_spaced_script_runs_without_a_shell_and_cleans_logs() -> None:
         temporary_path = root
         script, config = materialize_platform_case(root)
         log_dir = root / "automatic logs"
-        environment = os.environ.copy()
-        source_root = Path(__file__).resolve().parents[2] / "src"
-        environment["PYTHONPATH"] = str(source_root)
-        environment["PYTHONIOENCODING"] = "utf-8"
-        completed = subprocess.run(
+        completed = run_source_python(
             [
-                sys.executable,
                 str(script),
                 "admin",
                 "show",
@@ -80,11 +73,6 @@ def test_unicode_spaced_script_runs_without_a_shell_and_cleans_logs() -> None:
                 "-wif",
             ],
             cwd=root,
-            env=environment,
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
         )
         assert completed.returncode == 0, completed.stderr
         log_path = next(log_dir.glob("*.log"))

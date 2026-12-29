@@ -3,21 +3,24 @@
 
 """Scoped Frame binding discovery and hierarchy validation.
 
-Defines ``local_binding_kind``, ``walk_hierarchy``, ``is_name_masked``,
+Defines ``BindingKind``, ``ACTIVE_HOST_INPUTS``, ``local_binding_kind``, ``walk_hierarchy``,
+``is_borrowed_result``, ``is_name_masked``,
 ``find_scoped_binding``, ``BindingSelection``, ``select_binding``, ``find_scoped_factory``,
 ``hierarchy_real_names``, ``hierarchy_binding_names``, ``validate_frame_hierarchy``,
-``validate_mixin_tree``, ``find_frame``.
+``validate_mixin_tree``, ``select_named_binding``.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from lclang.error import LclEvaluationError, RuntimeErrorCode
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_constructor, guard_failure
+from lclang.lang.ast import LclAstNode
 from lclang.lang.common.binding_declaration import get_override_marker
 from lclang.lang.common.identifiers import FrameId
 from lclang.lang.common.namespace_names import validate_namespace_conflicts
@@ -30,14 +33,30 @@ from lclang.lang.common.binding_declaration import is_frame_proxy, real_binding_
 from lclang.lang.common.binding_names import validate_real_conflicts
 from lclang.utils.scoped_proxy import ScopedProxyFactory, scoped_proxy_factory
 
+# Unitless lookup labels distinguish explicit overrides from ordinary values.
+type BindingKind = Literal["real", "runtime", "host", "proxy", "factory"]
+
+# One definition holds its actual host inputs until publication. A mixin may
+# replace a binding during an await. Identity keys have no units, and retaining
+# the objects prevents Python from reusing a key during that evaluation.
+ACTIVE_HOST_INPUTS: ContextVar[dict[int, object] | None] = ContextVar(
+    "lclang_host_inputs", default=None
+)
+
 
 @guard_failure(LclEvaluationError, RuntimeErrorCode.E32_BINDING_LOOKUP_NATIVE_FAILURE)
-def local_binding_kind(frame: object, name: str) -> str | None:
+def local_binding_kind(frame: object, name: str) -> BindingKind | None:
     """Classify one local binding or inferred prefix.
+
+    A definition wins over a local value. A runtime override selects a
+    supplied host value or reserves the name for a later layer. Without
+    a definition, an exact value wins over an inferred namespace.
 
     :param frame: Frame whose local mappings are inspected.
     :param name: Complete candidate name.
-    :returns: ``real``, ``proxy``, ``factory``, or ``None``.
+    :returns: ``real`` for an ordinary definition or value, ``host`` for a
+        supplied override, ``runtime`` for a reservation, ``proxy`` for a
+        namespace, ``factory`` for a scoped factory, or ``None`` for a miss.
     """
     scoped = cast("Frame", frame)
     if name in scoped.module.definitions:
@@ -78,6 +97,25 @@ def walk_hierarchy(frame: object) -> Iterator[Frame]:
         current = current.parent
 
 
+def is_borrowed_result(frame: Frame, result: object) -> bool:
+    """Check the origin of a new snapshot before its binding can change.
+
+    :param frame: Frame about to publish a definition result.
+    :param result: Actual result, compared by identity without calling user code.
+    :returns: Whether a host, ancestor or active defaults Frame holds this object.
+    """
+    from lclang.lang.runtime.frame.default_frame_scope import default_frame_for
+
+    identity = id(result)
+    for owner in walk_hierarchy(frame):
+        if identity in owner._host_ids or owner._cache.has_acquired(identity):
+            return True
+    defaults = default_frame_for(frame)
+    return defaults is not None and (
+        identity in defaults._host_ids or defaults._cache.has_acquired(identity)
+    )
+
+
 @guard_failure(LclEvaluationError, RuntimeErrorCode.E32_BINDING_LOOKUP_NATIVE_FAILURE)
 def is_name_masked(frame: object, name: str) -> bool:
     """Report whether any effective hierarchy layer masks one exact name.
@@ -95,7 +133,7 @@ def is_name_masked(frame: object, name: str) -> bool:
 
 
 @guard_failure(LclEvaluationError, RuntimeErrorCode.E32_BINDING_LOOKUP_NATIVE_FAILURE)
-def find_scoped_binding(frame: object, name: str) -> tuple[Frame | None, str | None]:
+def find_scoped_binding(frame: object, name: str) -> tuple[Frame | None, BindingKind | None]:
     """Find the nearest real binding or proxy prefix.
 
     :param frame: Requesting Frame.
@@ -112,13 +150,23 @@ class BindingSelection:
     """Retain one operation's selected binding without caching hierarchy state.
 
     :param owner: Selected Frame, or None for a missing binding.
-    :param kind: Real, proxy or factory binding classification, or None.
+    :param kind: Local classification from :func:`local_binding_kind`, or None.
     :param path: Child-to-owner diagnostic identifiers, or the full missing path.
     """
 
     owner: Frame | None
-    kind: str | None
+    kind: BindingKind | None
     path: tuple[FrameId, ...]
+
+    def get_definition(self, name: str) -> LclAstNode | None:
+        """Read the chosen syntax without walking the parent chain again.
+
+        :param name: Name used to make this selection.
+        :returns: The defining node, or ``None`` for host values and misses.
+        """
+        if self.owner is None or self.kind == "host":
+            return None
+        return self.owner.module.definitions.get(name)
 
 
 @guard_failure(LclEvaluationError, RuntimeErrorCode.E32_BINDING_LOOKUP_NATIVE_FAILURE)
@@ -228,50 +276,52 @@ def validate_frame_hierarchy(frame: object) -> None:
     :param frame: Child-most effective Frame.
     :raises LclValidationError: If real ancestor/descendant keys coexist.
     """
-    validate_real_conflicts(hierarchy_real_names(frame))
+    names = hierarchy_real_names(frame)
+    validate_real_conflicts(names)
     validate_namespace_conflicts(
         (name for owner in walk_hierarchy(frame) for name in owner.module.namespace_names),
-        hierarchy_real_names(frame),
+        names,
     )
 
 
 @guard_failure(LclValidationError, RuntimeErrorCode.E32_BINDING_LOOKUP_NATIVE_FAILURE)
-def validate_mixin_tree(frame: object, values: Mapping[str, object]) -> None:
+def validate_mixin_tree(frame: object, values: Mapping[str, object]) -> tuple[Frame, ...]:
     """Validate a prospective mixin against every live descendant.
 
     :param frame: Frame receiving the update.
     :param values: Complete prospective local values.
+    :returns: Open Frames whose visible names change together on commit.
     :raises LclValidationError: If any affected hierarchy would conflict.
     """
+    affected: list[Frame] = []
     pending = [cast("Frame", frame)]
     while pending:
         current = pending.pop()
-        lifecycle = current._lifecycle
+        lifecycle = current._cache
         if bool(getattr(lifecycle, "closing", False) or getattr(lifecycle, "closed", False)):
             continue
-        validate_real_conflicts(hierarchy_real_names(current, (frame, values)))
+        names = hierarchy_real_names(current, (frame, values))
+        validate_real_conflicts(names)
         validate_namespace_conflicts(
             (name for owner in walk_hierarchy(current) for name in owner.module.namespace_names),
-            hierarchy_real_names(current, (frame, values)),
+            names,
         )
+        affected.append(current)
         pending.extend(tuple(current._children))
+    return tuple(affected)
 
 
 @guard_failure(LclEvaluationError, RuntimeErrorCode.E32_BINDING_LOOKUP_NATIVE_FAILURE)
-def find_frame(frame: object, name: str) -> Frame | None:
-    """Return the nearest Frame that owns a selected name binding.
+def select_named_binding(frame: object, name: str) -> BindingSelection:
+    """Validate the name before a public ownership or definition query.
 
-    :param frame: First Frame in the child-to-parent search.
-    :param name: Non-empty definition or host-value name.
-    :returns: Nearest owning Frame, or ``None`` when the hierarchy lacks *name*.
+    :param frame: Requesting Frame.
+    :param name: Candidate name for the hierarchy lookup.
+    :returns: The single selection used for this query.
     :raises LclValidationError: If *name* is empty.
-
-    .. note::
-       A local definition wins over a same-Frame value; either stops recursion.
     """
     if not name:
         raise LclValidationError(
             "variable name cannot be empty", code=RuntimeErrorCode.E32_VARIABLE_NAME_CANNOT_BE_EMPTY
         )
-    owner, _ = find_scoped_binding(frame, name)
-    return owner
+    return select_binding(frame, name)

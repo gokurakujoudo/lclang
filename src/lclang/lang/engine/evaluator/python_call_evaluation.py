@@ -1,15 +1,18 @@
 """Actual host invocation scopes spanning calls and recursive auto-awaiting.
 
-Defines ``invoke_python_call``, ``is_read_value_masked``.
+Defines ``invoke_python_call``, ``check_synchronous_callback``, ``is_read_value_masked``.
 """
 
 from collections.abc import Callable
+from inspect import CORO_CREATED, getcoroutinestate, isawaitable, iscoroutinefunction
+from types import CoroutineType
 from typing import cast
 
-from lclang.error import LclError
+from lclang.error import LanguageErrorCode, LclError, LclEvaluationError
 from lclang.error.mask_scope import ACTIVE_MASKED_VALUE
 from lclang.error.native_wrap import is_ordinary_failure
 from lclang.lang.ast import LclCall
+from lclang.lang.common.source_location import SourceSpan
 from lclang.lang.engine.evaluator.display_requests import scope_display_expression
 from lclang.lang.engine.evaluator.error_form_evaluation import internal_wrap_failure
 from lclang.lang.engine.evaluator.evaluation_journal import (
@@ -65,6 +68,10 @@ async def invoke_python_call(
             )
         phase = "calling a function"
         try:
+            if target is filter and len(positional) == 2:
+                positional[0] = check_synchronous_callback(positional[0], node.span)
+            elif (target is sorted or target is min or target is max) and "key" in keywords:
+                keywords["key"] = check_synchronous_callback(keywords["key"], node.span)
             result = cast(Callable[..., object], target)(*positional, **keywords)
             phase = "awaiting function result"
             return await resolve_awaitable(result)
@@ -80,6 +87,43 @@ async def invoke_python_call(
             if failure is error:
                 raise
             raise failure from error
+
+
+def check_synchronous_callback(callback: object, span: SourceSpan) -> object:
+    """Reject known coroutine functions and check dynamic results when consumed.
+
+    :param callback: Predicate or key argument supplied to a synchronous built-in.
+    :param span: Original call site, retained even for deferred filter iteration.
+    :returns: A checked callable, or the original non-callable for Python to handle.
+    :raises LclEvaluationError: If the callback requires asynchronous evaluation.
+    """
+    if not callable(callback):
+        return callback
+    message = "expected a synchronous predicate or key function. Use a comprehension instead."
+    if iscoroutinefunction(callback) or iscoroutinefunction(type(callback).__call__):
+        raise LclEvaluationError(
+            message, code=LanguageErrorCode.E32_ASYNCHRONOUS_CALLBACK, span=span
+        )
+
+    def check_result(item: object) -> object:
+        """Invoke the callback once without testing an awaitable for truth.
+
+        :param item: Next item from the built-in's input.
+        :returns: Synchronous predicate or comparison key.
+        :raises LclEvaluationError: If a dynamic callback returns an awaitable.
+        """
+        result: object = callback(item)
+        if isawaitable(result):
+            if isinstance(result, CoroutineType):
+                coroutine = cast(CoroutineType[object, object, object], result)
+                if getcoroutinestate(coroutine) == CORO_CREATED:
+                    coroutine.close()
+            raise LclEvaluationError(
+                message, code=LanguageErrorCode.E32_ASYNCHRONOUS_CALLBACK, span=span
+            )
+        return result
+
+    return check_result
 
 
 def is_read_value_masked(value: object) -> bool:

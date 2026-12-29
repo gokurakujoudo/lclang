@@ -16,26 +16,18 @@ from lclang.lang.ast import (
     LclConditional,
     LclUnary,
 )
-from lclang.lang.ast.operator_nodes import BinaryOperator, BooleanOperator, UnaryOperator
-from lclang.lang.engine.printer.rendering_types import Render, RenderResult
-
-# Unitless operator ranks match Pratt binding powers; matching ranks preserve meaning when
-# adding parentheses.
-_BINARY_PRECEDENCE = {
-    BinaryOperator.BIT_OR: 50,
-    BinaryOperator.BIT_XOR: 55,
-    BinaryOperator.BIT_AND: 60,
-    BinaryOperator.LEFT_SHIFT: 65,
-    BinaryOperator.RIGHT_SHIFT: 65,
-    BinaryOperator.ADD: 70,
-    BinaryOperator.SUBTRACT: 70,
-    BinaryOperator.MULTIPLY: 75,
-    BinaryOperator.MATRIX_MULTIPLY: 75,
-    BinaryOperator.TRUE_DIVIDE: 75,
-    BinaryOperator.FLOOR_DIVIDE: 75,
-    BinaryOperator.MODULO: 75,
-    BinaryOperator.POWER: 85,
-}
+from lclang.lang.ast.operator_nodes import BooleanOperator, UnaryOperator
+from lclang.lang.engine.operator_precedence import (
+    BINARY_PRECEDENCE,
+    RIGHT_ASSOCIATIVE,
+    UNARY_PRECEDENCE,
+)
+from lclang.lang.engine.printer.rendering_types import (
+    COALESCE_PRECEDENCE,
+    CONDITIONAL_PRECEDENCE,
+    Render,
+    RenderResult,
+)
 
 
 @guard_failure(LclEvaluationError, LanguageErrorCode.E41_SOURCE_PRINTING_NATIVE_FAILURE)
@@ -61,15 +53,19 @@ def render_expression(node: LclAstNode, render: Render) -> RenderResult | None:
     if isinstance(node, LclBoolean):
         precedence = 35 if node.operator is BooleanOperator.AND else 30
         separator = f" {node.operator.value} "
-        return separator.join(render(value, precedence) for value in node.values), precedence
+        text = separator.join(render(value, precedence + 1) for value in node.values)
+        return text, precedence
     if isinstance(node, LclCoalesce):
-        return f"{render(node.left, 21)} ?? {render(node.right, 20)}", 20
+        precedence = COALESCE_PRECEDENCE
+        text = f"{render(node.left, precedence + 1)} ?? {render(node.right, precedence)}"
+        return text, precedence
     if isinstance(node, LclConditional):
         text = (
-            f"{render(node.when_true, 11)} if {render(node.condition, 11)} "
-            f"else {render(node.when_false, 10)}"
+            f"{render(node.when_true, COALESCE_PRECEDENCE)} "
+            f"if {render(node.condition, COALESCE_PRECEDENCE)} "
+            f"else {render(node.when_false, CONDITIONAL_PRECEDENCE)}"
         )
-        return text, 10
+        return text, CONDITIONAL_PRECEDENCE
     return None
 
 
@@ -86,7 +82,7 @@ def internal_unary(node: LclUnary, render: Render) -> RenderResult:
     """
     if node.operator is UnaryOperator.NOT:
         return f"not {render(node.operand, 40)}", 40
-    return f"{node.operator.value}{render(node.operand, 80)}", 80
+    return f"{node.operator.value}{render(node.operand, UNARY_PRECEDENCE)}", UNARY_PRECEDENCE
 
 
 def internal_binary(node: LclBinary, render: Render) -> RenderResult:
@@ -100,10 +96,10 @@ def internal_binary(node: LclBinary, render: Render) -> RenderResult:
        Exponentiation is right-associative, so its left and right operands
        receive different precedence thresholds from the other operators.
     """
-    precedence = _BINARY_PRECEDENCE[node.operator]
-    if node.operator is BinaryOperator.POWER:
+    precedence = BINARY_PRECEDENCE[node.operator]
+    if node.operator in RIGHT_ASSOCIATIVE:
         left = render(node.left, precedence + 1)
-        right = render(node.right, 80)
+        right = render(node.right, UNARY_PRECEDENCE)
     else:
         left = render(node.left, precedence)
         right = render(node.right, precedence + 1)

@@ -20,6 +20,7 @@ from lclang.lang.runtime.frame.binding_lookup import (
     is_name_masked,
     select_binding,
 )
+from lclang.lang.runtime.frame.cache_lifecycle import CachedFailure, CachedValue
 from lclang.lang.runtime.frame.scoped_proxy import FrameProxy
 from lclang.lang.runtime.frame.variable_inspection import (
     VariableInspectionStatus,
@@ -63,12 +64,12 @@ def build_inspection_tree(
             [],
             masked,
         )
-    owner._lifecycle.ensure_open(None)
+    owner._cache.ensure_open(None)
     if selected.kind == "proxy":
         return VariableInspectionTree(
             VarName(name),
             VariableInspectionStatus.FRAME_PROXY,
-            owner.module.definitions.get(name),
+            selected.get_definition(name),
             path,
             owner,
             FrameProxy(origin, tuple(name.split("."))),
@@ -76,7 +77,7 @@ def build_inspection_tree(
             [],
             masked,
         )
-    definition = None if selected.kind == "host" else owner.module.definitions.get(name)
+    definition = selected.get_definition(name)
     if definition is None:
         status = (
             VariableInspectionStatus.NATIVE_PROVIDED
@@ -137,26 +138,23 @@ def inspect_cache(
     .. note::
        In-flight Tasks are intentionally ignored rather than joined or exposed.
     """
-    if name in owner._results:
-        return VariableInspectionStatus.CACHED, owner._results[name], None
-    if name in owner._failures:
-        return VariableInspectionStatus.CACHED, None, owner._failures[name]
+    entry = owner._cache.lookup(name)
+    if isinstance(entry, CachedValue):
+        return VariableInspectionStatus.CACHED, entry.value, None
+    if isinstance(entry, CachedFailure):
+        return VariableInspectionStatus.CACHED, None, entry.error
     return VariableInspectionStatus.NOT_EVALUATED, None, None
 
 
 @guard_failure(LclEvaluationError, RuntimeErrorCode.E51_VARIABLE_INSPECTION_NATIVE_FAILURE)
 def inspect_variable(frame: Frame, var_name: str) -> VariableInspectionTree:
-    """Inspect one selected variable and its unique direct dependency names.
+    """Begin inspection with an empty ancestor set and no evaluation task.
 
-    :param frame: Concrete Frame providing the operation state.
-    :param var_name: Non-empty name whose lookup starts at this Frame.
-    :returns: A detached tree of cache, syntax, path, and dependency evidence.
-    :raises LclValidationError: If *var_name* is not a string.
-    :raises LclValidationError: If *var_name* is empty or the parent graph cycles.
-    :raises LclClosedFrameError: If this Frame is closing or closed.
-
-    .. note::
-       Inspection never evaluates, awaits, creates tasks, or publishes traces.
+    :param frame: Origin of the diagnostic path.
+    :param var_name: Candidate name to validate before traversal.
+    :returns: Tree built from syntax and published cache entries.
+    :raises LclValidationError: If the name or hierarchy is invalid.
+    :raises LclClosedFrameError: If a selected Frame is closing.
     """
     if not isinstance(var_name, str):
         raise LclValidationError(
@@ -167,5 +165,5 @@ def inspect_variable(frame: Frame, var_name: str) -> VariableInspectionTree:
         raise LclValidationError(
             "variable name cannot be empty", code=RuntimeErrorCode.E51_VARIABLE_NAME_CANNOT_BE_EMPTY
         )
-    frame._lifecycle.ensure_open(None)
+    frame._cache.ensure_open(None)
     return build_inspection_tree(frame, var_name, frozenset())

@@ -42,7 +42,7 @@ def bind_parameters(
         for name in resolver.get_name_spans(*get_range(parameter.span))[:1]:
             spelling = text[name.start.offset : name.end.offset]
             symbol = resolver.add_symbol(spelling, "parameter", name)
-            resolver.visibility[symbol.symbol_id] = (body,)
+            resolver.tables.visibility[symbol.symbol_id] = (body,)
             inner[spelling] = symbol
     return inner
 
@@ -114,7 +114,7 @@ def bind_aliases(
         for span in resolver.get_name_spans(start.offset, end.offset)[:1]:
             name = text[span.start.offset : span.end.offset]
             alias = resolver.add_symbol(name, kind, span)
-            resolver.visibility[alias.symbol_id] = (
+            resolver.tables.visibility[alias.symbol_id] = (
                 SourceSpan(node.span.origin, end, body.span.end),
             )
             scope = {**scope, name: alias}
@@ -168,7 +168,7 @@ def visit_fragments(
             else:
                 pending.extend((child, scope) for child in reversed(node.children))
     for root in roots:
-        if id(root) not in resolver.node_symbols:
+        if id(root) not in resolver.tables.node_symbols:
             resolver.visit(root, scopes.get(get_range(root.span), initial))
     return iterations
 

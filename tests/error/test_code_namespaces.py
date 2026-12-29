@@ -1,9 +1,6 @@
 """Public vocabulary names and cold package import contracts."""
 
-import os
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +8,7 @@ import pytest
 import lclang
 import lclang.error as errors
 from lclang.error.codes.code_registry import CODE_ENUMS
+from tests.support.process_execution import run_source_python
 
 
 def test_code_vocabularies_have_descriptive_public_names_and_order() -> None:
@@ -47,24 +45,33 @@ def test_code_vocabularies_have_descriptive_public_names_and_order() -> None:
 )
 def test_major_packages_import_without_prior_initialization(first: str) -> None:
     """A fresh interpreter can enter through each supported package."""
+    probe = ""
+    if first == "cli":
+        probe = (
+            "import asyncio, sys\n"
+            "from lclang.cli.builtin_command import LCLANG_CLI_ENTRANCE\n"
+            "assert asyncio.run(LCLANG_CLI_ENTRANCE.run(['python', 'tool.py', '-v'])) == 0\n"
+            "assert 'lclang.cli.command_execution' not in sys.modules\n"
+            "assert 'lclang.config' not in sys.modules\n"
+        )
+    elif first == "logger":
+        probe = (
+            "from typing import get_type_hints\n"
+            "from lclang.logger import resolve_logger_config\n"
+            "hints = get_type_hints(resolve_logger_config)\n"
+            "from lclang.lang.runtime import Frame\n"
+            "assert hints['frame'] is Frame\n"
+        )
     source = (
         f"import lclang.{first}\n"
+        f"{probe}"
         "from lclang.lang import define_module, parse_expression\n"
         "from lclang.error import LanguageErrorCode\n"
         "assert define_module('cold', {}).name == 'cold'\n"
         "assert parse_expression('1') is not None\n"
         "assert str(LanguageErrorCode.E31_DIVISION_BY_ZERO) == 'LCL131421'\n"
     )
-    environment = dict(os.environ)
-    environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[2] / "src")
-    result = subprocess.run(
-        [sys.executable, "-c", source],
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
+    result = run_source_python(["-c", source])
     assert result.returncode == 0, result.stdout + result.stderr
 
 

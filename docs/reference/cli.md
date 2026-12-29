@@ -1,9 +1,74 @@
 # Command-line API
 
-`eval_lcl` retains value stdout; `-o TREE` selects the actual runtime tree.
+Run `python -m lclang.cli --help` to list the built-in commands. The module's
+help and usage errors show the command you can type, including the
+`python -m lclang.cli` prefix. Try this command to print `42`.
+
+```console
+python -m lclang.cli eval_lcl -o RESULT "LCL[6 * 7]"
+```
+
+Embedded commands still use the script's filename. For compatibility with
+existing scripts, the module's `--version` output still begins with
+`__main__.py`.
+
+## Check an expression or configuration file
+
+Use `check_lcl` in scripts that need an exit status without evaluating LCL.
+Pass one expression as source text, or name one UTF-8 `.lclcfg` file.
+
+```console
+python -m lclang.cli check_lcl --expression "40 + 2"
+python -m lclang.cli check_lcl --config jobs.lclcfg
+```
+
+The module reads only the file you name. It accepts a UTF-8 byte order mark.
+It checks syntax and type errors that the [static analyzer](analysis.md)
+can establish from the source and standard declarations. It never calls a
+host function, resolves logger settings, evaluates a source target or reads
+an imported file. A name missing from this catalog might come from the host,
+so the checker reports it as a warning. Unresolved imports also leave part
+of the configuration unchecked. Use `analyze_config` with a type snapshot
+and source catalog when you need that information.
+
+| Exit status | Meaning |
+| --- | --- |
+| `0` | No definite errors. Warnings and information may still appear. |
+| `1` | The analyzer found a syntax error or another definite problem. |
+| `2` | The arguments are invalid or the selected input cannot be read or decoded. |
+
+Checks leave stdout empty. Diagnostics go to stderr with the input kind,
+one-based line and column when available, severity, code and a short
+description. They omit source excerpts, values and file paths. Use
+`check_lcl --help` to print help on stdout. The module handles this command
+before starting a runtime invocation. It accepts no runtime flags or
+overrides. Pass the expression itself, without the `LCL[...]` override marker.
+If an expression starts with `--` or matches a runtime option such as `-o`,
+wrap it in parentheses so the checker can distinguish it from an option.
+
+## Choose a runtime command
+
+| Input | Behavior |
+| --- | --- |
+| `eval_lcl -o RESULT "40 + 2"` | Print the literal text `40 + 2`. |
+| `eval_lcl -o RESULT "LCL[40 + 2]"` | Evaluate the expression and print `42`. Malformed marked text normally falls back to a string. |
+| `eval_lcl -o RESULT "LCL[1 +]" -o FORCE` | Reject the malformed marker with status `2`. A valid expression still runs. |
+| `parse_lcl -o RESULT "LCL[1 / 0]" -o EVAL` | Evaluate and print the failure tree. Rendering that tree can succeed with status `0`. |
+
+Put `--verbose` before a valueless `-o FORCE`. In `-o FORCE --verbose`,
+the override takes `--verbose` as its string value, so strict parsing stays off.
+
+`eval_lcl` writes the value to stdout. `-o TREE` selects the actual runtime tree.
 `parse_lcl` renders static inspection, and `-o EVAL` captures the actual runtime
 tree including ordinary failures. See [text diagnostics](text-display.md) for
 cache leaves, inline error reasons and `logger.traceback_style`.
+
+If a command fails, [look up the `LCL` code](errors.md#find-the-failing-operation)
+and follow the source location to the failing expression. When the report
+lists several failures, [check which steps completed](exceptions.md#handler-frame-cleanup-and-result-output)
+before running the command again.
+
+## Application commands and logging
 
 A console stream supplied through `CliConfig.log_config` is borrowed from the
 application. Invocation cleanup does not close that stream, so accepted log
@@ -85,6 +150,12 @@ Dynamic using targets emit one resolution event with the target path, declaratio
 position and evaluation ID. Group reports share identical call prefixes and keep
 member order. Python callables include their implementation location when known.
 
+Once a command starts, its Frames close in reverse order while the invocation
+logger is still active. The CLI writes the result after cleanup and then logs
+any workflow summary. If cancellation interrupts a close, the CLI waits for
+the remaining Frames before propagating the first cancellation. Its cause
+retains later interruptions and cleanup failures in order.
+
 Command execution and resource cleanup produce one final exception report on
 stderr. File reports retain application and external-library Python stacks and
 native causes by default; `-o logger.traceback_style full` includes lclang frames.
@@ -100,14 +171,39 @@ Ordinary CLI values are strings; numeric, Boolean and collection overrides use
 including in Workflow commands where valid logger keys bypass business-input
 validation. See the [logger reference](logger.md) for the complete sink contract.
 
-Built-in commands use this same routing model. Exact valueless `-o FORCE` makes
-a marked `RESULT=LCL[...]` parse strictly; ordinary override parsing remains
-permissive. Invalid marked logger overrides fail when their effective field is
-validated.
+The built-in `parse_lcl` and `eval_lcl` handlers check the syntax of
+`-o RESULT "LCL[...]"` when you pass `-o FORCE` without a value. This rule
+follows the handler even if you rename the command or nest it in a group.
+Application handlers named `parse_lcl` or `eval_lcl` keep the usual fallback
+to literal text.
+
+If a parameter declaration, entrance binding, command preset, configuration
+file or CLI override masks `RESULT`, the syntax diagnostic shows
+`RESULT=*masked*` and omits the source text. A masked parameter declaration
+applies even when it has no default. The original syntax error remains
+available to Python code as the cause of the usage error.
+
+Invalid marked logger overrides fail when the CLI validates the effective
+field.
 
 Dry-run remains an explicit handler decision, so the framework never pretends
 to know whether an application-specific side effect is safe.
 
+
+## Invocation audit
+
+The audit log keeps the order and spelling of parsed arguments. The parser
+records where each override value occurs, including earlier values for a
+repeated name. The last value wins, but marking any occurrence with `!` masks
+every value for that name. Masks from the effective Frame also apply. An
+option such as `--verbose` in a value position stays a value.
+
+If you construct `CliParams` by hand, the audit reconstructs the command
+from its validated fields unless the raw tokens match those fields one for
+one. When the parser can read a repeated override in a manual invocation,
+its `!` still protects the final value in the reconstructed command.
+The configuration summary shows the winning bindings without evaluating
+expressions or formatting masked values.
 
 ## Workflow exit summary
 

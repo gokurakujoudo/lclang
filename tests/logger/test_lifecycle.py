@@ -6,6 +6,7 @@ import logging
 import threading
 import warnings
 from contextlib import ExitStack
+from typing import cast
 from unittest.mock import patch
 
 import pytest
@@ -106,6 +107,39 @@ async def test_cleanup_cancellation_and_native_failure_are_both_retained() -> No
 
 
 @pytest.mark.asyncio
+async def test_repeated_cancellation_retains_one_logger_cleanup_failure() -> None:
+    """Keep both waiter requests and the logger's own diagnostic in arrival order."""
+    from lclang.logger.logger_scope import finish_cleanup
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    native = OSError("join failed")
+    closed: list[str] = []
+
+    async def close() -> None:
+        entered.set()
+        await release.wait()
+        closed.append("writer")
+        raise native
+
+    waiter = asyncio.create_task(finish_cleanup(close()))
+    await entered.wait()
+    for reason in ("first", "second"):
+        waiter.cancel(reason)
+        await asyncio.sleep(0)
+        assert not waiter.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError) as caught:
+        await waiter
+    assert closed == ["writer"] and caught.value.args == ("first",)
+    cause = caught.value.__cause__
+    assert isinstance(cause, BaseExceptionGroup)
+    later, failure = cast(BaseExceptionGroup[BaseException], cause).exceptions
+    assert isinstance(later, asyncio.CancelledError) and later.args == ("second",)
+    assert isinstance(failure, LclLoggerError) and failure.code == "LCL622811"
+    assert failure.__cause__ is native
+
+
+@pytest.mark.asyncio
 async def test_caller_levels_options_and_scope_reuse() -> None:
     """Logger methods select the actual caller and follow sequential process scopes."""
     stream = io.StringIO()
@@ -201,6 +235,7 @@ async def test_cancelled_exit_waits_for_drain_and_drops_late_records() -> None:
         assert not awaitable_logger.isEnabledFor(20)
         awaitable_logger.info("late")
         runtime.handler.emit(logging.makeLogRecord({"msg": "late raw"}))
+        assert runtime.metrics.records_pending == runtime.metrics.peak_pending == 1
         with pytest.raises(LclStateError, match="closing"):
             await use_logger()
     finally:
@@ -210,6 +245,8 @@ async def test_cancelled_exit_waits_for_drain_and_drops_late_records() -> None:
     assert logging.root.handlers is original
     assert "accepted" in stream.getvalue() and "late" not in stream.getvalue()
     assert runtime.metrics.records_written == 1
+    assert runtime.metrics.records_enqueued == runtime.metrics.records_dispatched == 1
+    assert runtime.metrics.records_pending == 0
 
 
 @pytest.mark.asyncio

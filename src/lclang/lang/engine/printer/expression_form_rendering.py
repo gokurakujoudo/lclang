@@ -20,7 +20,12 @@ from lclang.lang.ast import (
     LclWithItem,
     ParameterKind,
 )
-from lclang.lang.engine.printer.rendering_types import Render, RenderResult
+from lclang.lang.engine.printer.rendering_types import (
+    COALESCE_PRECEDENCE,
+    CONDITIONAL_PRECEDENCE,
+    Render,
+    RenderResult,
+)
 
 # Unitless precedence 5 places control forms below operators; this parser-compatible rank
 # preserves grouping in canonical output.
@@ -36,7 +41,8 @@ def render_form(node: LclAstNode, render: Render) -> RenderResult | None:
     :returns: Canonical source and precedence, or ``None`` for another family.
 
     .. note::
-       Form bodies use the lowest parent precedence to retain full expressions.
+       Group nested control forms before a handler so the parser can tell
+       which ``try`` owns the following ``except`` or ``finally``.
     """
     if isinstance(node, LclFunction):
         parameters = ", ".join(internal_parameter(value, render) for value in node.parameters)
@@ -71,7 +77,7 @@ def internal_parameter(node: LclParameter, render: Render) -> str:
         ParameterKind.VAR_POSITIONAL: "*",
         ParameterKind.VAR_KEYWORD: "**",
     }[node.kind]
-    default = "" if node.default is None else f"={render(node.default, 0)}"
+    default = "" if node.default is None else f"={render(node.default, COALESCE_PRECEDENCE)}"
     return f"{prefix}{node.name}{default}"
 
 
@@ -86,7 +92,7 @@ def internal_try(node: LclTry, render: Render) -> str:
        Handlers remain in their AST order, followed by the optional ``finally``
        body.
     """
-    text = f"try: {render(node.body, 0)}"
+    text = f"try: {render(node.body, CONDITIONAL_PRECEDENCE)}"
     text += "".join(internal_handler(handler, render) for handler in node.handlers)
     if node.finally_body is not None:
         text += f" finally: {render(node.finally_body, 0)}"
@@ -106,10 +112,10 @@ def internal_handler(node: LclExceptHandler, render: Render) -> str:
     """
     matcher = ""
     if node.exception is not None:
-        matcher = f" {render(node.exception, 0)}"
+        matcher = f" {render(node.exception, COALESCE_PRECEDENCE)}"
         if node.name is not None:
             matcher += f" as {node.name}"
-    return f" except{matcher}: {render(node.body, 0)}"
+    return f" except{matcher}: {render(node.body, CONDITIONAL_PRECEDENCE)}"
 
 
 def internal_with_item(node: LclWithItem, render: Render) -> str:
@@ -120,4 +126,4 @@ def internal_with_item(node: LclWithItem, render: Render) -> str:
     :returns: Canonical with-item source text.
     """
     target = "" if node.target is None else f" as {node.target}"
-    return f"{render(node.context, 0)}{target}"
+    return f"{render(node.context, COALESCE_PRECEDENCE)}{target}"

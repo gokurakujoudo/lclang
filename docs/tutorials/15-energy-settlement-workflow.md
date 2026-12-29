@@ -437,15 +437,17 @@ if __name__ == "__main__":
     raise SystemExit(asyncio.run(application.run()))
 ```
 
-The entry point adapts the process arguments and returns the command's exit
-status to the shell. The following separate verification program checks the
-application with explicit arguments and also starts the saved entry point as a
-real subprocess. Run it beside the same files:
+Run this verification program beside the same files. It calls the application
+directly, then starts `settlement.py` in a separate process to check the exit
+status the shell receives. Both processes use UTF-8 for the captured output
+so the program can read the workflow tree even when Windows defaults to a
+different encoding.
 
 <!-- lclang-doc-exec -->
 ```python
 import asyncio
 import io
+import os
 import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
@@ -602,10 +604,12 @@ async def main() -> None:
     assert "warehouse-writer-token" not in final_log
 
     # The saved application reads real argv and passes its status to the shell.
+    environment = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     help_process = subprocess.run(
         [sys.executable, "settlement.py", "settle", "--help"],
+        env=environment,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=False,
     )
     assert help_process.returncode == 0
@@ -616,8 +620,9 @@ async def main() -> None:
             "--override", "meter.end", "LCL[900.0]",
             "--override", "paths.output_name", "process-failure.txt",
         ],
+        env=environment,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=False,
     )
     assert failed_process.returncode == 2

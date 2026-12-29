@@ -8,16 +8,15 @@ Defines ``ParsedCommonOptions``, ``usage_error``, ``parse_common_options``,
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 from datetime import date
 
 from lclang.cli.argv_adapter import ArgvParts, split_argv
-from lclang.cli.cli_models import CliParams
+from lclang.cli.cli_models import CliParams, ParsedCommonOptions
 from lclang.cli.declaration_validation import require_lcl_qualified_name
 from lclang.cli.invocation_key import CLI_RUNTIME_KEYS
 from lclang.error import CliErrorCode, LclCliError, LclCliUsageError, LclSyntaxError
 from lclang.error.exception_base import LclValidationError
-from lclang.error.operation_guard import guard_constructor, guard_failure
+from lclang.error.operation_guard import guard_failure
 from lclang.lang import parse_expression
 from lclang.lang.ast import LclAstNode, LclConstant
 from lclang.utils.binding_mask import split_masked_name
@@ -38,29 +37,6 @@ HELP_OPTIONS = frozenset({"-h", "--help"})
 VERSION_OPTIONS = frozenset({"-v", "--version"})
 # Verbose diagnostic flag spelling; ``-v`` remains the version alias.
 VERBOSE_OPTIONS = frozenset({"--verbose"})
-
-
-@guard_constructor(LclValidationError, CliErrorCode.E31_OPTION_PARSING_NATIVE_FAILURE)
-@dataclass(frozen=True, slots=True)
-class ParsedCommonOptions:
-    """Retain pure intermediate common-option state.
-
-    :param config_path: Optional raw config path.
-    :param overrides: Right-biased raw strings or valueless ``True`` overrides.
-    :param as_of_text: Optional raw compact date.
-    :param dryrun: Parsed dryrun flag.
-    :param help_requested: Whether help appeared at an option boundary.
-    :param verbose: Whether internal diagnostic output was requested.
-    :param masked_names: Immutable normalized override names marked for redaction.
-    """
-
-    config_path: str | None
-    overrides: dict[str, str | bool]
-    as_of_text: str | None
-    dryrun: bool
-    help_requested: bool
-    verbose: bool
-    masked_names: frozenset[str]
 
 
 @guard_failure(LclCliError, CliErrorCode.E31_OPTION_PARSING_NATIVE_FAILURE)
@@ -92,6 +68,7 @@ def parse_common_options(tokens: Sequence[str]) -> ParsedCommonOptions:
     help_requested = False
     verbose = False
     overrides: dict[str, str | bool] = {}
+    positions: list[tuple[str, int | None]] = []
     masked_names: set[str] = set()
     index = 0
     while index < len(tokens):
@@ -171,10 +148,11 @@ def parse_common_options(tokens: Sequence[str]) -> ParsedCommonOptions:
             value_index = index + 2
             if value_index >= len(tokens) or tokens[value_index] in OVERRIDE_OPTIONS:
                 overrides[key] = True
+                positions.append((key, None))
                 index += 2
                 continue
-            value = tokens[value_index]
-            overrides[key] = value
+            overrides[key] = tokens[value_index]
+            positions.append((key, value_index - len(tokens)))
             index += 3
             continue
         raise usage_error(
@@ -191,6 +169,7 @@ def parse_common_options(tokens: Sequence[str]) -> ParsedCommonOptions:
         help_requested,
         verbose,
         frozenset(masked_names),
+        tuple(positions),
     )
 
 
@@ -208,7 +187,8 @@ def parse_cli_params(
     :returns: Complete immutable CLI parameters.
     :raises LclCliUsageError: If date or common option parsing fails.
     """
-    parsed = parse_common_options(tokens)
+    tail = tuple(tokens)
+    parsed = parse_common_options(tail)
     try:
         as_of = date.today() if parsed.as_of_text is None else parse_ymd(parsed.as_of_text)
     except LclValidationError as error:
@@ -216,7 +196,7 @@ def parse_cli_params(
             "invalid as-of date; expected YYYYMMDD",
             code=error.code,
         ) from error
-    return CliParams(
+    params = CliParams(
         parts.executable_path,
         tuple(command_path),
         as_of,
@@ -228,6 +208,9 @@ def parse_cli_params(
         script_path=parts.script_path,
         raw_argv=(parts.executable_path, parts.script_path, *parts.tokens),
     )
+    if parts.tokens == tail or parts.tokens == (*params.command, *tail):
+        object.__setattr__(params, "override_positions", parsed.override_positions)
+    return params
 
 
 @guard_failure(LclCliError, CliErrorCode.E31_OPTION_PARSING_NATIVE_FAILURE)

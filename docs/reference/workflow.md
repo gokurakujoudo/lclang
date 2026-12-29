@@ -272,7 +272,7 @@ output remains an assigned value.
 
 ## Tasks and contexts
 
-An action has the exact async form:
+An action is an async function or bound method with this signature.
 
 ```python
 from lclang.workflow import ExecutionStatusManager, TaskContext
@@ -286,10 +286,25 @@ async def action(
     ...
 ```
 
+The runner passes `context`, `args` and `status_mgr` by position, in that order.
+Use those exact parameter names and omit defaults. Positional-only parameters
+are fine. Both `define_task` and `define_context_task` reject keyword-only or
+variadic parameters before any callback runs. For a bound method, Python
+supplies `self` and the same rules apply to the remaining three parameters.
+
 `Args` and `Outputs` are dataclasses with plain annotated fields. lclang checks
 the callable boundary and dataclass shape but deliberately does not impose
 runtime field validation. Application code remains responsible for semantic
 types received from external systems.
+
+**Migration.** Earlier versions could accept an action with a scalar return
+annotation and report an error only when the workflow ran. `define_task` now
+checks the return annotation even when you omit `outputs_mapping`. Wrap a
+scalar in a dataclass and use that class for the annotation and the returned
+value. If you supply an output mapping, its record type must match. The
+runner still checks the actual result. For callbacks with keyword-only
+parameters, remove the `*` so the runner can pass all three arguments by
+position.
 
 Each TaskNode may have ordered context tasks and ordered child tasks. Context
 factories accept the same three arguments and return an async context manager.
@@ -406,6 +421,13 @@ immutable definition still contains the child for other executions.
 
 ### Result values
 
+The runner enters a task's contexts in declaration order, runs its action,
+then visits each child and its descendants before starting the next sibling.
+Contexts exit in reverse order. A context that fails during entry gets one
+completion record and no output mapping. After successful entry, even a
+resource value of `None` follows the normal exit and mapping path. Callback
+durations exclude the time spent running descendants.
+
 `await workflow.execute(context)` returns `WorkflowExecutionResult` with the
 finalized `execution_status`, the borrowed `execution_frame`, and dictionaries
 of successfully materialized action arguments and returned outputs. A key is
@@ -426,6 +448,13 @@ Raised exceptions become `WorkflowException` under the shared Frame name
 task or context-task ID. Explicit `FAILURE` and `ERROR` statuses stop execution
 and receive a deterministic synthetic exception. Unexecuted declared branches
 appear as `SKIPPED`; see the recovery context behavior above for covered failures.
+
+A direct workflow run owns a temporary Frame for variable defaults. If setup
+or cleanup of that Frame fails, the workflow reports `ERROR` and stores the
+failure in `__exception__` under the root task ID. Completed tasks keep their
+statuses and published outputs. If a task and cleanup both fail, the stored
+exception group contains the task error first and the cleanup error second.
+The workflow logs each failure once.
 
 Severity is `ERROR`, `FAILURE`, `FAILURE_COVERED`, then `PENDING`. A parent with
 only skipped children becomes `SKIPPED`; a clean mixture with a successful child
@@ -587,10 +616,18 @@ action outputs still publish to the shared workflow Frame. A context publishes
 its acquisition-time resource, not a result only determined during exit.
 
 Context exit remains reverse ordered after the whole owned subtree finishes.
-An ordinary business exception and cleanup exceptions are retained together in
-an exception group. Cancellation remains cancellation, with cleanup failures
-attached as its cause; cleanup continues through the remaining outer contexts
-and task Frames.
+If the body raises an ordinary exception, the workflow checks whether the
+exit method returned a truthy value. A failure during that check counts as
+an exit failure. Successful execution and cancellation skip the truth test.
+
+The exception group in `__exception__` keeps the business error followed by
+cleanup errors in exit order. Each context and task Frame logs its own
+cleanup error without repeating an earlier business error. If the action
+stopped with an explicit failure status, the cleanup diagnostic includes
+that status for context.
+
+Cancellation propagates with cleanup failures attached as its cause.
+The remaining outer contexts and task Frames still close.
 
 ### Business event logs
 

@@ -1,7 +1,7 @@
 """Container display, iteration and subscription types.
 
-Defines ``infer_item``, ``infer_sequence``, ``infer_dictionary``, ``get_integer_index``,
-``infer_index``.
+Defines ``ASYNC_ITERABLES``, ``infer_item``, ``infer_sequence``, ``infer_dictionary``,
+``get_integer_index`` and ``infer_index``.
 """
 
 from collections.abc import Callable
@@ -30,6 +30,10 @@ from lclang.lang.ast import (
 )
 from lclang.lang.types import TypeDescriptor
 
+# These unitless collections.abc names all place the yielded item first.
+# Keep them distinct from the synchronous protocols accepted by Python builtins.
+ASYNC_ITERABLES = ("AsyncIterable", "AsyncIterator", "AsyncGenerator")
+
 
 def infer_item(value: TypeDescriptor) -> TypeDescriptor:
     """Determine the item yielded by a structural iterable.
@@ -52,6 +56,10 @@ def infer_item(value: TypeDescriptor) -> TypeDescriptor:
         "frozenset",
         "Iterator",
         "Iterable",
+        "Generator",
+        "Set",
+        "Reversible",
+        *ASYNC_ITERABLES,
         "Sequence",
         "Mapping",
     ):

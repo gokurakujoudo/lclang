@@ -1,6 +1,6 @@
 """Synchronous and asynchronous context-manager evaluation.
 
-Defines ``InternalSyncProtocol``, ``internal_evaluate_with``, ``internal_enter_item``,
+Defines ``internal_evaluate_with``, ``internal_enter_item``,
 ``internal_acquire``.
 """
 
@@ -8,12 +8,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from types import TracebackType
-from typing import Protocol, cast
+from typing import cast
 
 from lclang.error import LanguageErrorCode, LclError, LclEvaluationError
 from lclang.error.failure_aggregation import combine_failures
 from lclang.error.native_wrap import is_ordinary_failure, wrap_failure
 from lclang.lang.ast import LclWith
+from lclang.lang.common.source_location import SourceSpan
 from lclang.lang.engine.evaluator.evaluation_callback import EvaluateNode
 from lclang.lang.engine.evaluator.name_resolver import Resolver, ScopedResolver
 from lclang.utils.awaitable_resolution import resolve_awaitable
@@ -22,18 +23,6 @@ type ExitMethod = Callable[
     [type[BaseException] | None, BaseException | None, TracebackType | None],
     object,
 ]
-
-
-class InternalSyncProtocol(Protocol):
-    """Describe the synchronous context-manager methods used by evaluation.
-
-    .. note::
-       The protocol is used only after asynchronous protocol detection has
-       failed; its exit method may still return an awaitable value.
-    """
-
-    __enter__: Callable[[], object]
-    __exit__: ExitMethod
 
 
 async def internal_evaluate_with(
@@ -79,7 +68,7 @@ async def internal_enter_item(
     item = node.items[index]
     manager = await evaluate(item.context, resolver)
     try:
-        value, exit_method = await internal_acquire(manager)
+        value, exit_method = await internal_acquire(manager, item.span)
     except LclError:
         raise
     except Exception as error:
@@ -96,6 +85,8 @@ async def internal_enter_item(
             suppressed = await resolve_awaitable(
                 exit_method(type(error), error, error.__traceback__)
             )
+            if suppressed:
+                return None
         except BaseException as cleanup:
             failure = (
                 wrap_failure(
@@ -111,8 +102,6 @@ async def internal_enter_item(
                 error, failure, code=LanguageErrorCode.E38_COMPOSITE_FAILURE
             )
             raise combined from combined.__cause__
-        if bool(suppressed):
-            return None
         raise
     try:
         await resolve_awaitable(exit_method(None, None, None))
@@ -125,21 +114,27 @@ async def internal_enter_item(
     return result
 
 
-async def internal_acquire(manager: object) -> tuple[object, ExitMethod]:
+async def internal_acquire(manager: object, span: SourceSpan) -> tuple[object, ExitMethod]:
     """Acquire a synchronous or asynchronous context manager.
 
     :param manager: Evaluated context-manager candidate.
+    :param span: Source range of the manager expression.
     :returns: Entered context value and its compatible exit callback.
+    :raises LclEvaluationError: If neither protocol has two callable methods.
 
     .. note::
        Asynchronous ``__aenter__``/``__aexit__`` takes precedence when both
        protocols are present; all callback results are resolved as awaitables.
     """
-    async_enter = getattr(manager, "__aenter__", None)
-    async_exit = getattr(manager, "__aexit__", None)
-    if callable(async_enter) and callable(async_exit):
-        value = await resolve_awaitable(async_enter())
-        return value, cast(ExitMethod, async_exit)
-    sync_manager = cast(InternalSyncProtocol, manager)
-    value = await resolve_awaitable(sync_manager.__enter__())
-    return value, sync_manager.__exit__
+    enter = getattr(manager, "__aenter__", None)
+    leave = getattr(manager, "__aexit__", None)
+    if not (callable(enter) and callable(leave)):
+        enter = getattr(manager, "__enter__", None)
+        leave = getattr(manager, "__exit__", None)
+    if not callable(enter) or not callable(leave):
+        raise LclEvaluationError(
+            "context manager requires callable enter and exit methods",
+            code=LanguageErrorCode.E38_CONTEXT_ENTER_FAILURE,
+            span=span,
+        )
+    return await resolve_awaitable(enter()), cast(ExitMethod, leave)

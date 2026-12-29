@@ -459,7 +459,15 @@ definitions and function parameters still have their usual precedence.
 An unrelated file outside that scope still reports its own unbound names.
 Required absences, cycles, invalid targets and exceeded
 `ConfigLoadLimits` appear in the diagnostics. Character and declaration
-budgets count each distinct source once.
+budgets count each distinct source once. The optional placement budget counts
+the root and each resolved child, even when two aliases refer to the same
+file. An over-budget directive has status `invalid` and diagnostic `LCL323532`.
+The analyzer skips that subtree and can still report errors elsewhere.
+
+Within one analysis, repeated introductions of the same source revision
+share the text index and editor tokens. Each introduction has its own syntax
+tree and document ID. Always pass the ID of the occurrence you are editing.
+After an edit, query the new result using positions from the new revision.
 
 <!-- lclang-doc-case: directive-outcomes -->
 
@@ -746,9 +754,16 @@ to share named results within one closed scope.
 
 `Config.to_module()` creates an immutable Module for advanced composition, and
 `Config.frame_factory()` creates reusable independent-Frame policy with presets,
-parents, and evaluation limits. Callers own Frames they create and should use
-them as async context managers;
-`evaluate_config` owns and always closes its temporary Frame.
+parents, and evaluation limits. Callers own the Frames they create and should
+use them as async context managers.
+
+`await evaluate_config(config, name)` closes its temporary Frame before it
+returns the value. If you need a live resource, use it inside
+`async with config.to_frame() as frame:` and fetch it with `await frame.get(name)`.
+When evaluation and cleanup both fail, `evaluate_config` raises an
+`LclErrorGroup` with the evaluation error first and the cleanup error second.
+If evaluation is cancelled, the cancellation propagates with any cleanup
+failure attached as its cause.
 
 `Config.masked_names` exposes the immutable exact-name mask policy accumulated
 from expanded declarations. The final value still follows ordinary
@@ -787,8 +802,8 @@ the canonical imports layer.
 
 ## Loading limits and filesystem boundary
 
-`ConfigLoadLimits` accepts the following positive integers; Boolean values are
-not accepted. These are ceilings, not measurements of bytes or elapsed time.
+Set each ceiling in `ConfigLoadLimits` to a positive integer. Booleans are
+invalid. Leave `max_placements` at `None` to allow unlimited placements.
 
 | Parameter | Default | Counted work |
 | --- | ---: | --- |
@@ -796,10 +811,11 @@ not accepted. These are ceilings, not measurements of bytes or elapsed time.
 | `max_depth` | 100 | Recursive loading depth, with the root at depth 1. |
 | `max_characters` | 10,000,000 | Decoded characters across unique loaded source identities. |
 | `max_declarations` | 100,000 | Parsed declarations across unique loaded source identities. |
+| `max_placements` | `None` | Root plus each document entered through `using` or `import` in one expansion. |
 
-A reusable loader retains successfully parsed source snapshots and their counts
-across calls. Repeated expansion placements do not recount the same parsed
-source. Exceeding a ceiling raises `LclConfigLimitError`. Optional missing
+A reusable loader retains successfully parsed source snapshots and their
+source, character and declaration counts across calls. Each call to `load()`
+starts a separate placement count, including concurrent calls. Exceeding a ceiling raises `LclConfigLimitError`. Optional missing
 sources are retried and do not become successful cached sources. For a complete
 example passing both limits and a resolver, see
 [Restrict file loading and resource use](../tutorials/04-configuration-files.md#restrict-file-loading-and-resource-use).
@@ -808,9 +824,14 @@ These limits do not cap peak memory or the bytes read for one source. The
 resolver returns the complete decoded text before the character limit is checked,
 and the declaration limit is checked after parsing. The depth limit applies to
 expansion: a child source can be read and parsed before its depth is rejected.
-Repeated placements expand cached documents again, so unique-source counts do
-not bound total expansion work. Apply separate input-size or execution controls
-when an application needs those bounds.
+
+Suppose the root imports one file under two aliases. That takes two source
+paths and three placements. With `max_placements=2` the loader reports
+`LCL323532` at the second import before expanding that child again.
+An optional target that resolves counts just like a required one. A missing
+optional file uses no placement. The loader still evaluates each target and
+resolves the child before checking the placement limit. This limit does
+not bound the cost of a single document or a host callback.
 
 `FileConfigResolver(allowed_root=Path(...))` resolves the boundary and requested
 paths canonically before checking containment. A symbolic link whose resolved
@@ -820,9 +841,12 @@ or network I/O. Keep paths and links under application control while loading:
 checking containment and reading the file are separate filesystem operations.
 This boundary and the limits do not sandbox trusted LCL or host callables.
 
-`ConfigLoader` is safe for concurrent tasks in one event loop, uses per-path
-single-flight, shields owners from waiter cancellation, retries failed loads,
-and rejects cross-loop reuse.
+Concurrent calls to `ConfigLoader.load` share one read and parse per path
+within a single event loop. The loader rejects calls from another loop.
+Cancelling a caller leaves the shared work running, even if that caller was
+the last one waiting. The loader keeps successful snapshots. A failed or
+cancelled read or parse frees its slot in `max_sources` as soon as it ends,
+so the next call can retry that path or load a different one.
 
 Missing optional sources are not cached. A later occurrence or load retries
 retrieval and can discover a file that has appeared; successful source

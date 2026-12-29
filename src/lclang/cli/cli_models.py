@@ -1,6 +1,7 @@
 """Immutable values shared by the typed CLI framework.
 
-Defines ``ParameterDoc``, ``CliParams``, ``CliResultStatus``, ``CliResult``, ``CliConfig``.
+Defines ``ParameterDoc``, ``ParsedCommonOptions``, ``CliParams``, ``CliResultStatus``,
+``CliResult``, ``CliConfig``.
 """
 
 from __future__ import annotations
@@ -28,12 +29,13 @@ from lclang.utils.binding_mask import normalize_masked_mapping, split_masked_nam
 class ParameterDoc:
     """Describe one Frame-resolved command parameter for help and presence checks.
 
-    :param name: Valid LCL binding name.
+    :param name: Qualified LCL name. A trailing ``!`` marks the parameter as masked.
     :param value_type: Display-only type annotation.
-    :param required: Whether execution requires a binding to exist.
-    :param description: Human-readable help text.
+    :param required: Check that the binding exists before calling the handler.
+    :param description: Help text. Runs of whitespace collapse to a single space.
     :param default: Literal default, where ``None`` means no default.
-    :param masked: Whether lclang-owned presentation hides this parameter.
+    :param masked: Hide the value in help and diagnostics. A name ending in ``!``
+        stays masked even when this flag is false.
     """
 
     name: str
@@ -48,8 +50,9 @@ class ParameterDoc:
         """Validate and normalize declaration metadata.
 
         :returns: ``None``.
-        :raises LclValidationError: If required is not Boolean or description is not text.
-        :raises LclValidationError: If name is not an LCL qualified name.
+        :raises LclValidationError: If *required* or *masked* is not a Boolean.
+        :raises LclValidationError: If *description* is not text or the name left after
+            removing the optional ``!`` is not a qualified LCL name.
         """
         name, marked = split_masked_name(self.name)
         object.__setattr__(self, "name", require_lcl_qualified_name(name, "parameter name"))
@@ -67,6 +70,32 @@ class ParameterDoc:
         object.__setattr__(self, "description", normalize_text(self.description, "description"))
 
 
+@guard_constructor(LclValidationError, CliErrorCode.E31_OPTION_PARSING_NATIVE_FAILURE)
+@dataclass(frozen=True, slots=True)
+class ParsedCommonOptions:
+    """Retain common options and the location of every override in the original tail.
+
+    :param config_path: Optional raw config path.
+    :param overrides: Right-biased raw strings or valueless ``True`` overrides.
+    :param as_of_text: Optional raw compact date.
+    :param dryrun: Parsed dryrun flag.
+    :param help_requested: Whether help appeared at an option boundary.
+    :param verbose: Whether internal diagnostic output was requested.
+    :param masked_names: Immutable normalized override names marked for redaction.
+    :param override_positions: Each name and its value index counted from the end
+        of argv, or ``None`` when the override has no value token.
+    """
+
+    config_path: str | None
+    overrides: dict[str, str | bool]
+    as_of_text: str | None
+    dryrun: bool
+    help_requested: bool
+    verbose: bool
+    masked_names: frozenset[str]
+    override_positions: tuple[tuple[str, int | None], ...]
+
+
 @guard_constructor(LclValidationError, CliErrorCode.E14_CLI_MODEL_CONSTRUCTION_NATIVE_FAILURE)
 @dataclass(frozen=True, slots=True)
 class CliParams:
@@ -82,6 +111,8 @@ class CliParams:
     :param masked_names: Immutable normalized override names to redact.
     :param script_path: Exact Python script token, or the direct-command fallback.
     :param raw_argv: Optional exact full invocation tokens before parsing.
+    :ivar override_positions: Parser-owned value offsets. Construction by hand or
+        replacement of any field discards these offsets.
     """
 
     executable_path: str
@@ -94,6 +125,9 @@ class CliParams:
     masked_names: frozenset[str] = field(default_factory=frozenset[str], kw_only=True)
     script_path: str = field(default="script.py", kw_only=True)
     raw_argv: Sequence[str] | None = field(default=None, kw_only=True)
+    override_positions: tuple[tuple[str, int | None], ...] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     @guard_failure(LclValidationError, CliErrorCode.E14_CLI_MODEL_CONSTRUCTION_NATIVE_FAILURE)
     def __post_init__(self) -> None:

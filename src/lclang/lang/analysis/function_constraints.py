@@ -194,7 +194,9 @@ class FunctionConstraints:
                 local = {str(p.name): p for p in callback.parameters}
                 shape = CallableSignature(tuple(make_parameter(p) for p in local.values()), UNKNOWN)
                 for signature in expected.signatures:
-                    for offered, wanted in match_callback(shape, signature) or ():
+                    for offered, wanted in (
+                        match_callback(shape, signature, self.state.declarations) or ()
+                    ):
                         yield id(local[offered.name]), wanted.type, True
 
     def update_call(

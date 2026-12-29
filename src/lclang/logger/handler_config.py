@@ -1,6 +1,6 @@
 """Immutable public logger declarations preserving explicit field presence.
 
-Defines ``merge_fields``, ``LoggerHandlerConfig``, ``handler_config``.
+Defines ``is_logger_setting``, ``merge_fields``, ``LoggerHandlerConfig``, ``handler_config``.
 """
 
 from __future__ import annotations
@@ -13,8 +13,24 @@ from typing import Literal
 from lclang.error import LclLoggerError, LoggerErrorCode
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_constructor, guard_failure
-from lclang.logger.config_validation import boolean, fields, freeze, level, mapping, names
-from lclang.logger.sink_config import ConsoleConfig, FileConfig, console_config, file_config
+from lclang.logger.config_validation import (
+    boolean,
+    fields,
+    freeze,
+    level,
+    make_setting_error,
+    mapping,
+    names,
+)
+from lclang.logger.rotation_policy import ROTATION_FIELDS
+from lclang.logger.sink_config import (
+    CONSOLE_FIELDS,
+    FILE_FIELDS,
+    ConsoleConfig,
+    FileConfig,
+    console_config,
+    file_config,
+)
 from lclang.logger.traceback_policy import validate_traceback_style
 
 # Unitless format and takeover names follow the logger reference and CLI diagnostic layout.
@@ -44,22 +60,44 @@ CONFIG_FIELDS = {
 
 
 @guard_failure(LclLoggerError, LoggerErrorCode.E11_LOGGER_CONFIGURATION_NATIVE_FAILURE)
+def is_logger_setting(path: str) -> bool:
+    """Recognize a leaf using the same field sets as the declaration validators.
+
+    :param path: Dotted path relative to the logger namespace.
+    :returns: Whether the path identifies a supported setting.
+    """
+    parts = path.split(".")
+    if parts[0] == "console":
+        return len(parts) == 2 and parts[1] in CONSOLE_FIELDS
+    if parts[0] == "file":
+        if len(parts) < 3 or not parts[1].isidentifier():
+            return False
+        if parts[2] == "rotation":
+            return len(parts) == 4 and parts[3] in ROTATION_FIELDS
+        return len(parts) == 3 and parts[2] in FILE_FIELDS
+    return len(parts) == 1 and path in CONFIG_FIELDS
+
+
+@guard_failure(LclLoggerError, LoggerErrorCode.E11_LOGGER_CONFIGURATION_NATIVE_FAILURE)
 def merge_fields(
-    defaults: Mapping[str, object], explicit: Mapping[str, object]
+    defaults: Mapping[str, object], explicit: Mapping[str, object], path: str
 ) -> dict[str, object]:
     """Fill absent leaf fields, including rotation fields, from a template.
 
     :param defaults: Lower-priority declaration.
     :param explicit: Higher-priority declaration preserving absent fields.
+    :param path: Qualified sink path used to locate invalid rotation declarations.
     :returns: Detached merged fields.
     """
     result = dict(defaults)
     for key, value in explicit.items():
-        result[key] = (
-            merge_fields(mapping(result.get(key, {}), key), mapping(value, key))
-            if key == "rotation"
-            else value
-        )
+        if key == "rotation":
+            result[key] = {
+                **mapping(result.get(key, {}), "logger.file.default.rotation"),
+                **mapping(value, f"{path}.rotation"),
+            }
+        else:
+            result[key] = value
     return result
 
 
@@ -96,28 +134,32 @@ class LoggerHandlerConfig:
         """
         validate_traceback_style(self.traceback_style)
         if not isinstance(self.timezone, str):
-            raise LclValidationError(
-                "logger.timezone: expected text",
+            raise make_setting_error(
+                "logger.timezone",
+                "expected text",
                 code=LoggerErrorCode.E11_LOGGER_TIMEZONE_EXPECTED_TEXT,
             )
         if self.timezone not in ("local", "utc"):
-            raise LclValidationError(
-                "logger.timezone: expected local or utc",
+            raise make_setting_error(
+                "logger.timezone",
+                "expected local or utc",
                 code=LoggerErrorCode.E11_LOGGER_TIMEZONE_EXPECTED_LOCAL_OR_UTC,
             )
         if not isinstance(self.format, str):
-            raise LclValidationError(
-                "logger.format: expected text", code=LoggerErrorCode.E11_LOGGER_FORMAT_EXPECTED_TEXT
+            raise make_setting_error(
+                "logger.format",
+                "expected text",
+                code=LoggerErrorCode.E11_LOGGER_FORMAT_EXPECTED_TEXT,
             )
         try:
             logging.Formatter(self.format)
         except (ValueError, LclValidationError) as error:
-            raise LclValidationError(
-                f"logger.format: {error}", code=LoggerErrorCode.E11_LOGGER_FORMAT
+            raise make_setting_error(
+                "logger.format", str(error), code=LoggerErrorCode.E11_LOGGER_FORMAT
             ) from error
         object.__setattr__(self, "level", level(self.level, "logger.level"))
-        object.__setattr__(self, "console", freeze(mapping(self.console, "logger.console")))
-        object.__setattr__(self, "file", freeze(mapping(self.file, "logger.file")))
+        object.__setattr__(self, "console", freeze(self.console, "logger.console"))
+        object.__setattr__(self, "file", freeze(self.file, "logger.file"))
         object.__setattr__(
             self, "takeover_loggers", names(self.takeover_loggers, "logger.takeover_loggers")
         )
@@ -145,14 +187,14 @@ class LoggerHandlerConfig:
         result: dict[str, FileConfig] = {}
         for name, value in self.file.items():
             if not name.isidentifier():
-                raise LclValidationError(
-                    f"logger.file.{name}: expected sink identifier",
+                raise make_setting_error(
+                    f"logger.file.{name}",
+                    "expected sink identifier",
                     code=LoggerErrorCode.E11_LOGGER_FILE_SINK_IDENTIFIER_TYPE,
                 )
             if name != "default":
-                result[name] = file_config(
-                    name, merge_fields(defaults, mapping(value, f"logger.file.{name}"))
-                )
+                path = f"logger.file.{name}"
+                result[name] = file_config(name, merge_fields(defaults, mapping(value, path), path))
         return result
 
 

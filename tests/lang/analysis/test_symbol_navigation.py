@@ -13,21 +13,18 @@ from lclang.lang import (
     parse_expression,
     parse_expression_tolerant,
 )
-from lclang.lang.analysis.scope_resolution import index_expression
+from lclang.lang.analysis import analyze_expression
 from lclang.lang.analysis.symbol_navigation import SymbolNavigation, build_navigation
 from lclang.lang.analysis.symbols import UNKNOWN, Reference, Symbol
-from lclang.lang.engine.lexer.source_tokens import scan_source_tokens
 from lclang.lang.types import TypeBinding, TypeDescriptor, TypeEnvironment
 
 
 def build_expression_navigation(text: str, *, revision: str = "") -> SymbolNavigation:
     """Resolve lexical scopes and a host variable with no physical declaration."""
-    root = parse_expression(text)
     environment = TypeEnvironment()
     environment.define_variable("x", TypeDescriptor("named", name="int"), description="Host input")
-    source = scan_source_tokens(text, origin=root.span.origin, revision=revision)
-    scope = index_expression(root, source=source, environment=environment.freeze())
-    return build_navigation(scope.symbols, scope.references)
+    result = analyze_expression(text, environment=environment.freeze(), revision=revision)
+    return build_navigation(result.symbols, result.references)
 
 
 @pytest.mark.parametrize(
@@ -96,12 +93,7 @@ def test_catalog_location_is_a_destination_outside_the_current_document() -> Non
         TypeBinding("host", TypeDescriptor("named", name="str"), span=declaration.span)
     )
     text = "  (host, host)"
-    root = parse_expression(text)
-    scope = index_expression(
-        root,
-        source=scan_source_tokens(text, origin=root.span.origin),
-        environment=environment.freeze(),
-    )
+    scope = analyze_expression(text, environment=environment.freeze())
     navigation = build_navigation(scope.symbols, scope.references)
     assert navigation.find_definition_at(0) is None
     symbol = navigation.find_definition_at(text.index("host"))

@@ -9,42 +9,9 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, get_args, get_type_hints
 
-import lclang
-import lclang.cli
-import lclang.config
-import lclang.error
-import lclang.lang
-import lclang.lang.analysis
-import lclang.lang.ast
-import lclang.lang.common
-import lclang.lang.engine
-import lclang.lang.runtime
-import lclang.lang.runtime.frame
-import lclang.lang.stdlib
-import lclang.lang.types
-import lclang.logger
-import lclang.utils
-import lclang.workflow
+from tests.typing.installed_consumer import PUBLIC_MODULES, check_type_hints
 
 ROOT = Path(__file__).resolve().parents[1]
-PUBLIC_MODULES = (
-    lclang,
-    lclang.lang,
-    lclang.lang.analysis,
-    lclang.error,
-    lclang.lang.ast,
-    lclang.lang.common,
-    lclang.lang.engine,
-    lclang.lang.runtime,
-    lclang.lang.runtime.frame,
-    lclang.config,
-    lclang.cli,
-    lclang.workflow,
-    lclang.utils,
-    lclang.lang.stdlib,
-    lclang.lang.types,
-    lclang.logger,
-)
 API_NAMESPACE = {
     name: getattr(module, name) for module in PUBLIC_MODULES for name in module.__all__
 }
@@ -91,3 +58,8 @@ def test_public_exports_are_exact_documented_and_typed() -> None:
                 globalns = {**vars(sys.modules[value.__module__]), **API_NAMESPACE}
                 hints = get_type_hints(value, globalns=globalns)
                 assert not any(contains_any(annotation) for annotation in hints.values())
+
+
+def test_public_type_hints_resolve_without_injected_globals() -> None:
+    """A consumer can ask Python directly after importing the public packages."""
+    check_type_hints()

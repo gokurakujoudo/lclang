@@ -1,6 +1,7 @@
-"""Build structural types for expression analysis.
+"""Construct named types, generic applications and unions for expression analysis.
 
-Defines ``make_named``, ``make_generic``, ``get_alternatives``, ``make_union``.
+Defines ``UNKNOWN``, ``NONE``, ``make_named``, ``make_generic``, ``get_alternatives``
+and ``make_union``.
 """
 
 from collections.abc import Iterable

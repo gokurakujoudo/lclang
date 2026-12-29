@@ -13,7 +13,9 @@ from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_constructor
 
 if TYPE_CHECKING:
-    from lclang.workflow.task_id import TaskID
+    import lclang.workflow
+else:
+    import lclang
 
 
 @guard_constructor(LclValidationError, WorkflowErrorCode.E33_WORKFLOW_CONTEXT_NATIVE_FAILURE)
@@ -26,4 +28,4 @@ class WorkflowException:
     """
 
     exception: Exception
-    error_task: TaskID
+    error_task: lclang.workflow.TaskID

@@ -1,11 +1,14 @@
 """Collect global and local declarations for one source document.
 
-Defines ``SymbolTable`` and ``is_environment``.
+Defines ``AnalysisTables``, ``SymbolTable`` and ``is_environment``.
 """
 
 from bisect import bisect_left
 from collections.abc import Mapping
+from copy import copy
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
+from typing import Self
 
 from lclang.error import AnalysisDiagnostic, DataModelErrorCode, LclValidationError, RelatedLocation
 from lclang.error.diagnostic_records import detach_diagnostic_span
@@ -16,6 +19,26 @@ from lclang.lang.common.source_location import SourceSpan
 from lclang.lang.engine.lexer import TokenKind
 from lclang.lang.engine.lexer.source_tokens import SourceTokens
 from lclang.lang.types import TypeDescriptor, TypeSnapshot
+
+
+@dataclass(slots=True)
+class AnalysisTables:
+    """Share declaration identities and track references for one analysis pass.
+
+    :param symbols: Ordered declarations across all document instances.
+    :param masked_names: Qualified names hidden anywhere in this analysis.
+    :param visibility: Source ranges in which each local declaration is visible.
+    :param node_symbols: Declaration selected for each semantic node in this pass.
+    :param node_references: Individual name occurrences recorded by this pass.
+    """
+
+    symbols: list[Symbol] = field(default_factory=list[Symbol])
+    masked_names: set[str] = field(default_factory=set[str])
+    visibility: dict[int, tuple[SourceSpan, ...]] = field(
+        default_factory=dict[int, tuple[SourceSpan, ...]]
+    )
+    node_symbols: dict[int, Symbol] = field(default_factory=dict[int, Symbol])
+    node_references: dict[int, Reference] = field(default_factory=dict[int, Reference])
 
 
 class SymbolTable:
@@ -29,6 +52,8 @@ class SymbolTable:
         standard_types: TypeSnapshot | None,
         parent_id: int | None,
         introduction_span: SourceSpan | None,
+        *,
+        shared: Self | None = None,
     ) -> None:
         """Prepare identifier ranges including expressions embedded in strings.
 
@@ -38,6 +63,7 @@ class SymbolTable:
         :param standard_types: Optional default binding catalog.
         :param parent_id: Parent document instance for an introduced source.
         :param introduction_span: Introducing directive in the parent source.
+        :param shared: Root whose tables and final bindings this document uses.
         """
         self.document = DocumentKey(
             document_id,
@@ -55,12 +81,8 @@ class SymbolTable:
             key=lambda span: span.start.offset,
         )
         self.offsets = tuple(span.start.offset for span in self.identifiers)
-        self.symbols: list[Symbol] = []
-        self.bindings: dict[str, Symbol] = {}
-        self.masked_names: set[str] = set()
-        self.visibility: dict[int, tuple[SourceSpan, ...]] = {}
-        self.node_symbols: dict[int, Symbol] = {}
-        self.node_references: dict[int, Reference] = {}
+        self.tables: AnalysisTables = AnalysisTables() if shared is None else shared.tables
+        self.bindings: dict[str, Symbol] = {} if shared is None else shared.bindings
         self.diagnostics: list[AnalysisDiagnostic] = []
         for snapshot in (standard_types, environment):
             if snapshot is not None:
@@ -85,6 +107,36 @@ class SymbolTable:
                         description="" if binding.masked else binding.description,
                         external=True,
                     )
+
+    def derive_document(
+        self, source: SourceTokens, document_id: int, parent_id: int | None, span: SourceSpan | None
+    ) -> Self:
+        """Index fresh token positions while retaining the analysis-wide symbol identities.
+
+        :param source: Tokens for this occurrence of an introduced document.
+        :param document_id: Unique identity even for repeated uses of one file.
+        :param parent_id: Document containing the directive.
+        :param span: Range of the directive in that document.
+        :returns: Resolver with independent source coordinates and diagnostics.
+        """
+        return type(self)(source, document_id, None, None, parent_id, span, shared=self)
+
+    def derive_target(self, bindings: dict[str, Symbol], paths: Self | None = None) -> Self:
+        """Resolve paths against the bindings visible when the directive is reached.
+
+        :param bindings: Binding view at the directive, before later overrides.
+        :param paths: Target pass collecting references across the expansion.
+            Omit to start a new pass.
+        :returns: Resolver with this document's positions and separate path references.
+        """
+        local = copy(self)
+        local.bindings = bindings
+        local.tables = replace(
+            self.tables,
+            node_symbols={} if paths is None else paths.tables.node_symbols,
+            node_references={} if paths is None else paths.tables.node_references,
+        )
+        return local
 
     def get_name_spans(self, start: int, end: int) -> tuple[SourceSpan, ...]:
         """Find the identifiers between two physical source offsets.
@@ -120,7 +172,7 @@ class SymbolTable:
         :returns: The newly allocated symbol, even if its spelling already exists.
         """
         symbol = Symbol(
-            len(self.symbols),
+            len(self.tables.symbols),
             name.rpartition(".")[2],
             name,
             kind,
@@ -129,9 +181,9 @@ class SymbolTable:
             detach_diagnostic_span(span) if span else None,
             description,
         )
-        self.symbols.append(symbol)
+        self.tables.symbols.append(symbol)
         if masked:
-            self.masked_names.add(name)
+            self.tables.masked_names.add(name)
         return symbol
 
     def select_bindings(self, definitions: Mapping[str, Symbol]) -> None:
@@ -203,14 +255,16 @@ class SymbolTable:
         """
         return SymbolIndex(
             self.document,
-            tuple(self.symbols),
-            tuple(sorted(self.node_references.values(), key=lambda ref: ref.span.start.offset)),
+            tuple(self.tables.symbols),
+            tuple(
+                sorted(self.tables.node_references.values(), key=lambda ref: ref.span.start.offset)
+            ),
             tuple(self.diagnostics),
             MappingProxyType(self.bindings.copy()),
-            frozenset(self.masked_names),
-            MappingProxyType(self.visibility.copy()),
-            MappingProxyType(self.node_references.copy()),
-            MappingProxyType(self.node_symbols.copy()),
+            frozenset(self.tables.masked_names),
+            MappingProxyType(self.tables.visibility.copy()),
+            MappingProxyType(self.tables.node_references.copy()),
+            MappingProxyType(self.tables.node_symbols.copy()),
             roots,
         )
 

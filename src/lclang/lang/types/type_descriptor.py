@@ -1,6 +1,6 @@
 """Immutable structural types for host bindings.
 
-Defines ``TypeDescriptor``.
+Defines ``TypeDescriptor`` and ``get_display_name``.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ class TypeDescriptor:
     :param args: Type arguments or alternatives in declaration order.
     :param literals: Explicit public alternatives for a literal type.
     :param signatures: Call signatures for a callable, including overloads.
+    :param _alias: Display label for a reference where alias expansion stopped.
     :raises LclValidationError: If the fields do not match the shape.
     """
 
@@ -51,6 +52,7 @@ class TypeDescriptor:
     args: Sequence[TypeDescriptor] = ()
     literals: Sequence[Scalar] = ()
     signatures: Sequence[lclang.lang.types.CallableSignature] = ()
+    _alias: str | None = field(default=None, repr=False, compare=False)
     # Include scalar kinds in equality because True, 1 and 1.0 compare equal in Python.
     _literal_types: tuple[str, ...] = field(init=False, repr=False)
 
@@ -68,6 +70,10 @@ class TypeDescriptor:
         )
         if self.name is not None:
             validate_label(self.name, "")
+        require_declaration(
+            self._alias is None or self.kind == "unknown" and type(self._alias) is str,
+            "only an unresolved type can carry an alias label",
+        )
         args = freeze_sequence(self.args, TypeDescriptor)
         require_declaration(
             bool(args) == (self.kind in ("generic", "union")),
@@ -95,3 +101,12 @@ class TypeDescriptor:
         object.__setattr__(self, "literals", literals)
         object.__setattr__(self, "_literal_types", tuple(type(v).__name__ for v in literals))
         object.__setattr__(self, "signatures", signatures)
+
+
+def get_display_name(value: TypeDescriptor) -> str | None:
+    """Keep recursive alias labels separate from names used for type lookup.
+
+    :param value: Type being described in a diagnostic.
+    :returns: A declared name or an unresolved alias label, if available.
+    """
+    return value.name or value._alias  # pyright: ignore[reportPrivateUsage]

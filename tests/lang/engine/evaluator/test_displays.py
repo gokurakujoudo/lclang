@@ -6,7 +6,7 @@ from typing import cast
 
 import pytest
 
-from lclang.error import LclAttributeError, LclEvaluationError
+from lclang.error import LanguageErrorCode, LclAttributeError, LclEvaluationError
 from lclang.lang import LclRecord
 from lclang.lang.ast import LclConstant, LclDict
 from lclang.lang.common.identifiers import VarName
@@ -91,6 +91,7 @@ async def test_invalid_unpack_protocols_propagate_type_error() -> None:
     with pytest.raises(LclEvaluationError) as mapping:
         await interpret_expression(parse_expression("{**value}"), {"value": 1})
     assert mapping.value.__cause__ is None
+    assert mapping.value.code == LanguageErrorCode.E34_DICTIONARY_UNPACKING_REQUIRES_A_MAPPING
 
 
 @pytest.mark.asyncio
@@ -100,6 +101,7 @@ async def test_dictionary_display_rejects_invalid_ast_entry() -> None:
     with pytest.raises(LclEvaluationError, match="unsupported dictionary display entry") as caught:
         await interpret_expression(malformed)
     assert caught.value.__cause__ is None
+    assert caught.value.code == LanguageErrorCode.E34_UNSUPPORTED_DICTIONARY_DISPLAY_ENTRY
 
 
 @pytest.mark.asyncio

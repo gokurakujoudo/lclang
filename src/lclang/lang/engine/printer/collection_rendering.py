@@ -1,6 +1,6 @@
 """Canonical rendering for displays, unpacking, and comprehensions.
 
-Defines ``render_collection``, ``internal_tuple``, ``internal_sequence``, ``internal_head``,
+Defines ``render_collection``, ``internal_tuple``, ``render_sequence_items``, ``internal_head``,
 ``internal_entry``, ``internal_clauses``.
 """
 
@@ -25,7 +25,7 @@ from lclang.lang.ast import (
     LclTuple,
 )
 from lclang.lang.ast.comprehension_nodes import LclComprehensionClause
-from lclang.lang.engine.printer.rendering_types import Render, RenderResult
+from lclang.lang.engine.printer.rendering_types import COALESCE_PRECEDENCE, Render, RenderResult
 
 # Unitless precedence 100 matches delimited displays in the parser; delimiters make additional
 # parentheses unnecessary.
@@ -46,9 +46,9 @@ def render_collection(node: LclAstNode, render: Render) -> RenderResult | None:
     if isinstance(node, LclTuple):
         return internal_tuple(node, render), COLLECTION_PRECEDENCE
     if isinstance(node, LclList):
-        return f"[{internal_sequence(node.elements, render)}]", COLLECTION_PRECEDENCE
+        return f"[{render_sequence_items(node.elements, render)}]", COLLECTION_PRECEDENCE
     if isinstance(node, LclSet):
-        return f"{{{internal_sequence(node.elements, render)}}}", COLLECTION_PRECEDENCE
+        return f"{{{render_sequence_items(node.elements, render)}}}", COLLECTION_PRECEDENCE
     if isinstance(node, LclDict):
         entries = ", ".join(internal_entry(value, render) for value in node.entries)
         return f"{{{entries}}}", COLLECTION_PRECEDENCE
@@ -88,7 +88,7 @@ def internal_tuple(node: LclTuple, render: Render) -> str:
     return f"({values}{suffix})"
 
 
-def internal_sequence(values: tuple[LclAstNode, ...], render: Render) -> str:
+def render_sequence_items(values: tuple[LclAstNode, ...], render: Render) -> str:
     """Render comma-separated collection elements.
 
     :param values: Elements to render in source order.
@@ -145,6 +145,9 @@ def internal_clauses(clauses: tuple[LclComprehensionClause, ...], render: Render
     """
     parts: list[str] = []
     for clause in clauses:
-        parts.append(f" for {clause.target.identifier} in {render(clause.iterable, 0)}")
-        parts.extend(f" if {render(condition, 0)}" for condition in clause.conditions)
+        iterable = render(clause.iterable, COALESCE_PRECEDENCE)
+        parts.append(f" for {clause.target.identifier} in {iterable}")
+        parts.extend(
+            f" if {render(condition, COALESCE_PRECEDENCE)}" for condition in clause.conditions
+        )
     return "".join(parts)

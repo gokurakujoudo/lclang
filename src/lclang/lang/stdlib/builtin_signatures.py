@@ -1,7 +1,10 @@
 """Python builtins available in canonical LCL Frames.
 
-Defines ``declare_builtins``, ``declare_arithmetic`` and ``declare_extrema``.
+Defines ``SYNCHRONOUS_CALLBACK``, ``declare_builtins``, ``declare_arithmetic`` and
+``declare_extrema``.
 """
+
+from functools import partial
 
 from lclang.lang.stdlib.constructor_signatures import declare_constructors
 from lclang.lang.stdlib.signature_types import (
@@ -15,6 +18,7 @@ from lclang.lang.stdlib.signature_types import (
     TEXT_OR_BYTES,
     UNKNOWN,
     VALUE,
+    declare_function,
     make_callable,
     make_generic,
     make_positional,
@@ -22,31 +26,21 @@ from lclang.lang.stdlib.signature_types import (
 )
 from lclang.lang.types import CallableSignature, ParameterSpec, TypeDescriptor, TypeEnvironment
 
+# The standard predicate and ordering keys share this unitless declaration.
+# Its identity distinguishes them from host parameters with the same shape.
+SYNCHRONOUS_CALLBACK = make_union(make_callable(UNKNOWN, make_positional("item", ITEM)), NONE)
+
 
 def declare_builtins(environment: TypeEnvironment) -> None:
     """Describe the curated Python functions, including variadic iterable operations.
 
     :param environment: Destination for builtin signatures.
     """
-
-    def add(name: str, result: TypeDescriptor, *parameters: ParameterSpec) -> None:
-        """Register one non-overloaded builtin.
-
-        :param name: Visible name.
-        :param result: Return type.
-        :param parameters: Parameters in calling order.
-        """
-        environment.define_function(name, signatures=(CallableSignature(parameters, result),))
-
+    add = partial(declare_function, environment)
     items = make_generic("Iterable", ITEM)
     iterable = make_positional("iterable", items)
     strict = ParameterSpec("strict", BOOLEAN, kind="keyword_only", required=False)
-    key = ParameterSpec(
-        "key",
-        make_union(make_callable(UNKNOWN, make_positional("item", ITEM)), NONE),
-        kind="keyword_only",
-        required=False,
-    )
+    key = ParameterSpec("key", SYNCHRONOUS_CALLBACK, kind="keyword_only", required=False)
     for name in ("all", "any"):
         add(name, BOOLEAN, iterable)
     for name in ("bin", "hex", "oct"):

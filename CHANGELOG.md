@@ -2,7 +2,73 @@
 
 ## Unreleased
 
+### Documentation and examples
+
+- Each registered error now has a direct link. The catalog includes
+  corrected triggers and recovery instructions, including all four flags
+  that can produce `LCL414141`.
+- The development guide gives a working static preview command and the
+  current test path. The documentation suite reads ordinary examples and
+  file-backed cases with one Markdown reader.
+
+### Frame and command diagnostics
+
+- Help and usage errors from `python -m lclang.cli` now show that exact
+  invocation. The root help includes an example you can run. Embedded
+  scripts keep their own names and the version line stays compatible.
+
+- When a child Frame masks an inherited name, verbose lookups now honor
+  that mask before formatting the parent's value. Independent reads through
+  the parent still use its own policy.
+- An application command named `eval_lcl` or `parse_lcl` now follows the
+  same override rules as other application commands. Only the built-in
+  handlers interpret a valueless `-o FORCE` as a request to parse a marked
+  `RESULT` strictly.
+- Invocation logs now use the override positions captured during parsing.
+  A mask on any occurrence protects every value for that name. For manually
+  constructed arguments the audit uses the parsed fields.
+- Logging configuration errors identify the affected field in
+  `LclValidationError.field_path`. Verbose mode retains validated sink
+  settings and borrowed streams.
+- Log metrics distinguish pending, dispatched, filtered and failed records.
+  `peak_pending` includes the record the writer is currently processing.
+
+### Checking source from the command line
+
+- Run `python -m lclang.cli check_lcl --expression "40 + 2"` or pass
+  `--config settings.lclcfg` for a single file. The command reports syntax
+  and static type errors without evaluating the source or following imports.
+  It returns 1 for findings and 2 for usage and file errors.
+
+### Host inputs and workflow signatures
+
+- A failed or cancelled source read releases its slot even if the last
+  caller has already left. A retry starts a new read.
+- Use `proxy["get"]` or `proxy["path"]` to read a configuration field that
+  shares a name with a Python member. Dot access keeps its usual meaning.
+- `define_module` copies definitions from any mapping, including a read-only
+  view. `json_decode` rejects non-finite numbers even when a later field
+  overwrites the same key.
+- Workflow definitions accept annotated bound methods and reject callbacks
+  that cannot take three positional arguments. Actions must declare a
+  dataclass result even without an output mapping. If you previously relied
+  on a runtime error for a scalar result, wrap the result in a dataclass
+  and update the return annotation before constructing the task.
+
+### Collection limits
+
+- Displays and comprehensions now stop when the result first exceeds
+  `max_collection_items`. Later expressions no longer run. A duplicate
+  set member or a replacement dictionary value does not increase the count.
+  The diagnostic points to the element or expansion that crossed the limit.
+
 ### Configuration editing
+
+- Editors can now complete and navigate record fields through a binding
+  or alias. When a choice can produce different records, completion lists
+  only fields shared by the alternatives.
+- Repeated `get_type_at` queries use an index for the selected document.
+  The smallest enclosing expression still wins.
 
 - Python host functions now supply signature help from their docstrings.
   Editors and exported metadata include the opening prose, `:param name:`
@@ -26,16 +92,63 @@
 - `lclang.config.analyze_config()` checks the final value of each field
   against a host-defined `ConfigSchema`. It resolves forward references and
   reports mismatches at the original source locations without running the draft.
-- The [multi-file example](docs/reference/configuration.md#follow-a-definition-across-files)
+- The [multi-file example](https://gokurakujoudo.github.io/lclang/reference/configuration.html#follow-a-definition-across-files)
   shows how to navigate repeated imports and interpret each directive's status.
 - Pass `ConfigSources` to analyze file introductions from in-memory revisions.
   Each occurrence has its own document ID, even under repeated aliases.
+- Import analysis now collects declaration locations once and produces
+  diagnostics after resolving the targets. Path expressions keep the bindings
+  visible at the directive, including when a later declaration reuses a name.
 - `ConfigSources.map_target()` lets the host select a dynamic target for
   each occurrence. Editing the document or a parent and updating its
   revision leaves the old selection inactive.
 - Follow definitions and references inside complete `using` and `import`
   paths, including optional paths. Each path sees the definitions in
   scope at that directive, even if a later line overrides them.
+
+### Expression evaluation and formatting
+
+- The analyzer now reports `AsyncIterator[T]` for an LCL generator expression.
+  It flags asynchronous inputs to synchronous consumers such as `sum`. Use
+  `iter.collect` or a comprehension to collect those values first.
+- The built-in `filter` predicate and the `key` argument to `sorted`, `min`
+  and `max` now raise `LCL132197` for asynchronous callbacks. Use a
+  comprehension such as `[x for x in values if x > 0]` for an LCL predicate.
+  You can still collect the results of `map` with `iter.collect`.
+- Parsing and printing now use the same precedence and associativity rules.
+  Editor queries distinguish a complete expression from a single usable
+  fragment recovered after a syntax error.
+- `to_source()` preserves tuple keys in subscriptions, separates numeric
+  literals from attribute names and keeps braces inside formatted fields.
+  It also preserves grouping in defaults, comprehensions and nested control
+  expressions. Overflowing floats print as numeric literals.
+
+### Getting started and troubleshooting
+
+- Run the README order example to see when shipping is computed. The
+  dependency tutorial follows the same order through a price change and
+  shows which values to recalculate.
+- The tutorial introduction now offers paths by task alongside the ordered
+  chapter list. The exception guide directs you to recovery steps for
+  parsing, loading, evaluation and cleanup failures.
+
+### Dependency snapshots
+
+- An unevaluated definition now sees qualified names added by a local or
+  inherited `mixin`. Cached results keep the static dependencies they had
+  at evaluation time until the next successful or failed recalculation.
+- Constructing a Frame or dependency graph no longer scans every binding
+  for each definition.
+
+### Configuration expansion
+
+- Set `ConfigLoadLimits(max_placements=...)` to count repeated introductions
+  of a cached document. Each load or analysis counts its own root and children.
+  The default leaves the number of placements unrestricted.
+- Static analysis now shares immutable editor tokens for repeated imports.
+  Each occurrence keeps its own declarations, diagnostics and symbols.
+- Tutorial 19 uses reviewed text for execution. An additional example
+  rejects a new dynamic path until the host has reviewed it.
 
 ### Expression editing
 
@@ -51,7 +164,38 @@
   call, keyword or replacement range. Strict parsing remains available for
   execution.
 
+### Expression evaluation
+
+- LCL `except` handlers let iterator termination and mixed control groups
+  propagate while `finally` still runs. A child task can call the same LCL
+  function as its parent without triggering a recursion error. Re-entry
+  within one task still raises `LCL137921`.
+
+### Concurrent evaluation and calendar loading
+
+- Concurrent Frame requests and calendar loads now report circular waits.
+  Independent callers can still share one unfinished computation. A reader
+  can keep using the previous snapshot during a refresh.
+- Refreshes and failed calendar loads can retry under both Python's default
+  and eager task factories.
+- Retiring or replacing a calendar prevents an older load from writing back
+  into the cache. Existing waiters can still receive the old request's result.
+- Calendar callbacks that raise `StopAsyncIteration` now preserve iterator
+  termination. Ordinary callback failures still carry the calendar ID and
+  the original cause.
+
+### Import and documentation checks
+
+- Asking for the CLI version no longer imports the command execution
+  machinery. Normal commands load it when they run.
+- Development checks now distinguish constructor parameters from computed
+  attributes and report empty, duplicate or obsolete documentation fields.
+
 ### Related locations and editor diagnostics
+
+- Failure reports now use the recorded evaluation name for their heading
+  and for matching repeated values. A colon in a name no longer causes
+  the renderer to mistake part of the name for a display label.
 
 - The editor guide demonstrates UTF-16 range conversion, stale edit
   detection and updated diagnostics after applying a completion.
@@ -64,9 +208,32 @@
   `LCL114493` or `LCL114471` with a source range. The scanner previously read
   past the input and reported `LCL111890`.
 
+### Frame cache and binding selection
+
+- Reading a failed definition repeatedly keeps the original failure and
+  traceback without retaining an ever-growing chain of earlier callers.
+  Each binding keeps its own failure site, even when nested definitions
+  share an exception.
+- If an initial read cancels itself, a waiting refresh now lets a concurrent
+  retry finish before recalculating the definition.
+- Lookup, inspection, dependency queries and recalculation now use the same
+  binding selection. A definition query walks the hierarchy once.
+
+### Frame resource ownership
+
+- A child Frame can cache a parent resource without closing it. Refreshing
+  a binding preserves the order in which the Frame acquired its resources.
+  Each owned object closes once, in reverse acquisition order.
+- When a definition returns a host input unchanged, the host now remains
+  responsible for closing it. Supply a factory that creates a fresh object
+  if you want the Frame to manage its lifetime.
+
 ### Host type declarations
 
 - The installation guide now checks which analysis APIs are available.
+  The README, analysis reference and editor tutorial also show how to
+  distinguish source features from an installed release with the same
+  version string.
   The reference compares the inputs for dependency and type analysis.
 
 - Inspect expression types and references with `analyze_expression()` in
@@ -79,6 +246,9 @@
 - A type environment now rejects unrelated Python classes that claim the
   same type identifier with `LCL881241`. Use separate environments or
   declare the types manually with distinct names.
+- Host calls now accept subclasses of registered Python classes. The type
+  reader also resolves Python `type` aliases, including generic aliases such
+  as `type Batch[T] = list[T]`. JSON exports keep the version 1 format.
 - Infer parameter and return types for LCL arrow functions from declared
   signatures, defaults and calls, including calls before a definition.
   Recursive types that exceed the inference budget produce warning `LCL154591`.
@@ -96,6 +266,37 @@
   The versioned JSON data omits masked bindings and source locations.
 - The host type and analysis guides show how to publish an enum value,
   select a method overload and combine task dependencies with `&`.
+
+### Resource cleanup
+
+- CLI, logger and nested workflow cleanup now retain a cleanup task's
+  original cancellation and report failures once when a caller cancels
+  repeatedly. Bound commands close their stack before writing the result.
+- A workflow records completion once per context. A context that returns
+  `None` on entry still runs its normal exit and output mapping.
+
+- A workflow now reports a root error if a resource created for a default
+  value fails to close. The exception record retains any earlier task failure.
+- `evaluate_config()` preserves both evaluation and cleanup failures. A
+  cancellation still reaches the caller even when closing the Frame fails.
+- A `with` expression checks for a usable exit method before entering a
+  context. If testing the exit result fails, the error group includes the
+  body failure and the failed truth test.
+
+### Installation and release verification
+
+- CI checks the wheel and source archive against the checkout and tests
+  both installations in fresh environments. It also checks that downstream
+  type checkers can read the installed annotations.
+- Retrying a GitHub Release now checks the tag, notes and asset digests
+  before filling in missing files. A conflicting file stops the retry.
+
+### Documentation links and copying code
+
+- README links now work outside the repository. Site and Wiki builds share
+  source path checks and preserve the destinations specific to each format.
+- The site announces whether copying succeeded. If clipboard access fails,
+  the code stays selected for manual copying, including its final newline.
 
 ### Features
 
@@ -121,6 +322,14 @@
   next one.
 - The calendar tutorials compare weekend shifts in Python and LCL and explain
   how a one-step shift differs from a chain of mappings.
+
+### Development checks
+
+- The local gate checks staged and unstaged changes for whitespace errors.
+  CI also checks the committed changes in each push or pull request.
+- Pull requests now run Windows examples, CLI and logging tests alongside
+  the full Linux checks. The calendar and settlement tutorials specify UTF-8
+  for both ends of each subprocess pipe.
 
 ## 1.1.4 - 2026-12-17
 

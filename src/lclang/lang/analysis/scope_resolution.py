@@ -1,13 +1,13 @@
 """Bind expression uses to lexical declarations.
 
-Defines ``ScopeResolver`` and ``index_expression``.
+Defines ``ScopeResolver``.
 """
 
 from collections.abc import Mapping
 
 from lclang.error.diagnostic_records import detach_diagnostic_span
 from lclang.lang.analysis.symbol_table import SymbolTable, is_environment
-from lclang.lang.analysis.symbols import Reference, Symbol, SymbolIndex
+from lclang.lang.analysis.symbols import Reference, Symbol
 from lclang.lang.ast import (
     LclAstNode,
     LclAttribute,
@@ -24,8 +24,6 @@ from lclang.lang.ast import (
     LclWith,
 )
 from lclang.lang.common.source_location import SourceSpan
-from lclang.lang.engine.lexer.source_tokens import SourceTokens
-from lclang.lang.types import TypeSnapshot
 
 
 class ScopeResolver(SymbolTable):
@@ -49,8 +47,8 @@ class ScopeResolver(SymbolTable):
         :returns: A fresh identity for the nested scope.
         """
         symbol = self.add_symbol(name, kind, span)
-        self.node_symbols[id(node)] = symbol
-        self.visibility[symbol.symbol_id] = tuple(detach_diagnostic_span(s) for s in ranges)
+        self.tables.node_symbols[id(node)] = symbol
+        self.tables.visibility[symbol.symbol_id] = tuple(detach_diagnostic_span(s) for s in ranges)
         return symbol
 
     def record_reference(
@@ -64,7 +62,7 @@ class ScopeResolver(SymbolTable):
         :param kind: Lookup category, independent of its success.
         :param symbol: Declaration visible here, if one exists.
         """
-        self.node_references[id(node)] = Reference(
+        self.tables.node_references[id(node)] = Reference(
             self.document.document_id,
             detach_diagnostic_span(span),
             name,
@@ -72,7 +70,7 @@ class ScopeResolver(SymbolTable):
             None if symbol is None else symbol.symbol_id,
         )
         if symbol is not None:
-            self.node_symbols[id(node)] = symbol
+            self.tables.node_symbols[id(node)] = symbol
 
     def visit_access(
         self, node: LclAttribute | LclSafeAttribute | LclSubscript, scope: Mapping[str, Symbol]
@@ -83,7 +81,7 @@ class ScopeResolver(SymbolTable):
         :param scope: Lexically enclosing bindings.
         """
         self.visit(node.value, scope)
-        receiver = self.node_symbols.get(id(node.value))
+        receiver = self.tables.node_symbols.get(id(node.value))
         if isinstance(node, LclSubscript):
             self.visit(node.index, scope)
             if (
@@ -181,32 +179,3 @@ class ScopeResolver(SymbolTable):
         else:
             for child in node.children():
                 self.visit(child, scope)
-
-
-def index_expression(
-    node: LclAstNode,
-    *,
-    source: SourceTokens,
-    document_id: int = 0,
-    environment: TypeSnapshot | None = None,
-    standard_types: TypeSnapshot | None = None,
-    parent_id: int | None = None,
-    introduction_span: SourceSpan | None = None,
-) -> SymbolIndex:
-    """Index one parsed expression against explicit catalogs.
-
-    :param node: Root of the expression parsed from the source.
-    :param source: Tokens for the complete physical input and revision.
-    :param document_id: Local instance number assigned by the caller.
-    :param environment: Host declarations without their values.
-    :param standard_types: Optional catalog of standard declarations.
-    :param parent_id: Document that introduced this source, if any.
-    :param introduction_span: Introducing directive in the parent.
-    :returns: A read-only lexical index, including unresolved uses.
-    """
-    resolver = ScopeResolver(
-        source, document_id, environment, standard_types, parent_id, introduction_span
-    )
-    resolver.select_bindings({})
-    resolver.visit(node, {})
-    return resolver.freeze((node,))

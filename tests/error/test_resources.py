@@ -130,7 +130,9 @@ def test_control_cleanup_takes_priority_and_loading_retains_native_spans() -> No
 
 
 @pytest.mark.asyncio
-async def test_settled_cleanup_classifies_setup_and_waits_through_cancellation() -> None:
+async def test_settled_cleanup_classifies_setup_and_waits_through_cancellation(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """Invalid awaitables fail safely and repeated cancellation cannot abandon cleanup."""
     invalid = await settle_cleanup(cast(Awaitable[None], None))
     assert isinstance(invalid, LclError) and isinstance(invalid.__cause__, TypeError)
@@ -156,6 +158,48 @@ async def test_settled_cleanup_classifies_setup_and_waits_through_cancellation()
     assert isinstance(cause, BaseExceptionGroup)
     leaves = cause.exceptions
     assert any(isinstance(item, LclError) and item.__cause__ is native for item in leaves)
+    assert retained.args == ("first",)
+    assert len(leaves) == 2 and leaves[0].args == ("second",)
+    assert leaves[1].__cause__ is native
+    assert not any(
+        "exception in shielded future" in record.getMessage() for record in caplog.records
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("nested", [False, True])
+async def test_cleanup_retains_its_own_exception_context(nested: bool) -> None:
+    """Collecting a cleanup failure must not attach the waiter's active exception."""
+    original = LookupError("cleanup context")
+    failure = OSError("close failed")
+
+    async def close() -> None:
+        if nested:
+            try:
+                raise original
+            except LookupError as cause:
+                raise failure from cause
+        raise failure
+
+    try:
+        raise ValueError("body failed")
+    except ValueError:
+        outcome = await settle_cleanup(close())
+    assert isinstance(outcome, LclError)
+    assert outcome.__cause__ is failure
+    assert failure.__context__ is (original if nested else None)
+
+
+@pytest.mark.asyncio
+async def test_cleanup_that_cancels_itself_keeps_the_original_signal() -> None:
+    """A single cancellation from cleanup must not create a second waiter cancellation."""
+    signal = asyncio.CancelledError("closing")
+
+    async def close() -> None:
+        raise signal
+
+    assert await settle_cleanup(close()) is signal
+    assert signal.__cause__ is None
 
 
 @pytest.mark.asyncio

@@ -1,5 +1,19 @@
 # Exceptions and grouped failures
 
+For a single error, use the [error code and source location](errors.md#find-the-failing-operation)
+to decide whether to fix the expression, a file or a runtime input.
+When the report contains `Failure 1` and `Failure 2`, read both before
+retrying. A command might have written its output before a resource failed
+to close.
+
+- [Read both causes and source excerpts](#expression-and-finalizer-failure)
+  in a short example that prints the complete group.
+- [Choose what to catch](#exception-types) or [handle selected failures](#select-leaves-and-retain-the-remainder).
+- Find a full report for [Frame cleanup](#cached-and-retired-resource-cleanup),
+  [a CLI command](#handler-frame-cleanup-and-result-output),
+  [a workflow task](#workflow-action-mapping-acquisition-and-task-cleanup) or
+  [cancellation](#cancellation-with-several-cleanup-failures).
+
 Catch the failure family whose contract your application can handle. Use
 `LclError` at the outer application boundary when you need one diagnostic for
 any ordinary lclang failure. Import exception types, error-code enums and
@@ -374,7 +388,9 @@ The outer group is a native ExceptionGroup, so except LclError would not catch i
 
 ## Expression and finalizer failure
 
-An LCL finalizer runs while the expression failure is pending. If both fail, the group keeps both division diagnostics.
+The first division fails, then `finally` runs and fails too. The outer code
+describes the pair. Each member has its own code, source range and original
+Python exception.
 
 <!-- lclang-doc-case: exceptions-finalizers -->
 
@@ -385,7 +401,7 @@ import asyncio
 from lclang.error import LclErrorGroup
 from lclang.lang import define_frame, define_module
 
-async def main():
+async def main() -> None:
     module = define_module("finalizer", {"result": "try: 1 / 0 finally: 2 / 0"})
     async with define_frame(module) as frame:
         try:
@@ -393,6 +409,13 @@ async def main():
         except LclErrorGroup as errors:
             assert errors.code == "LCL136963"
             assert [error.code for error in errors.exceptions] == ["LCL131421", "LCL131421"]
+            for error, expression in zip(errors.exceptions, ("1 / 0", "2 / 0"), strict=True):
+                assert isinstance(error.__cause__, ZeroDivisionError)
+                span = error.span
+                assert span is not None and span.snapshot is not None
+                base = span.snapshot.start.offset
+                source = span.snapshot.text
+                assert source[span.start.offset - base : span.end.offset - base] == expression
             print(errors)
         else:
             raise AssertionError("finalizer unexpectedly succeeded")
@@ -421,7 +444,16 @@ Error in evaluating result [LCL136963: execution and cleanup failed]
 ```
 <!-- /lclang-doc-case -->
 
-The outer LCL136963 identifies the finalizer combination. Each leaf retains LCL131421 and the retained source expression. A successful finalizer would leave the original expression failure alone.
+The carets start at columns 6 and 21. The script subtracts the snapshot's
+starting offset because the saved text can cover only part of a file.
+It checks the exact slice for each division without reopening the file.
+Both members have [`LCL131421`](errors.md#division-by-zero), so fixing the
+first divisor alone still leaves a failing finalizer. If the finalizer
+succeeds, the original expression failure propagates on its own.
+
+With a real resource, confirm whether cleanup already released it before
+trying again. [Handle only the members you can recover from](#handle-groups-without-losing-failures)
+and keep the rest of the report.
 
 ## Acquisition, body and context exits
 
@@ -1056,6 +1088,13 @@ async def main():
             assert len(failures) == (5 if phase == "all" else 2)
             assert failures[0].code == "LCL021811"
             assert all(error.code == "LCL622811" for error in failures[1:])
+            body = failures[0].__cause__
+            assert isinstance(body, ValueError)
+            for failure in failures[1:]:
+                native = failure.__cause__
+                assert isinstance(native, OSError)
+                expected = None if native.args == ("join",) else body
+                assert native.__context__ is expected
             print(phase + ":")
             print(errors)
         else:
@@ -1144,14 +1183,22 @@ Error in logging [LCL622911: execution and cleanup failed]
 │        └─ Error in handling failure [LCL622811: restore]
 │           └─ Cause
 │              └─ OSError: restore
+│                 └─ During handling
+│                    └─ ValueError: scope body (already shown)
 └─ Failure 2
    └─ Error in handling failure [LCL622811: close]
       └─ Cause
          └─ OSError: close
+            └─ During handling
+               └─ ValueError: scope body (already shown)
 Handlers restored: True
 All scopes reusable: True
 ```
 <!-- /lclang-doc-case -->
+
+Each synchronous failure refers back to the same body exception.
+The join runs in a separate task and keeps its own exception context.
+The group shows the body once and marks later references as `(already shown)`.
 
 Every phase is attempted even after an earlier ordinary failure. Nested LCL622911 groups retain the body and every LCL622811 cleanup failure in encounter order. The writer has stopped and the process scope is reusable. An existing body-only native exception retains its native type when cleanup succeeds; aggregation wraps native ordinary members so their causes remain selectable through LCL leaves.
 
@@ -1218,7 +1265,11 @@ These are isolated writer errors rather than a raised scope group. The file rece
 
 ## Workflow action, mapping, acquisition and task cleanup
 
-Four runs exercise action groups, evaluated mapping groups, a later context acquisition group and owned task Frame cleanup. Earlier contexts still exit in reverse order. The standard logging handler emits the actual workflow diagnostics; its filter removes raw tracebacks.
+Compare four runs. In the first, the action raises an exception group.
+In the next two, argument mapping or context acquisition fails before the
+action can run. The last run adds a failure after the task Frame closes.
+The logging filter hides raw tracebacks so you can follow the workflow
+diagnostics and the order in which the contexts exit.
 
 <!-- lclang-doc-case: exceptions-workflow-unwind -->
 
@@ -1360,69 +1411,18 @@ Error in running workflow task 'root' [LCL531811: action (2 sub-exceptions)]
       └─ Cause
          └─ OSError: remote (already shown)
 Workflow task error: [root.inner] ERROR
-Error in running workflow task 'root.inner' [LCL535911: execution and cleanup failed]
-├─ Context: workflow task root.inner
-├─ Failure 1
-│  └─ Error in handling failure [LCL531811: action (2 sub-exceptions)]
-│     ├─ Context: workflow task root
-│     ├─ Cause
-│     │  └─ ExceptionGroup: action (2 sub-exceptions)
-│     │     ├─ Failure 1
-│     │     │  └─ Error in handling failure [LCL022890: business]: ValueError: business
-│     │     └─ Failure 2
-│     │        └─ Error in handling failure [LCL022890: remote]: OSError: remote
-│     ├─ Operation: action
-│     ├─ Failure 1
-│     │  └─ Error in handling failure [LCL531811: business]
-│     │     └─ Cause
-│     │        └─ ValueError: business (already shown)
-│     └─ Failure 2
-│        └─ Error in handling failure [LCL531811: remote]
-│           └─ Cause
-│              └─ OSError: remote (already shown)
-└─ Failure 2
-   └─ Error in handling failure [LCL532812: context exit 1]
-      └─ Cause
-         └─ OSError: context exit 1
-            └─ During handling
-               └─ LclErrorGroup [LCL531811: action (2 sub-exceptions)] (already shown)
+Error in running workflow task 'root.inner' [LCL532812: context exit 1]
+└─ Cause
+   └─ OSError: context exit 1
+      └─ During handling
+         └─ LclErrorGroup [LCL531811: action (2 sub-exceptions)] (already shown)
 Workflow task completed: [root.inner] ERROR enter_ms=0.000 exit_ms=0.000
 Workflow task error: [root.outer] ERROR
-Error in running workflow task 'root.outer' [LCL535911: execution and cleanup failed]
-├─ Context: workflow task root.outer
-├─ Failure 1
-│  └─ Error in handling failure [LCL535911: execution and cleanup failed]
-│     ├─ Context: workflow task root.inner
-│     ├─ Failure 1
-│     │  └─ Error in handling failure [LCL531811: action (2 sub-exceptions)]
-│     │     ├─ Context: workflow task root
-│     │     ├─ Cause
-│     │     │  └─ ExceptionGroup: action (2 sub-exceptions)
-│     │     │     ├─ Failure 1
-│     │     │     │  └─ Error in handling failure [LCL022890: business]: ValueError: business
-│     │     │     └─ Failure 2
-│     │     │        └─ Error in handling failure [LCL022890: remote]: OSError: remote
-│     │     ├─ Operation: action
-│     │     ├─ Failure 1
-│     │     │  └─ Error in handling failure [LCL531811: business]
-│     │     │     └─ Cause
-│     │     │        └─ ValueError: business (already shown)
-│     │     └─ Failure 2
-│     │        └─ Error in handling failure [LCL531811: remote]
-│     │           └─ Cause
-│     │              └─ OSError: remote (already shown)
-│     └─ Failure 2
-│        └─ Error in handling failure [LCL532812: context exit 1]
-│           └─ Cause
-│              └─ OSError: context exit 1
-│                 └─ During handling
-│                    └─ LclErrorGroup [LCL531811: action (2 sub-exceptions)] (already shown)
-└─ Failure 2
-   └─ Error in handling failure [LCL532812: context exit 0]
-      └─ Cause
-         └─ OSError: context exit 0
-            └─ During handling
-               └─ LclErrorGroup [LCL535911: execution and cleanup failed] (already shown)
+Error in running workflow task 'root.outer' [LCL532812: context exit 0]
+└─ Cause
+   └─ OSError: context exit 0
+      └─ During handling
+         └─ LclErrorGroup [LCL535911: execution and cleanup failed] (already shown)
 Workflow task completed: [root.outer] ERROR enter_ms=0.000 exit_ms=0.000
 Workflow task completed: [root] ERROR action_ms=0.000
 Status: ERROR
@@ -1460,93 +1460,18 @@ Error in evaluating bad [LCL132811: mapping input (2 sub-exceptions)]
          fail()
          ^^^^^^
 Workflow task error: [root.inner] ERROR
-Error in running workflow task 'root.inner' [LCL535911: execution and cleanup failed]
-├─ Context: workflow task root.inner
-├─ Failure 1
-│  └─ Error in evaluating bad [LCL132811: mapping input (2 sub-exceptions)]
-│     ├─ Context: workflow mapping value <- bad
-│     ├─ Context: workflow task root
-│     ├─ Cause
-│     │  └─ ExceptionGroup: mapping input (2 sub-exceptions)
-│     │     ├─ Failure 1
-│     │     │  └─ Error in handling failure [LCL022890: first]: ValueError: first
-│     │     └─ Failure 2
-│     │        └─ Error in handling failure [LCL022890: second]: OSError: second
-│     ├─ Operation: mapping input
-│     ├─ bad: fail() ("<string>":1:1)
-│     │  └─ fail: *masked* ("<string>":1:1)
-│     │     └─ Source: "<string>":1:1
-│     │        fail()
-│     │        ^^^^^^
-│     ├─ Failure 1
-│     │  └─ Error in handling failure [LCL132811: first]
-│     │     ├─ Cause
-│     │     │  └─ ValueError: first (already shown)
-│     │     └─ Source: "<string>":1:1
-│     │        fail()
-│     │        ^^^^^^
-│     └─ Failure 2
-│        └─ Error in handling failure [LCL132811: second]
-│           ├─ Cause
-│           │  └─ OSError: second (already shown)
-│           └─ Source: "<string>":1:1
-│              fail()
-│              ^^^^^^
-└─ Failure 2
-   └─ Error in handling failure [LCL532812: context exit 1]
-      └─ Cause
-         └─ OSError: context exit 1
-            └─ During handling
-               └─ LclErrorGroup [LCL132811: mapping input (2 sub-exceptions)] (already shown)
+Error in running workflow task 'root.inner' [LCL532812: context exit 1]
+└─ Cause
+   └─ OSError: context exit 1
+      └─ During handling
+         └─ LclErrorGroup [LCL132811: mapping input (2 sub-exceptions)] (already shown)
 Workflow task completed: [root.inner] ERROR enter_ms=0.000 exit_ms=0.000
 Workflow task error: [root.outer] ERROR
-Error in running workflow task 'root.outer' [LCL535911: execution and cleanup failed]
-├─ Context: workflow task root.outer
-├─ Failure 1
-│  └─ Error in handling failure [LCL535911: execution and cleanup failed]
-│     ├─ Context: workflow task root.inner
-│     ├─ Failure 1
-│     │  └─ Error in evaluating bad [LCL132811: mapping input (2 sub-exceptions)]
-│     │     ├─ Context: workflow mapping value <- bad
-│     │     ├─ Context: workflow task root
-│     │     ├─ Cause
-│     │     │  └─ ExceptionGroup: mapping input (2 sub-exceptions)
-│     │     │     ├─ Failure 1
-│     │     │     │  └─ Error in handling failure [LCL022890: first]: ValueError: first
-│     │     │     └─ Failure 2
-│     │     │        └─ Error in handling failure [LCL022890: second]: OSError: second
-│     │     ├─ Operation: mapping input
-│     │     ├─ bad: fail() ("<string>":1:1)
-│     │     │  └─ fail: *masked* ("<string>":1:1)
-│     │     │     └─ Source: "<string>":1:1
-│     │     │        fail()
-│     │     │        ^^^^^^
-│     │     ├─ Failure 1
-│     │     │  └─ Error in handling failure [LCL132811: first]
-│     │     │     ├─ Cause
-│     │     │     │  └─ ValueError: first (already shown)
-│     │     │     └─ Source: "<string>":1:1
-│     │     │        fail()
-│     │     │        ^^^^^^
-│     │     └─ Failure 2
-│     │        └─ Error in handling failure [LCL132811: second]
-│     │           ├─ Cause
-│     │           │  └─ OSError: second (already shown)
-│     │           └─ Source: "<string>":1:1
-│     │              fail()
-│     │              ^^^^^^
-│     └─ Failure 2
-│        └─ Error in handling failure [LCL532812: context exit 1]
-│           └─ Cause
-│              └─ OSError: context exit 1
-│                 └─ During handling
-│                    └─ LclErrorGroup [LCL132811: mapping input (2 sub-exceptions)] (already shown)
-└─ Failure 2
-   └─ Error in handling failure [LCL532812: context exit 0]
-      └─ Cause
-         └─ OSError: context exit 0
-            └─ During handling
-               └─ LclErrorGroup [LCL535911: execution and cleanup failed] (already shown)
+Error in running workflow task 'root.outer' [LCL532812: context exit 0]
+└─ Cause
+   └─ OSError: context exit 0
+      └─ During handling
+         └─ LclErrorGroup [LCL535911: execution and cleanup failed] (already shown)
 Workflow task completed: [root.outer] ERROR enter_ms=0.000 exit_ms=0.000
 Workflow task completed: [root] ERROR
 Status: ERROR
@@ -1573,32 +1498,11 @@ Error in running workflow task 'root.inner' [LCL532811: context acquisition (2 s
          └─ ValueError: validate (already shown)
 Workflow task completed: [root.inner] ERROR enter_ms=0.000
 Workflow task error: [root.outer] ERROR
-Error in running workflow task 'root.outer' [LCL535911: execution and cleanup failed]
-├─ Context: workflow task root.outer
-├─ Failure 1
-│  └─ Error in handling failure [LCL532811: context acquisition (2 sub-exceptions)]
-│     ├─ Context: workflow task root.inner
-│     ├─ Cause
-│     │  └─ ExceptionGroup: context acquisition (2 sub-exceptions)
-│     │     ├─ Failure 1
-│     │     │  └─ Error in handling failure [LCL022890: open]: OSError: open
-│     │     └─ Failure 2
-│     │        └─ Error in handling failure [LCL022890: validate]: ValueError: validate
-│     ├─ Operation: context acquisition
-│     ├─ Failure 1
-│     │  └─ Error in handling failure [LCL532811: open]
-│     │     └─ Cause
-│     │        └─ OSError: open (already shown)
-│     └─ Failure 2
-│        └─ Error in handling failure [LCL532811: validate]
-│           └─ Cause
-│              └─ ValueError: validate (already shown)
-└─ Failure 2
-   └─ Error in handling failure [LCL532812: context exit 0]
-      └─ Cause
-         └─ OSError: context exit 0
-            └─ During handling
-               └─ LclErrorGroup [LCL532811: context acquisition (2 sub-exceptions)] (already shown)
+Error in running workflow task 'root.outer' [LCL532812: context exit 0]
+└─ Cause
+   └─ OSError: context exit 0
+      └─ During handling
+         └─ LclErrorGroup [LCL532811: context acquisition (2 sub-exceptions)] (already shown)
 Workflow task completed: [root.outer] ERROR enter_ms=0.000 exit_ms=0.000
 Workflow task completed: [root] ERROR
 Status: ERROR
@@ -1624,113 +1528,23 @@ Error in running workflow task 'root' [LCL531811: action (2 sub-exceptions)]
       └─ Cause
          └─ OSError: remote (already shown)
 Workflow task error: [root.inner] ERROR
-Error in running workflow task 'root.inner' [LCL535911: execution and cleanup failed]
-├─ Context: workflow task root.inner
-├─ Failure 1
-│  └─ Error in handling failure [LCL531811: action (2 sub-exceptions)]
-│     ├─ Context: workflow task root
-│     ├─ Cause
-│     │  └─ ExceptionGroup: action (2 sub-exceptions)
-│     │     ├─ Failure 1
-│     │     │  └─ Error in handling failure [LCL022890: business]: ValueError: business
-│     │     └─ Failure 2
-│     │        └─ Error in handling failure [LCL022890: remote]: OSError: remote
-│     ├─ Operation: action
-│     ├─ Failure 1
-│     │  └─ Error in handling failure [LCL531811: business]
-│     │     └─ Cause
-│     │        └─ ValueError: business (already shown)
-│     └─ Failure 2
-│        └─ Error in handling failure [LCL531811: remote]
-│           └─ Cause
-│              └─ OSError: remote (already shown)
-└─ Failure 2
-   └─ Error in handling failure [LCL532812: context exit 1]
-      └─ Cause
-         └─ OSError: context exit 1
-            └─ During handling
-               └─ LclErrorGroup [LCL531811: action (2 sub-exceptions)] (already shown)
+Error in running workflow task 'root.inner' [LCL532812: context exit 1]
+└─ Cause
+   └─ OSError: context exit 1
+      └─ During handling
+         └─ LclErrorGroup [LCL531811: action (2 sub-exceptions)] (already shown)
 Workflow task completed: [root.inner] ERROR enter_ms=0.000 exit_ms=0.000
 Workflow task error: [root.outer] ERROR
-Error in running workflow task 'root.outer' [LCL535911: execution and cleanup failed]
-├─ Context: workflow task root.outer
-├─ Failure 1
-│  └─ Error in handling failure [LCL535911: execution and cleanup failed]
-│     ├─ Context: workflow task root.inner
-│     ├─ Failure 1
-│     │  └─ Error in handling failure [LCL531811: action (2 sub-exceptions)]
-│     │     ├─ Context: workflow task root
-│     │     ├─ Cause
-│     │     │  └─ ExceptionGroup: action (2 sub-exceptions)
-│     │     │     ├─ Failure 1
-│     │     │     │  └─ Error in handling failure [LCL022890: business]: ValueError: business
-│     │     │     └─ Failure 2
-│     │     │        └─ Error in handling failure [LCL022890: remote]: OSError: remote
-│     │     ├─ Operation: action
-│     │     ├─ Failure 1
-│     │     │  └─ Error in handling failure [LCL531811: business]
-│     │     │     └─ Cause
-│     │     │        └─ ValueError: business (already shown)
-│     │     └─ Failure 2
-│     │        └─ Error in handling failure [LCL531811: remote]
-│     │           └─ Cause
-│     │              └─ OSError: remote (already shown)
-│     └─ Failure 2
-│        └─ Error in handling failure [LCL532812: context exit 1]
-│           └─ Cause
-│              └─ OSError: context exit 1
-│                 └─ During handling
-│                    └─ LclErrorGroup [LCL531811: action (2 sub-exceptions)] (already shown)
-└─ Failure 2
-   └─ Error in handling failure [LCL532812: context exit 0]
-      └─ Cause
-         └─ OSError: context exit 0
-            └─ During handling
-               └─ LclErrorGroup [LCL535911: execution and cleanup failed] (already shown)
+Error in running workflow task 'root.outer' [LCL532812: context exit 0]
+└─ Cause
+   └─ OSError: context exit 0
+      └─ During handling
+         └─ LclErrorGroup [LCL535911: execution and cleanup failed] (already shown)
 Workflow task completed: [root.outer] ERROR enter_ms=0.000 exit_ms=0.000
 Workflow task error: [root] ERROR
-Error in running workflow task 'root' [LCL535911: execution and cleanup failed]
-├─ Context: workflow task root
-├─ Failure 1
-│  └─ Error in handling failure [LCL535911: execution and cleanup failed]
-│     ├─ Context: workflow task root.outer
-│     ├─ Failure 1
-│     │  └─ Error in handling failure [LCL535911: execution and cleanup failed]
-│     │     ├─ Context: workflow task root.inner
-│     │     ├─ Failure 1
-│     │     │  └─ Error in handling failure [LCL531811: action (2 sub-exceptions)]
-│     │     │     ├─ Context: workflow task root
-│     │     │     ├─ Cause
-│     │     │     │  └─ ExceptionGroup: action (2 sub-exceptions)
-│     │     │     │     ├─ Failure 1
-│     │     │     │     │  └─ Error in handling failure [LCL022890: business]: ValueError: business
-│     │     │     │     └─ Failure 2
-│     │     │     │        └─ Error in handling failure [LCL022890: remote]: OSError: remote
-│     │     │     ├─ Operation: action
-│     │     │     ├─ Failure 1
-│     │     │     │  └─ Error in handling failure [LCL531811: business]
-│     │     │     │     └─ Cause
-│     │     │     │        └─ ValueError: business (already shown)
-│     │     │     └─ Failure 2
-│     │     │        └─ Error in handling failure [LCL531811: remote]
-│     │     │           └─ Cause
-│     │     │              └─ OSError: remote (already shown)
-│     │     └─ Failure 2
-│     │        └─ Error in handling failure [LCL532812: context exit 1]
-│     │           └─ Cause
-│     │              └─ OSError: context exit 1
-│     │                 └─ During handling
-│     │                    └─ LclErrorGroup [LCL531811: action (2 sub-exceptions)] (already shown)
-│     └─ Failure 2
-│        └─ Error in handling failure [LCL532812: context exit 0]
-│           └─ Cause
-│              └─ OSError: context exit 0
-│                 └─ During handling
-│                    └─ LclErrorGroup [LCL535911: execution and cleanup failed] (already shown)
-└─ Failure 2
-   └─ Error in handling failure [LCL532813: task Frame close]
-      └─ Cause
-         └─ OSError: task Frame close
+Error in running workflow task 'root' [LCL532813: task Frame close]
+└─ Cause
+   └─ OSError: task Frame close
 Workflow task completed: [root] ERROR action_ms=0.000
 Status: ERROR
 Unwind: enter 0, enter 1, action, exit 1, exit 0
@@ -1738,7 +1552,20 @@ Task Frames closed: True
 ```
 <!-- /lclang-doc-case -->
 
-Normal execute returns an ERROR result for these ordinary failures. Inspect execution_status and the WorkflowException record from the borrowed Frame; except LclError around execute alone will not observe these recorded failures. The mapping leaves retain their language code, while native action and context failures receive workflow codes. Every owned task Frame closes; the caller retains ownership of the shared Frame. The frame case injects its failure after the real close. Treat each run as failed and reconcile completed side effects before creating a fresh run.
+`execute()` returns a result with `execution_status.status` set to `ERROR`
+in all four runs. Read the `WorkflowException` stored in the borrowed Frame
+under `__exception__` to inspect the full group. An `except LclError` block
+around `execute()` alone would miss these recorded failures.
+
+Each log entry expands the new failure. The words `already shown` refer
+back to errors reported earlier in the same run. In the `mapping` run,
+both input errors keep their language code, `LCL132811`. The next two
+reports identify the inner and outer exit failures, in that order. In
+the `acquire` run, only the outer context entered, so only that context
+exits. In the `frame` run, `LCL532813` identifies the final close failure.
+
+Every task Frame closes. The caller still owns the shared Frame. Before
+retrying a failed run, check which side effects have already taken place.
 
 ## Dynamic workflow body and call Frame cleanup
 
@@ -1879,7 +1706,9 @@ The scoped call raises LCL535911 with LCL541812 for result processing and LCL541
 
 ## Failure handling and release both fail
 
-A FailureCoveringContextTask acquires a resource, receives a business group, fails while handling it and fails again while releasing. The final group retains each business leaf once.
+The action raises two business errors. A `FailureCoveringContextTask`
+tries to handle them, but its handler fails. The workflow still calls
+`release()`, which also fails.
 
 <!-- lclang-doc-case: exceptions-workflow-covering -->
 
@@ -1989,25 +1818,7 @@ Error in running workflow task 'root.recover' [LCL535911: execution and cleanup 
 ├─ Context: workflow task root.recover
 ├─ Failure 1
 │  └─ Error in handling failure [LCL535911: execution and cleanup failed]
-│     ├─ Failure 1
-│     │  └─ Error in handling failure [LCL531811: business (2 sub-exceptions)]
-│     │     ├─ Context: workflow task root
-│     │     ├─ Cause
-│     │     │  └─ ExceptionGroup: business (2 sub-exceptions)
-│     │     │     ├─ Failure 1
-│     │     │     │  └─ Error in handling failure [LCL022890: first]: ValueError: first
-│     │     │     └─ Failure 2
-│     │     │        └─ Error in handling failure [LCL022890: second]: OSError: second
-│     │     ├─ Operation: business
-│     │     ├─ Failure 1
-│     │     │  └─ Error in handling failure [LCL531811: first]
-│     │     │     └─ Cause
-│     │     │        └─ ValueError: first (already shown)
-│     │     └─ Failure 2
-│     │        └─ Error in handling failure [LCL531811: second]
-│     │           └─ Cause
-│     │              └─ OSError: second (already shown)
-│     └─ Failure 2
+│     └─ Failure 1
 │        └─ Error in handling failure [LCL533811: recovery handler]
 │           └─ Cause
 │              └─ OSError: recovery handler
@@ -2023,7 +1834,15 @@ Status: ERROR
 ```
 <!-- /lclang-doc-case -->
 
-Return from handle_exception only when every selected failure has been dealt with. Re-raise an unhandled remainder, as in the except* example above. A successful handler and release mark FAILURE_COVERED and allow later sibling tasks to run. Here the handler and release fail, so the result is ERROR, and codes LCL533811 and LCL532812 identify the two later operations. Release runs even when handling or a control signal fails.
+The `root` report shows both business errors. The `root.recover` report
+shows the handler failure (`LCL533811`) and the release failure
+(`LCL532812`). The workflow finishes with `ERROR`. Its `__exception__`
+record retains all four errors in order, each exactly once.
+
+Return from `handle_exception()` only after handling every selected failure.
+Re-raise any unhandled remainder as in the `except*` example above. When
+handling and release both succeed, the context records `FAILURE_COVERED`
+and later sibling tasks can run. A control signal also triggers release.
 
 ## Mixed native control groups at the process boundary
 

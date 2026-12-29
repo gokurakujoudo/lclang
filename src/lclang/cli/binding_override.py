@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from typing import cast
 
+from lclang.cli import builtin_command
 from lclang.cli.cli_models import CliParams
+from lclang.cli.command_definition import CommandHandler
 from lclang.cli.option_parser import lazy_override_expression
 from lclang.error import CliErrorCode, LclCliError, LclCliUsageError, LclSyntaxError
 from lclang.error.operation_guard import guard_failure
@@ -80,21 +82,30 @@ def partition_overrides(
 
 @guard_failure(LclCliError, CliErrorCode.E33_CLI_OVERRIDE_NATIVE_FAILURE)
 def require_forced_result(
+    handler: CommandHandler,
     params: CliParams,
     definitions: dict[str, LclAstNode],
-    inherited: Frame,
+    runtime: Frame,
 ) -> None:
-    """Validate a marked RESULT that permissive parsing left literal.
+    """Validate a literal RESULT when a built-in expression handler receives bare FORCE.
 
+    :param handler: Selected handler, preserved when a command is renamed or nested.
     :param params: Parsed invocation parameters.
     :param definitions: Already parsed override definitions.
-    :param inherited: Loaded Frame supplying sticky masking policy.
-    :returns: ``None`` after accepting unwrapped or valid marked RESULT text.
+    :param runtime: Handler Frame with all inherited and declared masks applied.
+    :returns: ``None`` if the check passes or does not apply.
     :raises LclCliUsageError: If an exact RESULT marker contains invalid LCL.
     """
+    if params.overrides.get("FORCE") is not True:
+        return
+    if (
+        handler is not builtin_command.parse_lcl_command.handler
+        and handler is not builtin_command.eval_lcl_command.handler
+    ):
+        return
     value = params.overrides.get("RESULT")
     if not isinstance(value, str) or "RESULT" in definitions:
         return
-    masked = "RESULT" in params.masked_names or inherited.is_masked("RESULT")
+    masked = runtime.is_masked("RESULT")
     with internal_masked_scope(masked):
         forced_override_expression(value, masked=masked)

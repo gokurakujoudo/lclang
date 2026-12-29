@@ -8,24 +8,23 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
-from lclang.config.config_document import ConfigDefinition, ConfigImport, ConfigUsing
+from lclang.config.config_document import ConfigDefinition
+from lclang.config.config_expansion import ConfigExpansion
 from lclang.config.config_source import (
     LoadedConfigSource,
     ResolvedConfigSource,
     canonical_config_path,
-    resolve_using_path,
 )
 from lclang.config.document_parser import parse_document
-from lclang.config.import_qualification import qualify_import
 from lclang.config.loaded_config import Config
 from lclang.config.loading_limit import ConfigLoadLimits
 from lclang.config.source_resolver import ConfigSourceResolver
-from lclang.config.target_evaluation import evaluate_using_target, snapshot_using_overrides
+from lclang.config.target_evaluation import snapshot_using_overrides
 from lclang.error import ConfigurationErrorCode, LclConfigError, LclError
 from lclang.error.configuration_exception import (
-    LclConfigCycleError,
     LclConfigLifecycleError,
     LclConfigLimitError,
     LclConfigUsingError,
@@ -35,7 +34,6 @@ from lclang.error.exception_base import LclValidationError
 from lclang.error.loading_context import derive_loading_error
 from lclang.error.native_wrap import wrap_failure
 from lclang.error.operation_guard import guard_async_failure, guard_constructor, guard_failure
-from lclang.error.verbose_loading import scope_loading_route
 from lclang.lang.common.identifiers import SourceName
 from lclang.lang.common.source_location import SourceOrigin
 
@@ -122,13 +120,26 @@ class ConfigLoader:
                 code=ConfigurationErrorCode.E23_CONFIG_LOADER_CANNOT_CROSS_EVENT_LOOPS,
             )
 
+    def discard_failed_source(self, path: Path, task: asyncio.Future[LoadedConfigSource]) -> None:
+        """Observe an owner's outcome and release only its own failed cache entry.
+
+        :param path: Canonical path reserved by this owner.
+        :param task: Owner checked by its completion callback or an earlier retry.
+        """
+        if (
+            task.done()
+            and (task.cancelled() or task.exception() is not None)
+            and self.tasks.get(path) is task
+        ):
+            del self.tasks[path]
+
     @guard_async_failure(LclConfigError, ConfigurationErrorCode.E23_CONFIG_LOADING_NATIVE_FAILURE)
     async def source_for(
         self,
         path: Path,
         importer: ResolvedConfigSource | None,
     ) -> LoadedConfigSource:
-        """Return one shielded single-flight resolved and parsed source.
+        """Share a source read and parse without forwarding caller cancellation.
 
         :param path: Canonical requested source path.
         :param importer: Source containing the using declaration, if any.
@@ -137,27 +148,27 @@ class ConfigLoader:
         :raises LclConfigUsingError: If the resolver fails.
 
         .. note::
-           Shielding isolates a waiter cancellation from the shared owner task.
+           A request can run before the event loop dispatches a completed owner's callback.
+           Check that path on reuse and reclaim other failed slots only at capacity.
         """
+        if path in self.tasks:
+            self.discard_failed_source(path, self.tasks[path])
         task = self.tasks.get(path)
         if task is None:
+            if len(self.tasks) >= self.limits.max_sources:
+                for key, owner in tuple(self.tasks.items()):
+                    self.discard_failed_source(key, owner)
             if len(self.tasks) >= self.limits.max_sources:
                 raise LclConfigLimitError(
                     "config source limit exceeded",
                     code=ConfigurationErrorCode.E23_CONFIG_SOURCE_LIMIT_EXCEEDED,
                 )
-            task = asyncio.create_task(self.resolve_and_parse(path, importer))
+            task = asyncio.create_task(self.resolve_and_parse(path, importer), eager_start=False)
             self.tasks[path] = task
-        try:
-            return await asyncio.shield(task)
-        except asyncio.CancelledError:
-            if task.cancelled() and self.tasks.get(path) is task:
-                self.tasks.pop(path, None)
-            raise
-        except Exception:
-            if self.tasks.get(path) is task:
-                self.tasks.pop(path, None)
-            raise
+            task.add_done_callback(partial(self.discard_failed_source, path))
+        if not task.done():
+            await asyncio.wait((task,))
+        return task.result()
 
     @guard_async_failure(LclConfigError, ConfigurationErrorCode.E23_CONFIG_LOADING_NATIVE_FAILURE)
     async def resolve_and_parse(
@@ -241,7 +252,7 @@ class ConfigLoader:
         :returns: ``None`` after appending chronological definitions.
         :raises LclConfigCycleError: If the identity is already active.
         :raises LclValidationError: If a loading declaration has an invalid type.
-        :raises LclConfigLimitError: If depth exceeds policy.
+        :raises LclConfigLimitError: If depth or the number of placements exceeds policy.
         :raises LclConfigError: If a required source is missing or any source is invalid.
 
         .. note::
@@ -249,63 +260,5 @@ class ConfigLoader:
         """
         if namespaces is None:
             namespaces = set()
-        if depth > self.limits.max_depth:
-            raise LclConfigLimitError(
-                "config using depth limit exceeded",
-                code=ConfigurationErrorCode.E23_CONFIG_USING_DEPTH_LIMIT_EXCEEDED,
-            )
-        identity = loaded.source.identity
-        if identity in stack:
-            start = stack.index(identity)
-            cycle = (*stack[start:], identity)
-            raise LclConfigCycleError(
-                "config using cycle: " + " -> ".join(cycle),
-                code=ConfigurationErrorCode.E23_CONFIG_USING_CYCLE_JOIN_CYCLE,
-            )
-        active = (*stack, identity)
-        for declaration in loaded.document.declarations:
-            if isinstance(declaration, ConfigDefinition):
-                output.append(declaration)
-                continue
-            if not isinstance(declaration, (ConfigUsing, ConfigImport)):
-                raise LclValidationError(
-                    "unsupported config loading declaration",
-                    code=ConfigurationErrorCode.E23_DECLARATION_TYPE,
-                )
-            target_text: str | None = None
-            with scope_loading_route(ConfigLoadFrame(loaded.document.origin, declaration.span)):
-                try:
-                    target_text = await evaluate_using_target(
-                        declaration, output, overrides, namespace_names=frozenset(namespaces)
-                    )
-                    target = resolve_using_path(target_text, loaded.source)
-                    try:
-                        child = await self.source_for(target, loaded.source)
-                    except LclConfigUsingError as error:
-                        if declaration.optional and isinstance(error.__cause__, FileNotFoundError):
-                            continue
-                        raise
-                    if isinstance(declaration, ConfigImport):
-                        isolated: list[ConfigDefinition] = []
-                        child_namespaces: set[str] = set()
-                        await self.expand(
-                            child, active, depth + 1, isolated, overrides, child_namespaces
-                        )
-                        Config(
-                            child.document.version,
-                            child.document.origin,
-                            tuple(isolated),
-                            namespace_names=frozenset(child_namespaces),
-                        )
-                        qualified, reservations = qualify_import(
-                            isolated, child_namespaces, declaration.alias
-                        )
-                        output.extend(qualified)
-                        namespaces.update(reservations)
-                    else:
-                        await self.expand(child, active, depth + 1, output, overrides, namespaces)
-                except Exception as error:
-                    raise derive_loading_error(
-                        error,
-                        ConfigLoadFrame(loaded.document.origin, declaration.span, target_text),
-                    ) from error.__cause__
+        expansion = ConfigExpansion(self.source_for, self.limits, overrides)
+        await expansion.expand_document(loaded, stack, depth, output, namespaces)

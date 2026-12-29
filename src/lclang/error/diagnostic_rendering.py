@@ -1,6 +1,6 @@
 """Uniform failure trees built only from detached diagnostic evidence.
 
-Defines ``render_error``, ``render_failure``, ``build_failure_tree``.
+Defines ``render_error``, ``render_failure``, ``select_evaluation_owner``, ``build_failure_tree``.
 """
 
 from __future__ import annotations
@@ -35,6 +35,21 @@ def render_failure(error: BaseException, *, action: str) -> str:
     from lclang.utils.text_tree import render_text_tree
 
     return "\n".join(render_text_tree(build_failure_tree(error, action, set())))
+
+
+def select_evaluation_owner(error: LclError) -> str | None:
+    """Choose the first named evaluation for the report heading.
+
+    :param error: Failure with detached evaluation frames or a variable stack.
+    :returns: The owner, a label for a standalone file target, or None when
+        the failure has no evaluation path.
+    """
+    if error.evaluation_context:
+        return next(
+            (frame.name for frame in error.evaluation_context if frame.kind != "target"),
+            "using target",
+        )
+    return error.variable_stack[0] if error.variable_stack else None
 
 
 def build_failure_tree(
@@ -85,24 +100,16 @@ def build_failure_tree(
             error.freeze_native_cause(error.__cause__)
         reason = describe_failure_reason(error, masked=masked, max_length=None)
         loading = build_loading_tree(error)
-        full_evaluation = build_evaluation_tree(error, masked=masked, include_excerpt=False)
+        owner = select_evaluation_owner(error)
         if loading is not None:
             action = f'loading config file "{error.config_stack[0].origin.name}"'
             children.append(("Loading route", (loading,)))
-        elif full_evaluation is not None:
-            owner = next(
-                (frame.name for frame in error.evaluation_context if frame.kind != "target"),
-                full_evaluation[0].split(":", 1)[0],
-            )
+        elif owner is not None:
             action = "evaluating " + owner
         else:
             selected = select_error_action(error.default_code) or select_error_action(error.code)
             action = action or selected.removeprefix(" in ")
-        if (
-            full_evaluation is None
-            and error.span is not None
-            and not isinstance(error, BaseExceptionGroup)
-        ):
+        if owner is None and error.span is not None and not isinstance(error, BaseExceptionGroup):
             excerpt = [MASKED_VALUE] if masked else render_source_excerpt(error.span)
             children.append(
                 ("Source: " + render_source_location(error.span) + "\n" + "\n".join(excerpt), ())
@@ -199,16 +206,15 @@ def build_failure_tree(
             )
     if isinstance(error, LclError):
         selected_frames = shared or error.evaluation_context[skip_prefix:]
-        if selected_frames and evidence.claim_evaluation(selected_frames, masked):
+        show_frames = bool(selected_frames) and evidence.claim_evaluation(selected_frames, masked)
+        if show_frames or (not error.evaluation_context and error.variable_stack):
             evaluation = build_evaluation_tree(
                 error,
                 masked=masked,
-                frames=selected_frames,
+                frames=selected_frames if show_frames else None,
                 tail=tuple(member_trees) if shared else (),
-                include_excerpt=not bool(shared) and evidence.claim_source(error),
+                include_excerpt=show_frames and not shared and evidence.claim_source(error),
             )
-        elif not error.evaluation_context:
-            evaluation = build_evaluation_tree(error, masked=masked)
         if evaluation is not None:
             children.append(evaluation)
         elif skip_prefix and error.span is not None:

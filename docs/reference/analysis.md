@@ -1,5 +1,9 @@
 # Static analysis
 
+Static analysis requires a checkout newer than the 1.1.4 release. Both
+can report version `1.1.4`. [Check the imports and install the matching revision](../installation.md#check-for-the-analysis-apis)
+or [read the 1.1.4 documentation](https://github.com/gokurakujoudo/lclang/tree/1.1.4/docs).
+
 Use `analyze_expression()` to check an expression before you have values
 for its inputs. It reads declarations from a [host type snapshot](host-types.md)
 and the standard catalog. It never creates a Frame, runs an LCL function,
@@ -100,7 +104,9 @@ Reanalyzing edited text leaves the original result intact.
 | `diagnostics` | [Structured issues](errors.md), including syntax errors and incompatible types. |
 
 `get_type_at(position, *, document_id=0)` selects the smallest expression
-whose half-open span contains the specified code point. It returns `None`
+whose half-open span contains the specified code point. The result indexes
+these ranges separately for each document instance. If two matching ranges
+have equal length, the first in `expression_types` wins. The query returns `None`
 outside expressions and a descriptor with `kind="unknown"` when the type
 cannot be established. Invalid positions and unknown document IDs raise
 `LclValidationError`. Use the document's own index to convert UTF-16 editor
@@ -198,6 +204,21 @@ preserves `None` as a possibility, while `??` replaces only the null
 alternative. Unknown operands and opaque classes can limit inference.
 The presence of a type does not guarantee that evaluation will succeed.
 
+### Record fields
+
+If you write `point: {x=1, y=2}` and `start: point`, the editor suggests
+`x` and `y` after `start.`. Both fields have type `int`. Asking for
+`start.z` reports the missing field at `z`. A jump from `start.x` goes
+to the `x` in the original record, even when you imported that record
+from another file. Two imports of the same file have separate targets.
+
+For a choice between records, completions show the fields common to
+every alternative. If their types differ, the field has a union type.
+The editor offers a jump only when all alternatives refer to the same
+declaration. An unknown record shape supplies no field list. Masked
+declarations keep their fields private. This evidence belongs to the
+analysis result and does not change the host type catalog.
+
 ## Infer arrow functions
 
 An arrow's body can identify the types of its parameters even before the
@@ -286,6 +307,13 @@ Each overload keeps its first parameter's name, calling convention and
 optional status. If the parameter has no annotation, the analyzer expects
 an instance of the class.
 
+If you [register both Python classes](host-types.md#read-trusted-python-annotations),
+a subclass instance can stand in for a base instance. A subclass also
+satisfies a `type[Base]` parameter when you pass the class itself. An
+overload for the exact type wins over one for a base. The checker does
+not infer inheritance from matching member names or translate type
+arguments between different generic classes.
+
 The receiver also supplies the type arguments of a generic class.
 If `box` has type `Box[int]` and `Box[T].twice` takes a second value of
 type `T`, both `box.twice("text")` and `Box.twice(box, "text")` report
@@ -344,6 +372,22 @@ function must accept the call.
 An unpacked value of unknown length can leave the number of
 arguments undecided. In that case the analyzer reports only conflicts it
 can establish. A bad item in a list can have its own diagnostic range.
+
+An LCL generator expression produces an asynchronous iterator. For example,
+`(x for x in [1, 2])` has type `AsyncIterator[int]`. A comprehension,
+a starred display or `iter.collect` can consume it directly. Python's
+`sum` needs a synchronous iterable, so the analyzer flags the argument in
+`sum((x for x in [1, 2]))`. Use `sum([x for x in [1, 2]])` or, for an
+existing asynchronous source, `sum(iter.collect(rows))`.
+
+The analyzer uses the declared item type of a host `AsyncIterable[T]`,
+`AsyncIterator[T]` or `AsyncGenerator[T, Send]` for loop variables and
+member completions. An unknown input leaves the item type open.
+
+The standard `filter` predicate and the `key` argument to `sorted`, `min`
+and `max` must run synchronously. The analyzer flags a direct LCL arrow in
+these positions. Use a comprehension for an LCL predicate. A host function
+with the same name uses its own declaration.
 
 Operators on host types use their declared signatures. For instance,
 declaring a method `__and__(self, other: Self) -> Self` on a dependency

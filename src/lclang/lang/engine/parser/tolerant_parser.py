@@ -113,7 +113,6 @@ def parse_expression_fragment(
     )
     stream = (*source_tokens.tokens, eof)
     span = replace(eof.span, start=start)
-    strict: LclAstNode | None = None
     failures: list[LclError] = list(lexical)
     if lexical:
         syntax, fragments = recover_lexical_regions(stream, lexical, span)
@@ -134,7 +133,6 @@ def parse_expression_fragment(
         syntax,
         find_incomplete_nodes(syntax),
         diagnostics,
-        strict_expression=strict,
         fragments=fragments,
     )
 

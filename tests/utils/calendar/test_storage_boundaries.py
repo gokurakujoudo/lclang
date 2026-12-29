@@ -66,8 +66,14 @@ async def test_forward_and_year_batch_reject_malformed_generation() -> None:
         SimpleForwardCalendar(CalendarID("BAD"), cast(date, "bad"))
     for result in (date(2024, 1, 1), "bad", RuntimeError("boom")):
         calendar = InvalidForwardCalendar(result)
-        with pytest.raises(CalendarLogicException):
+        with pytest.raises(CalendarLogicException) as failure:
             await calendar.cache_through(date(2024, 1, 2))
+        assert failure.value.code == "LCL717891"
+        if isinstance(result, RuntimeError):
+            assert failure.value.__cause__ is result
+        else:
+            assert isinstance(failure.value.__cause__, LclValidationError)
+            assert failure.value.__cause__.code == "LCL717271"
     domain = InvalidForwardCalendar(DateOperationOutOfScopeException(date.today(), ALL_DAYS))
     await domain.cache_through(date(2024, 1, 2))
     assert domain.fully_cached

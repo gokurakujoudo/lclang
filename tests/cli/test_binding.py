@@ -2,10 +2,11 @@
 
 import asyncio
 import os
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import cast
+from typing import Self, cast
 
 import pytest
 
@@ -58,6 +59,60 @@ async def test_binding_and_cleanup_failures_are_both_retained(
 
 
 @pytest.mark.asyncio
+async def test_bound_command_finishes_reverse_cleanup_through_repeated_cancellation() -> None:
+    """Close in reverse order while logging is available, then propagate the first interruption."""
+    started, release = asyncio.Event(), asyncio.Event()
+    closed: list[str] = []
+    native = OSError("close")
+
+    @cli.command()
+    async def command(context: CliContext) -> CliResult:
+        """Return before the caller cancels its wait."""
+        return CliResult(CliResultStatus.SUCCESS, "done")
+
+    class Resource:
+        def __init__(self, name: str) -> None:
+            """Remember the order of resource creation."""
+            self.name = name
+
+        async def close(self) -> None:
+            started.set()
+            await release.wait()
+            (await use_logger()).info("closing %s", self.name)
+            closed.append(self.name)
+            if self.name == "child":
+                raise native
+
+    params = CliParams("python", ("command",), date(2026, 8, 9), False, None, {})
+    binding = await build_binding(command, params, CliConfig())
+    binding.stack.frames = (
+        *binding.stack.frames,
+        cast(Frame, Resource("parent")),
+        cast(Frame, Resource("child")),
+    )
+    async with use_logger_handler({"console": {"enabled": False}}), asyncio.timeout(5):
+        logger = await use_logger()
+        waiter = asyncio.create_task(run_bound_command(command, params, binding, logger))
+        await started.wait()
+        for reason in ("first", "second"):
+            waiter.cancel(reason)
+            await asyncio.sleep(0)
+            assert not waiter.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError) as caught:
+            await waiter
+        await binding.stack.close()
+    assert closed == ["child", "parent"] and binding.frame.closed
+    assert caught.value.args == ("first",)
+    cause = caught.value.__cause__
+    assert isinstance(cause, BaseExceptionGroup)
+    later, failure = cast(BaseExceptionGroup[BaseException], cause).exceptions
+    assert isinstance(later, asyncio.CancelledError) and later.args == ("second",)
+    assert isinstance(failure, LclCliError) and failure.code == "LCL441811"
+    assert failure.__cause__ is native
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("cleanup_fails", [False, True])
 async def test_command_control_signal_closes_every_frame(cleanup_fails: bool) -> None:
     """Command interruption retains its signal and any cleanup cause after all closes."""
@@ -103,23 +158,67 @@ async def bound_command(context: CliContext) -> CliResult:
     return CliResult(CliResultStatus.SUCCESS, str(await context.frame.get("required_value")))
 
 
-def test_default_binding_is_lazy_and_closes_idempotently() -> None:
+@pytest.mark.asyncio
+async def test_default_binding_is_lazy_and_closes_idempotently() -> None:
     """Defaults and runtime values resolve without a config file."""
     params = CliParams("python", ("bound",), date(2026, 8, 9), False, None, {})
-    binding = asyncio.run(build_binding(bound_command, params, CliConfig()))
-    assert asyncio.run(binding.frame.get("required_value")) == "default"
-    assert asyncio.run(binding.frame.get(RUNTIME_AS_OF_DATE_KEY)) == date(2026, 8, 9)
-    assert binding.frame.has("as_of_date") is False
-    assert binding.frame.has("dryrun") is False
-    asyncio.run(binding.stack.close())
-    asyncio.run(binding.stack.close())
+    binding = await build_binding(bound_command, params, CliConfig())
+    try:
+        assert await binding.frame.get("required_value") == "default"
+        assert await binding.frame.get(RUNTIME_AS_OF_DATE_KEY) == date(2026, 8, 9)
+        assert binding.frame.has("as_of_date") is False
+        assert binding.frame.has("dryrun") is False
+    finally:
+        await binding.stack.close()
+    assert binding.frame.closed
+    await binding.stack.close()
+    assert binding.frame.closed
     definitions = default_definitions(bound_command, CliConfig())
     assert "optional_value" not in definitions
     assert "logger.format" in definitions
     assert "log_format" not in definitions
 
 
-def test_marked_command_defaults_and_presets_reach_effective_frame_policy() -> None:
+@pytest.mark.asyncio
+async def test_binding_read_and_cleanup_share_one_event_loop() -> None:
+    """A suspended override resumes on its owner's loop and closes exactly once."""
+    owner = asyncio.get_running_loop()
+    events: list[tuple[str, asyncio.AbstractEventLoop]] = []
+
+    class Resource:
+        def __init__(self) -> None:
+            events.append(("create", asyncio.get_running_loop()))
+
+        async def read(self) -> Self:
+            loop = asyncio.get_running_loop()
+            events.append(("read", loop))
+            ready = asyncio.Event()
+            loop.call_soon(ready.set)
+            await ready.wait()
+            return self
+
+        async def aclose(self) -> None:
+            events.append(("close", asyncio.get_running_loop()))
+
+    resource = Resource()
+    command = replace(bound_command, preset={"read": resource.read})
+    params = CliParams(
+        "python", ("bound",), date(2026, 8, 9), False, None, {"resource": "LCL[read()]"}
+    )
+    binding = await build_binding(command, params, CliConfig())
+    try:
+        assert events == [("create", owner)]
+        first = await binding.frame.get("resource")
+        assert first is resource
+        assert await binding.frame.get("resource") is first
+    finally:
+        await binding.stack.close()
+    await binding.stack.close()
+    assert events == [("create", owner), ("read", owner), ("close", owner)]
+
+
+@pytest.mark.asyncio
+async def test_marked_command_defaults_and_presets_reach_effective_frame_policy() -> None:
     """Every declared CLI binding source retains normalized sticky masking."""
 
     @cli.command(
@@ -135,17 +234,18 @@ def test_marked_command_defaults_and_presets_reach_effective_frame_policy() -> N
         return CliResult.success("")
 
     params = CliParams("python", ("masked",), date.today(), False, None, {})
-    binding = asyncio.run(build_binding(masked_command, params, CliConfig()))
+    binding = await build_binding(masked_command, params, CliConfig())
     try:
         assert binding.frame.is_masked("token") is True
         assert binding.frame.is_masked("imported") is True
-        assert asyncio.run(binding.frame.get("token")) == "default-secret"
-        assert asyncio.run(binding.frame.get("imported")) == "preset-secret"
+        assert await binding.frame.get("token") == "default-secret"
+        assert await binding.frame.get("imported") == "preset-secret"
     finally:
-        asyncio.run(binding.stack.close())
+        await binding.stack.close()
 
 
-def test_missing_required_parameter_is_a_usage_error() -> None:
+@pytest.mark.asyncio
+async def test_missing_required_parameter_is_a_usage_error() -> None:
     """Presence checks do not need to evaluate any configuration value."""
 
     @cli.command(parameter_docs=[ParameterDoc("missing", str, True, "missing")])
@@ -159,7 +259,7 @@ def test_missing_required_parameter_is_a_usage_error() -> None:
 
     params = CliParams("python", ("missing",), date.today(), False, None, {})
     with pytest.raises(LclCliUsageError, match="missing required"):
-        asyncio.run(build_binding(missing_command, params, CliConfig()))
+        await build_binding(missing_command, params, CliConfig())
 
 
 @pytest.mark.asyncio
@@ -301,24 +401,27 @@ class CloseProbe:
             raise RuntimeError(self.failure)
 
 
-def test_frame_stack_continues_reverse_cleanup_after_failure() -> None:
+@pytest.mark.asyncio
+async def test_frame_stack_continues_reverse_cleanup_after_failure() -> None:
     """The first cleanup failure is retained while every Frame is attempted."""
     first = CloseProbe(None)
     second = CloseProbe("close failed")
     stack = FrameStack((cast(Frame, first), cast(Frame, second)))
     with pytest.raises(LclCliError, match="close failed"):
-        asyncio.run(stack.close())
+        await stack.close()
     assert first.calls == second.calls == 1
-    asyncio.run(stack.close())
+    await stack.close()
+    assert first.calls == second.calls == 1
 
 
-def test_frame_stack_retains_first_of_multiple_close_failures() -> None:
+@pytest.mark.asyncio
+async def test_frame_stack_retains_first_of_multiple_close_failures() -> None:
     """Reverse cleanup retains all failures after attempting every Frame."""
     first = CloseProbe("first failed")
     second = CloseProbe("second failed")
     stack = FrameStack((cast(Frame, first), cast(Frame, second)))
     with pytest.raises(LclErrorGroup) as caught:
-        asyncio.run(stack.close())
+        await stack.close()
     assert caught.value.code == "LCL441971"
     assert [str(error.__cause__) for error in caught.value.exceptions] == [
         "second failed",

@@ -13,11 +13,13 @@ from lclang.lang.analysis.analysis_document import TypedExpression
 from lclang.lang.analysis.analysis_options import AnalysisOptions
 from lclang.lang.analysis.call_results import CallResolution
 from lclang.lang.analysis.parameter_evidence import ParameterEvidence
+from lclang.lang.analysis.record_fields import RecordEvidence
 from lclang.lang.analysis.symbols import Reference, Symbol, SymbolIndex
 from lclang.lang.analysis.type_compatibility import UNKNOWN
 from lclang.lang.ast import LclAstNode
 from lclang.lang.common.source_location import SourceSpan
 from lclang.lang.types import MemberSpec, TypeDeclaration, TypeDescriptor
+from lclang.lang.types.type_descriptor import get_display_name
 
 # Limits for human-readable labels, in nested components and Unicode code
 # points. Stop before expanding repeated subtrees into unreadable messages.
@@ -47,7 +49,9 @@ def iter_type_labels(value: TypeDescriptor, depth: int) -> Iterator[str]:
     elif value.kind == "class":
         yield f"type[{value.name}]"
     else:
-        yield value.name or {"unknown": "Unknown", "none": "None"}.get(value.kind, value.kind)
+        yield get_display_name(value) or {"unknown": "Unknown", "none": "None"}.get(
+            value.kind, value.kind
+        )
 
 
 def describe_type(value: TypeDescriptor) -> str:
@@ -92,6 +96,7 @@ class InferenceState:
         self.references = dict(scope.node_references)
         self.member_ids: dict[tuple[str, str], int] = {}
         self.expressions: dict[int, TypedExpression] = {}
+        self.records = RecordEvidence()
         self.diagnostics = list(scope.diagnostics)
         self.masked = False
         self.calls: dict[int, CallResolution] = {}

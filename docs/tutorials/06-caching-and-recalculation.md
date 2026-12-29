@@ -119,6 +119,10 @@ new run when the application cannot establish every affected owner and order.
 If it borrows a stateful parent, refresh or replace the relevant parent too;
 a new child alone still reads that parent's snapshots.
 
+If shipping also depends on the subtotal, which result should you refresh
+next? [Trace a price change that unlocks free shipping](08-dependency-analysis.md#why-is-the-total-still-44)
+and check why the original total survives the first refresh.
+
 ## New Frame or recalculation?
 
 Create a new Frame when inputs represent a new request, tenant, scenario, or

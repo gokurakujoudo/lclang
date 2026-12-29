@@ -111,6 +111,8 @@ def infer_definition(state: InferenceState, site: DefinitionSite) -> None:
     else:
         value = infer_expression(state, node)
     state.set_binding(site.symbol, value)
+    if not state.masked:
+        state.records.bind(site.symbol, node)
 
 
 def infer_definitions(

@@ -10,6 +10,7 @@ def test_quality_orders_fast_checks_before_documentation_and_behavior() -> None:
     """Expensive behavioral coverage runs last and includes every non-doc test."""
     assert quality_commands(Path("python")) == (
         ("git", "diff", "--check"),
+        ("git", "diff", "--cached", "--check"),
         ("python", "-m", "black", "--check", "src", "scripts", "tests"),
         ("python", "-m", "ruff", "check", "."),
         ("python", "-m", "scripts.check_project"),

@@ -13,6 +13,7 @@ from lclang.error import LclError, LclErrorGroup, LclWorkflowError, WorkflowExce
 from lclang.error.failure_aggregation import contains_failure
 from lclang.lang import define_frame
 from tests.workflow.call_support import Value, install_call_resource, make_child, run_parent
+from tests.workflow.status_support import record_sub_tasks
 
 
 @pytest.mark.asyncio
@@ -299,21 +300,8 @@ async def test_context_enter_control_group_records_error_and_skips_action(
     cancelled = asyncio.CancelledError("cancel during context entry")
     setup_error = OSError("context entry failed")
     group = BaseExceptionGroup("context entry", [cancelled, setup_error])
-    statuses: dict[str, wf.ExecutionStatusTree] = {}
     actions: list[str] = []
-    add_sub_task = wf.ExecutionStatusManager.add_sub_task
-
-    def capture_sub_task(
-        manager: wf.ExecutionStatusManager,
-        name: str,
-        description: str,
-        status: wf.ExecutionStatus = wf.ExecutionStatus.PENDING,
-    ) -> wf.ExecutionStatusManager:
-        child = add_sub_task(manager, name, description, status)
-        statuses[name] = child.current
-        return child
-
-    monkeypatch.setattr(wf.ExecutionStatusManager, "add_sub_task", capture_sub_task)
+    nodes = record_sub_tasks(monkeypatch)
 
     @asynccontextmanager
     async def scope(
@@ -346,6 +334,7 @@ async def test_context_enter_control_group_records_error_and_skips_action(
     assert caught.value is group
     assert contains_failure(caught.value, cancelled)
     assert contains_failure(caught.value, setup_error)
+    statuses = {node.task_name: node for node in nodes}
     assert statuses["scope"].status is wf.ExecutionStatus.ERROR
     assert statuses["root"].status is wf.ExecutionStatus.ERROR
     assert statuses["root$action"].status is wf.ExecutionStatus.SKIPPED

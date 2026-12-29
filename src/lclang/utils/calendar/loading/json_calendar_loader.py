@@ -11,8 +11,8 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, cast, final
 
-from lclang.error import LclError, LclUtilityError, UtilityErrorCode
-from lclang.error.calendar_exception import CalendarCannotLoadException, wrap_calendar_failure
+from lclang.error import LclUtilityError, UtilityErrorCode
+from lclang.error.calendar_exception import CalendarCannotLoadException, wrap_calendar_operation
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_async_failure, guard_constructor, guard_failure
 from lclang.utils.calendar.business_calendar import BDCalendar
@@ -132,16 +132,11 @@ class FileSystemHardcodedBDCalendarLoader(BDCalendarLoader):
         except asyncio.CancelledError:
             raise
         except Exception as error:
-            failure = wrap_calendar_failure(
+            failure = wrap_calendar_operation(
                 error,
-                CalendarCannotLoadException(
-                    calendar_id,
-                    code=(
-                        error.code
-                        if isinstance(error, LclError)
-                        else UtilityErrorCode.E12_LOAD_CALENDAR_FAILURE
-                    ),
-                ),
+                calendar_id,
+                CalendarCannotLoadException,
+                UtilityErrorCode.E12_LOAD_CALENDAR_FAILURE,
             )
             raise failure from failure.__cause__
 

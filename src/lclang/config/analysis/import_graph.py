@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from lclang.config.analysis.config_sources import SourceCatalog
-from lclang.config.analysis.import_resolution import ImportResolution, collect_imports
+from lclang.config.analysis.import_resolution import ImportResolution, iter_imports
 from lclang.config.analysis.target_resolution import resolve_target
 from lclang.config.config_document import ConfigImport, ConfigUsing
 from lclang.config.loading_limit import ConfigLoadLimits
@@ -16,6 +16,7 @@ from lclang.config.tolerant_parser import (
     get_config_document,
     get_config_fragments,
     parse_config_tolerant,
+    reparse_config,
 )
 from lclang.error import AnalysisDiagnostic
 from lclang.error import ConfigurationErrorCode as Code
@@ -35,6 +36,7 @@ IMPORT_MESSAGES = {
     Code.E23_CYCLE: "This directive would introduce an ancestor again.",
     Code.E23_CONFIG_USING_DEPTH_LIMIT_EXCEEDED: "Configuration depth limit exceeded.",
     Code.E23_CONFIG_SOURCE_LIMIT_EXCEEDED: "Configuration source limit exceeded.",
+    Code.E23_CONFIG_PLACEMENT_LIMIT_EXCEEDED: "Configuration placement limit exceeded.",
     Code.E23_CONFIG_CHARACTER_LIMIT_EXCEEDED: "Configuration character limit exceeded.",
     Code.E23_CONFIG_DECLARATION_LIMIT_EXCEEDED: "Configuration declaration limit exceeded.",
 }
@@ -75,10 +77,8 @@ def iter_directives(
     syntax = parent.syntax
     document = get_config_document(syntax)
     origins = (*ancestors, document.origin.path)
-    imports, _ = collect_imports(document, get_source_tokens(syntax), parent.document_id, chain)
-    directives = (d for d in document.declarations if isinstance(d, (ConfigUsing, ConfigImport)))
-    for item, occurrence in zip(directives, imports, strict=True):
-        yield PendingImport(parent, item, occurrence, origins)
+    for declaration, occurrence in iter_imports(document, get_source_tokens(syntax), chain):
+        yield PendingImport(parent, declaration, occurrence, origins)
 
 
 def count_declarations(syntax: TolerantParseResult) -> int:
@@ -103,7 +103,7 @@ class ImportGraph:
 
         :param root: Original root with its own character and declaration limits checked.
         :param catalog: Detached text, confirmed absences and dynamic selections.
-        :param limits: Maximum depth, unique sources, characters and declarations.
+        :param limits: Maximum depth, placements and unique source work.
         """
         self.sources = catalog.documents
         self.targets = catalog.targets
@@ -112,7 +112,8 @@ class ImportGraph:
         self.edges: dict[tuple[int, int], ImportResolution] = {}
         self.diagnostics: list[AnalysisDiagnostic] = []
         self.requested: set[Path | None] = {root.origin.path}
-        self.accepted: set[Path] = set()
+        # The catalog fixes one revision per path for this analysis only.
+        self.accepted: dict[Path, TolerantParseResult] = {}
         self.characters = len(root.source.text)
         self.declarations = count_declarations(root)
         stack = list(reversed(tuple(iter_directives(self.documents[0]))))
@@ -165,22 +166,27 @@ class ImportGraph:
             )
         if len(item.ancestors) >= self.limits.max_depth:
             return failed, Code.E23_CONFIG_USING_DEPTH_LIMIT_EXCEEDED
-        first = path not in self.accepted
-        if first and self.characters + len(entry.text) > self.limits.max_characters:
-            return failed, Code.E23_CONFIG_CHARACTER_LIMIT_EXCEEDED
-        syntax = parse_config_tolerant(
-            entry.text,
-            source_name=entry.source_name or str(path),
-            source_path=path,
-            revision=entry.revision,
-        )
-        if first:
+        limit = self.limits.max_placements
+        if limit is not None and len(self.documents) >= limit:
+            return failed, Code.E23_CONFIG_PLACEMENT_LIMIT_EXCEEDED
+        previous = self.accepted.get(path)
+        if previous is not None:
+            syntax = reparse_config(previous)
+        else:
+            if self.characters + len(entry.text) > self.limits.max_characters:
+                return failed, Code.E23_CONFIG_CHARACTER_LIMIT_EXCEEDED
+            syntax = parse_config_tolerant(
+                entry.text,
+                source_name=entry.source_name or str(path),
+                source_path=path,
+                revision=entry.revision,
+            )
             count = count_declarations(syntax)
             if self.declarations + count > self.limits.max_declarations:
                 return failed, Code.E23_CONFIG_DECLARATION_LIMIT_EXCEEDED
             self.declarations += count
             self.characters += len(entry.text)
-            self.accepted.add(path)
+            self.accepted[path] = syntax
         child = AnalysisDocument(
             len(self.documents),
             syntax,

@@ -17,13 +17,10 @@ from lclang.error.operation_guard import guard_async_failure, guard_constructor,
 from lclang.workflow.task_id import TaskID
 
 if TYPE_CHECKING:
-    from lclang.cli import Command
-    from lclang.workflow.execution_context import (
-        TaskContext,
-        WorkflowExecutionContext,
-        WorkflowExecutionResult,
-    )
-    from lclang.workflow.status_manager import ExecutionStatusManager
+    import lclang.cli
+    import lclang.workflow
+else:
+    import lclang
 
 type TaskAction = Callable[..., Awaitable[object]]
 type ContextAction = Callable[..., AbstractAsyncContextManager[object]]
@@ -99,7 +96,9 @@ class Workflow:
         object.__setattr__(self, "lcl_mixin", MappingProxyType(snapshot))
 
     @guard_async_failure(LclWorkflowError, WorkflowErrorCode.E12_WORKFLOW_DEFINITION_NATIVE_FAILURE)
-    async def execute(self, context: WorkflowExecutionContext) -> WorkflowExecutionResult:
+    async def execute(
+        self, context: lclang.workflow.WorkflowExecutionContext
+    ) -> lclang.workflow.WorkflowExecutionResult:
         """Execute this definition once against a borrowed Frame.
 
         :param context: Execution metadata and shared Frame.
@@ -122,12 +121,12 @@ class Workflow:
     @guard_failure(LclWorkflowError, WorkflowErrorCode.E12_WORKFLOW_DEFINITION_NATIVE_FAILURE)
     def execute_in_task(
         self,
-        context: TaskContext,
-        status_mgr: ExecutionStatusManager,
+        context: lclang.workflow.TaskContext,
+        status_mgr: lclang.workflow.ExecutionStatusManager,
         *,
         name: str,
         preset: Mapping[str, object] | None = None,
-    ) -> AbstractAsyncContextManager[WorkflowExecutionResult]:
+    ) -> AbstractAsyncContextManager[lclang.workflow.WorkflowExecutionResult]:
         """Execute a child workflow in an action-owned asynchronous scope.
 
         :param context: Active parent action metadata and logger.
@@ -150,7 +149,7 @@ class Workflow:
         name: str,
         summary: str,
         preset: dict[str, object] | None = None,
-    ) -> Command:
+    ) -> lclang.cli.Command:
         """Convert this workflow into one typed CLI command.
 
         :param name: CLI command name.

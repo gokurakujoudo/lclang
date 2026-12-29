@@ -16,7 +16,7 @@ from lclang.lang.common.identifiers import VarName
 from lclang.lang.common.override_marker import OverrideMarker
 from lclang.lang.common.source_location import merge_source_spans
 from lclang.lang.engine.lexer import TokenKind
-from lclang.lang.engine.parser.collection_parser import parse_display
+from lclang.lang.engine.parser.collection_parser import InternalDisplayParser
 from lclang.lang.engine.parser.fstring_parser import internal_parse_fstring
 from lclang.lang.engine.parser.token_stream import TokenStream
 
@@ -69,7 +69,7 @@ def parse_atom(
         return LclName(identifier=VarName(token.lexeme), span=token.span)
     if token.kind in {TokenKind.LPAREN, TokenKind.LBRACKET, TokenKind.LBRACE}:
         clause_parser = parse_nested if parse_nonconditional is None else parse_nonconditional
-        return parse_display(stream, parse_nested, clause_parser)
+        return InternalDisplayParser(stream, parse_nested, clause_parser).parse()
     if token.kind is TokenKind.FSTRING:
         stream.advance()
         return internal_parse_fstring(token)

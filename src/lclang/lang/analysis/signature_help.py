@@ -113,7 +113,7 @@ def accepts_prefix(
         actual = index.types.get(location)
         if (
             actual
-            and not accepts_type(actual, parameter.type)
+            and not accepts_type(actual, parameter.type, index.declarations)
             and not any(
                 matches_literal(index.literals.get(location, ...), option)
                 for option in get_alternatives(parameter.type)
@@ -152,6 +152,7 @@ def get_call_hints(index: QueryIndex, context: SyntaxContext, text: str) -> Call
                     (get_parameter(sig, number, key), index.types.get(location))
                     for number, (location, key) in enumerate(slots)
                 ),
+                index.declarations,
             )
             for sig in signatures
         )

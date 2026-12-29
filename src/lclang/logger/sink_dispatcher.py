@@ -103,6 +103,7 @@ class Dispatcher:
         :param record: Queue-owned event.
         """
         written = False
+        failed = False
         for sink in self.sinks:
             try:
                 if sink.accepts(record):
@@ -111,9 +112,14 @@ class Dispatcher:
                     self.counters.add("records_written", sink.key)
                     written = True
             except Exception as error:
+                failed = True
                 self.fail(sink, error)
         if written:
             self.counters.add("records_written")
+        elif failed:
+            self.counters.add("records_failed")
+        else:
+            self.counters.add("records_filtered")
 
     @guard_failure(LclLoggerError, LoggerErrorCode.E35_SINK_DISPATCH_NATIVE_FAILURE)
     def timers(self) -> float:

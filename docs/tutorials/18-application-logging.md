@@ -38,13 +38,26 @@ ownership.
 
 ## Own the writer once and pass named loggers to business code
 
+This example uses the `RuntimeMetrics` fields for pending, filtered and
+failed records. The 1.1.4 release lacks those fields. Use the
+[source checkout](../installation.md#install-from-a-source-checkout)
+that contains this chapter. To check the active environment, run
+
+```console
+python -c "from lclang.logger import RuntimeMetrics; print(hasattr(RuntimeMetrics, 'records_pending'))"
+```
+
+The command prints `True` when the pending count is available.
+
 Use stable source names such as `example.billing`. Put a request identifier in
 the message, a logger prefix or application record metadata; avoid creating a new
 logger name for every request. Stdlib loggers and their names persist in the
 process registry.
 
-This example runs two operations concurrently under one writer. The temporary
-directory isolates its file output and closes after the writer has drained.
+This example runs two operations concurrently under one writer. The process
+accepts a DEBUG record, but the file only takes INFO and above. After shutdown
+the counters show what happened to all three records. The temporary directory
+keeps the file available until the program finishes checking it.
 
 <!-- lclang-doc-case: application-log-records -->
 
@@ -73,16 +86,22 @@ async def main() -> None:
         async with use_logger_handler(config) as runtime:
             first = await use_logger("example.billing", prefix="[order=A]")
             second = await use_logger("example.billing", prefix="[order=B]")
+            first.debug("Preparing order")
             totals = await asyncio.gather(
                 process_order(first, 2), process_order(second, 3)
             )
             assert totals == [12, 18]
-        path = runtime.metrics.sinks["file.application"].path
+        metrics = runtime.metrics
+        assert metrics.records_enqueued == metrics.records_dispatched == 3
+        assert metrics.records_pending == metrics.records_failed == 0
+        assert metrics.records_filtered == 1
+        assert metrics.records_written == 2
+        path = metrics.sinks["file.application"].path
         assert path is not None
         text = path.read_text(encoding="utf-8")
         assert "[order=A] Processed order: quantity=2 total=12" in text
         assert "[order=B] Processed order: quantity=3 total=18" in text
-        assert runtime.metrics.records_written == 2
+        assert "Preparing order" not in text
         print("\n".join(text.splitlines()[1:]))
 
 
@@ -191,15 +210,15 @@ those paths; the configured filename is the base name, not a promise that the
 writer will create exactly that path. Rotation creates new segments and retains
 old ones. The application or its deployment tooling owns retention.
 
-The producer queue is unbounded. If producers outpace the writer, it can grow
-in memory. The public metrics do not expose queue depth, and subtracting
-`records_written` from `records_enqueued` does not measure it: filtering and
-write failures also affect those counts. Monitor process memory and changes in
-admitted and successfully written record rates, investigate `writer_errors`,
-and apply upstream rate or concurrency limits appropriate to the application.
-These signals do not establish the number of queued records. Scope exit waits
-for accepted records to drain without a built-in drain timeout. Finish producers
-before closing and plan shutdown time for slow output. The
+The queue has no size limit. Check `runtime.metrics.records_pending` to see
+how many records still need work, including the one the writer is handling.
+`peak_pending` shows the busiest point so far. In the example above the writer
+finished all three records. Only two reached the file because the file filtered
+the DEBUG record.
+
+If pending work and memory use keep growing, slow the producers or limit
+their concurrency. Finish producing records before closing the scope. Shutdown
+waits for the writer to drain without a built-in timeout. The
 [logger reference](../reference/logger.md#permanent-segments-and-shutdown) describes the counters,
 and its [performance notes](../reference/logger.md#performance-measurement)
 explain what the benchmark measures.

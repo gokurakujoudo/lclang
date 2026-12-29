@@ -7,7 +7,9 @@ from dataclasses import dataclass
 import pytest
 
 import lclang.workflow as wf
-from lclang.error import LclValidationError
+from lclang.error import LclValidationError, LclWorkflowError, WorkflowErrorCode
+from lclang.utils.text_tree import render_text_tree
+from lclang.workflow.definition_rendering import build_context_display
 
 
 @dataclass
@@ -97,10 +99,7 @@ def test_workflow_to_lines_renders_context_scope_and_field_flows() -> None:
         children=[child],
     )
     workflow = wf.define_workflow("Example workflow", root_task=root)
-    from lclang.workflow.definition_rendering import render_context
-
-    context_lines: list[str] = []
-    render_context(root, 0, "  ", "└─ ", context_lines)
+    context_lines = render_text_tree(build_context_display(root, 0), prefix="  ", connector="└─ ")
     assert context_lines[0].startswith("  └─ enter context resource_context")
     assert context_lines[-1].startswith("     └─ exit context resource_context")
 
@@ -126,6 +125,47 @@ def test_workflow_title_has_one_prefix_after_normalization(title: str) -> None:
     assert workflow.title == "WORKFLOW: Daily settlement"
     assert wf.define_workflow(workflow.title, task).title == workflow.title
     assert task.title == "Daily settlement"
+
+
+def test_static_rendering_keeps_nested_contexts_and_reverse_exits() -> None:
+    """Show both sibling branches inside the innermost context without invoking callbacks."""
+    contexts = [
+        wf.define_context_task(name, name.title(), resource_context, ContextArgs(1))
+        for name in ("outer", "inner")
+    ]
+    root = wf.define_task(
+        "root",
+        "Root",
+        context_tasks=contexts,
+        children=[wf.define_task("one", "One"), wf.define_task("two", "Two")],
+    )
+    assert wf.define_workflow("Nested", root).to_lines() == [
+        'Workflow "WORKFLOW: Nested"',
+        '└─ task root "Root" args=<none> outputs=<none>',
+        '   └─ enter context outer "Outer" args=ContextArgs{seed <- 1} outputs=<none>',
+        '      ├─ enter context inner "Inner" args=ContextArgs{seed <- 1} outputs=<none>',
+        '      │  ├─ task one "One" args=<none> outputs=<none>',
+        '      │  ├─ task two "Two" args=<none> outputs=<none>',
+        '      │  └─ exit context inner "Inner" args=ContextArgs{seed <- 1} outputs=<none>',
+        '      └─ exit context outer "Outer" args=ContextArgs{seed <- 1} outputs=<none>',
+    ]
+
+
+def test_tree_render_failure_keeps_the_workflow_code_and_cause(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The workflow boundary classifies native failures in the shared renderer."""
+    original = OSError("render")
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise original
+
+    workflow = wf.define_workflow("Example", wf.define_task("root", "Root"))
+    monkeypatch.setattr("lclang.workflow.definition_rendering.render_text_tree", fail)
+    with pytest.raises(LclWorkflowError) as caught:
+        workflow.to_lines()
+    assert caught.value.code == WorkflowErrorCode.E31_TASK_EXECUTION_NATIVE_FAILURE
+    assert caught.value.__cause__ is original
 
 
 def test_workflow_definition_rejects_duplicate_ids_and_cycles() -> None:

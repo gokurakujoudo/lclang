@@ -90,8 +90,8 @@ async def internal_try(
        exception handler.
 
     .. note::
-       The finalizer is evaluated even when the body or a handler raises, so
-       cleanup failures follow ordinary exception precedence.
+       Control signals bypass handlers. The finalizer still runs and any
+       cleanup failure is combined with the pending failure.
     """
     pending: BaseException | None = None
     result: object = None
@@ -99,6 +99,8 @@ async def internal_try(
         try:
             result = await evaluate(node.body, resolver)
         except Exception as error:
+            if not is_ordinary_failure(error):
+                raise
             result = await internal_handlers(error, node.handlers, resolver, evaluate)
     except BaseException as error:
         pending = error

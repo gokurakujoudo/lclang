@@ -45,10 +45,15 @@ def define_context_task[ArgsT, OutputsT](
 
     :param task_id: Globally unique context-task identifier.
     :param title: Human-readable title.
-    :param task_context: Async context-manager factory.
+    :param task_context: Factory accepting ``context``, ``args`` and ``status_mgr``
+        in that order, without defaults. Its async context manager stays open
+        while the action and its children run.
     :param args_mapping: Dataclass argument mapping or exactly typed record variable quote.
-    :param outputs_mapping: Optional field mapping or exactly typed whole-resource quote.
+    :param outputs_mapping: Publish the yielded fields or record to the task Frame.
+        Omit the mapping to keep the resource out of the Frame.
     :returns: Immutable context-task definition.
+    :raises LclValidationError: If the identifier, title, callback signature or
+        mappings are invalid.
     """
     require_mapping(args_mapping, "context argument mapping")
     if outputs_mapping is not None:
@@ -81,10 +86,12 @@ def define_task[ArgsT, OutputsT](
 
     :param task_id: Globally unique task identifier.
     :param title: Human-readable title.
-    :param task_action: Optional async task action.
+    :param task_action: Async function accepting ``context``, ``args`` and ``status_mgr``
+        in that order, without defaults. Omit it for a structural task.
     :param args_mapping: Dataclass mapping or exactly typed record quote for an action.
-    :param outputs_mapping: Optional field mapping or exactly typed whole-output quote.
-    :param context_tasks: Ordered task contexts.
+    :param outputs_mapping: Publish the returned fields or record to the shared
+        Frame before children run. Omit it to skip publication.
+    :param context_tasks: Enter these contexts in order and exit them in reverse.
     :param children: Ordered child task nodes.
     :returns: Immutable task definition.
     :raises LclValidationError: If the callable or declaration containers are invalid.

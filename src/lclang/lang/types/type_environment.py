@@ -23,17 +23,8 @@ from lclang.lang.types.python_signatures import read_function
 from lclang.lang.types.python_type_names import check_class_origins
 from lclang.lang.types.type_declaration import MemberSpec, TypeBinding, TypeDeclaration
 from lclang.lang.types.type_descriptor import TypeDescriptor
-from lclang.lang.types.type_registration import (
-    publish_visible_type,
-    record_hints,
-    register_annotation,
-)
-from lclang.lang.types.type_snapshot import (
-    TypeSnapshot,
-    collect_class_origins,
-    collect_unavailable,
-    get_inferred_names,
-)
+from lclang.lang.types.type_registration import AnnotationRegistry
+from lclang.lang.types.type_snapshot import TypeSnapshot, get_inferred_names
 
 
 @guard_constructor(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
@@ -54,9 +45,7 @@ class TypeEnvironment:
         self._base = base or TypeSnapshot({}, {})
         self._declarations: dict[str, TypeDeclaration] = {}
         self._bindings: dict[str, TypeBinding] = {}
-        self._inferred: dict[str, TypeDeclaration] = {}
-        self._origins = collect_class_origins(self._base)
-        self._gaps = collect_unavailable(self._base)
+        self._hints = AnnotationRegistry(self._base)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_type(self, declaration: TypeDeclaration) -> None:
@@ -68,7 +57,7 @@ class TypeEnvironment:
         require_declaration(type(declaration) is TypeDeclaration, "expected a type declaration")
         validate_unique_names((*self._declarations, declaration.name))
         self._declarations[declaration.name] = declaration
-        self._gaps = {s for s in self._gaps if s[0] != declaration.name or s[1] is None}
+        self._hints.record_declaration(declaration)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_binding(self, binding: TypeBinding) -> None:
@@ -84,7 +73,7 @@ class TypeEnvironment:
         if inherited is not None and inherited.masked:
             binding = replace(binding, masked=True)
         self._bindings[binding.name] = binding
-        self._gaps.discard((binding.name, None))
+        self._hints.gaps.discard((binding.name, None))
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_variable(self, name: str, annotation: object, *, description: str = "") -> None:
@@ -95,16 +84,7 @@ class TypeEnvironment:
         :param description: Public help text.
         :raises LclValidationError: If the binding is invalid or conflicts.
         """
-        register_annotation(
-            self.define_binding,
-            self._inferred,
-            self._gaps,
-            self._origins,
-            name,
-            "variable",
-            annotation,
-            description,
-        )
+        self._hints.register_hint(self.define_binding, name, "variable", annotation, description)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_constant(self, name: str, annotation: object, *, description: str = "") -> None:
@@ -115,16 +95,7 @@ class TypeEnvironment:
         :param description: Public help text.
         :raises LclValidationError: If the binding is invalid or conflicts.
         """
-        register_annotation(
-            self.define_binding,
-            self._inferred,
-            self._gaps,
-            self._origins,
-            name,
-            "constant",
-            annotation,
-            description,
-        )
+        self._hints.register_hint(self.define_binding, name, "constant", annotation, description)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_SIGNATURE)
     def define_function(
@@ -158,10 +129,9 @@ class TypeEnvironment:
             target, summary = read_function(reader, function)
             if type(description) is str and not description:
                 description = summary
-        additions = check_class_origins(self._origins, reader.classes)
+        additions = check_class_origins(self._hints.origins, reader.classes)
         self.define_binding(TypeBinding(name, target, kind="function", description=description))
-        self._origins.update(additions)
-        record_hints(self._inferred, self._gaps, name, reader)
+        self._hints.record_hints(name, reader, additions)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_class(
@@ -181,10 +151,11 @@ class TypeEnvironment:
         name = cls if type(cls) is str else reader.identify_class(cast(type, cls))
         owner = None if type(cls) is str else cast(type, cls)
         declaration = read_declaration(reader, name, "class", owner, members, description)
-        additions = check_class_origins(self._origins, reader.classes)
+        additions = check_class_origins(self._hints.origins, reader.classes)
+        if owner is not None:
+            declaration = replace(declaration, _lineage=self._hints.read_class_lineage(owner))
         self.define_type(declaration)
-        self._origins.update(additions)
-        record_hints(self._inferred, self._gaps, name, reader, declaration=True)
+        self._hints.record_hints(name, reader, additions, declaration=True)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_enum(
@@ -206,11 +177,9 @@ class TypeEnvironment:
         reader = AnnotationReader()
         identifier = name if enum_type is None else reader.identify_class(enum_type)
         declaration = read_declaration(reader, identifier, "enum", enum_type, members, description)
-        additions = check_class_origins(self._origins, reader.classes)
-        publish_visible_type(
-            self._declarations, self.define_binding, self._gaps, declaration, alias=name
+        self._hints.publish_visible_type(
+            self._declarations, self.define_binding, declaration, reader, alias=name
         )
-        self._origins.update(additions)
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_namespace(
@@ -233,10 +202,9 @@ class TypeEnvironment:
         declaration = read_declaration(
             reader, name, "namespace", namespace_type, members, description
         )
-        additions = check_class_origins(self._origins, reader.classes)
-        publish_visible_type(self._declarations, self.define_binding, self._gaps, declaration)
-        self._origins.update(additions)
-        record_hints(self._inferred, self._gaps, name, reader, declaration=True)
+        self._hints.publish_visible_type(
+            self._declarations, self.define_binding, declaration, reader
+        )
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_TYPE_DESCRIPTOR)
     def define_member(self, owner: str, member: MemberSpec) -> None:
@@ -252,7 +220,7 @@ class TypeEnvironment:
         declaration = (
             self._declarations.get(owner)
             or self._base.declarations.get(owner)
-            or self._inferred.get(owner)
+            or self._hints.inferred.get(owner)
         )
         if declaration is None:
             raise LclValidationError(
@@ -261,7 +229,7 @@ class TypeEnvironment:
         entries = {m.name: m for m in declaration.members}
         entries[member.name] = member
         self._declarations[owner] = replace(declaration, members=tuple(entries.values()))
-        self._gaps.discard((owner, member.name))
+        self._hints.gaps.discard((owner, member.name))
 
     @guard_failure(LclValidationError, DataModelErrorCode.E81_INVALID_SIGNATURE)
     def define_operator(
@@ -285,12 +253,12 @@ class TypeEnvironment:
         :raises LclValidationError: If a reference has no matching declaration.
         """
         inferred = get_inferred_names(self._base).union(
-            self._inferred.keys() - self._base.declarations.keys()
+            self._hints.inferred.keys() - self._base.declarations.keys()
         )
         return TypeSnapshot(
-            {**self._inferred, **self._base.declarations, **self._declarations},
+            {**self._hints.inferred, **self._base.declarations, **self._declarations},
             {**self._base.bindings, **self._bindings},
-            _unavailable=frozenset(self._gaps),
-            _origins=self._origins,
+            _unavailable=frozenset(self._hints.gaps),
+            _origins=self._hints.origins,
             _inferred=inferred.difference(self._declarations),
         )

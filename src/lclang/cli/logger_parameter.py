@@ -13,8 +13,7 @@ from lclang.error import CliErrorCode, LclCliError
 from lclang.error.operation_guard import guard_failure
 from lclang.lang.ast import LclAstNode, LclConstant
 from lclang.logger import LoggerHandlerConfig
-from lclang.logger.handler_config import CONFIG_FIELDS
-from lclang.logger.sink_config import CONSOLE_FIELDS, FILE_FIELDS
+from lclang.logger.handler_config import is_logger_setting
 
 
 @guard_failure(LclCliError, CliErrorCode.E43_CLI_LOGGER_RESOLUTION_NATIVE_FAILURE)
@@ -24,18 +23,8 @@ def logger_parameter(name: str) -> bool:
     :param name: Full qualified parameter name.
     :returns: Whether the name belongs to the public logger schema.
     """
-    parts = name.split(".")
-    if len(parts) < 2 or parts[0] != "logger":
-        return False
-    if parts[1] == "console":
-        return len(parts) == 3 and parts[2] in CONSOLE_FIELDS
-    if parts[1] == "file":
-        if len(parts) < 4 or not parts[2].isidentifier():
-            return False
-        if parts[3] == "rotation":
-            return len(parts) == 5 and parts[4] in {"mode", "max_bytes", "interval", "align"}
-        return len(parts) == 4 and parts[3] in FILE_FIELDS
-    return len(parts) == 2 and parts[1] in CONFIG_FIELDS
+    namespace, _, path = name.partition(".")
+    return namespace == "logger" and is_logger_setting(path)
 
 
 @guard_failure(LclCliError, CliErrorCode.E43_CLI_LOGGER_RESOLUTION_NATIVE_FAILURE)

@@ -1,7 +1,7 @@
 """Immutable module dependency graph construction and queries.
 
-Defines ``DependencyGraph``, ``build_dependency_graph``, ``build_dependency_graph``,
-``build_dependency_graph``, ``build_module_dependency_graph``, ``internal_matches``.
+Defines ``DependencyGraph``, ``build_dependency_graph``, ``build_module_dependency_graph``,
+``build_definition_edges`` and ``internal_matches``.
 """
 
 from __future__ import annotations
@@ -14,13 +14,15 @@ from lclang.error import LclEvaluationError, LclNameError, RuntimeErrorCode
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_constructor, guard_failure
 from lclang.lang.common.identifiers import VarName
-from lclang.lang.runtime.dependency.ast_dependency_analysis import analyze_dependencies
+from lclang.lang.runtime.dependency.ast_dependency_analysis import analyze_scoped_dependencies
 from lclang.lang.runtime.dependency.dependency_types import DependencyEdge, DependencyKind
+from lclang.lang.runtime.dependency.qualified_dependency import collect_scoped_roots
 from lclang.lang.runtime.module import Module
 
 if TYPE_CHECKING:
-    from lclang.lang.runtime.dependency.frame.frame_dependency_graph import FrameDependencyGraph
-    from lclang.lang.runtime.frame import Frame
+    import lclang.lang.runtime
+else:
+    import lclang
 
 
 @guard_constructor(LclValidationError, RuntimeErrorCode.E41_DEPENDENCY_TRACE_NATIVE_FAILURE)
@@ -143,10 +145,10 @@ def build_dependency_graph(  # noqa: D418
 
 @overload
 def build_dependency_graph(  # noqa: D418
-    source: Frame,
+    source: lclang.lang.runtime.Frame,
     *,
     scoped_names: Collection[str] | None = None,
-) -> FrameDependencyGraph:
+) -> lclang.lang.runtime.FrameDependencyGraph:
     """Type the hierarchy-aware Frame graph overload.
 
     :param source: Child-most Frame to inspect structurally.
@@ -158,10 +160,10 @@ def build_dependency_graph(  # noqa: D418
 
 @guard_failure(LclEvaluationError, RuntimeErrorCode.E41_DEPENDENCY_TRACE_NATIVE_FAILURE)
 def build_dependency_graph(
-    source: Module | Frame,
+    source: Module | lclang.lang.runtime.Frame,
     *,
     scoped_names: Collection[str] | None = None,
-) -> DependencyGraph | FrameDependencyGraph:
+) -> DependencyGraph | lclang.lang.runtime.FrameDependencyGraph:
     """Analyze a Module or resolve a complete Frame hierarchy graph.
 
     :param source: Immutable Module or runtime Frame to inspect without evaluation.
@@ -204,14 +206,27 @@ def build_module_dependency_graph(
        Construction is pure and does not resolve host or parent names.
     """
     definitions = tuple(VarName(name) for name in module.definitions)
-    edges: list[DependencyEdge] = []
-    for source, node in module.definitions.items():
-        effective_names = tuple(module.definitions) if scoped_names is None else scoped_names
-        for reference in analyze_dependencies(node, scoped_names=effective_names):
-            edges.append(
-                DependencyEdge(VarName(source), reference.name, reference.kind, reference.span)
-            )
-    return DependencyGraph(definitions, tuple(edges))
+    roots = collect_scoped_roots(module.definitions if scoped_names is None else scoped_names)
+    edges = tuple(
+        edge for name in definitions for edge in build_definition_edges(module, name, roots)
+    )
+    return DependencyGraph(definitions, edges)
+
+
+def build_definition_edges(
+    module: Module, name: str, roots: Set[str]
+) -> tuple[DependencyEdge, ...]:
+    """Resolve a single definition without scanning unrelated declarations.
+
+    :param module: Owning definition table.
+    :param name: Existing definition selected by the caller.
+    :param roots: Qualified roots visible at the start of analysis.
+    :returns: One edge for each free occurrence, in evaluation order.
+    """
+    return tuple(
+        DependencyEdge(VarName(name), reference.name, reference.kind, reference.span)
+        for reference in analyze_scoped_dependencies(module.definitions[name], roots)
+    )
 
 
 def internal_matches(

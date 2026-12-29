@@ -5,9 +5,12 @@ Defines ``LclFunctionValue``, ``create_function``.
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
+from typing import cast
+from weakref import ReferenceType, ref
 
 from lclang.error import LanguageErrorCode, LclEvaluationError
 from lclang.error.exception_base import LclValidationError
@@ -27,14 +30,15 @@ from lclang.lang.engine.evaluator.function_arguments import (
     resolve_default,
 )
 from lclang.lang.engine.evaluator.name_resolver import Resolver, ScopedResolver
+from lclang.lang.engine.evaluator.python_call_evaluation import is_read_value_masked
 from lclang.lang.engine.printer import to_source
 
-# Active closure identities used for same-task recursion rejection.
-# Unitless context key names identify active LCL calls within a task. An empty initial path
-# avoids shared global recursion state; entries retain structured recursive-call diagnostics.
-_ACTIVE_FUNCTIONS: ContextVar[frozenset[int]] = ContextVar(
-    "lclang_active_functions",
-    default=frozenset(),
+type ActiveFunctions = tuple[ReferenceType[asyncio.Task[object]], frozenset[int]]
+
+# Task contexts inherit unitless closure identities. A weak owner reference
+# lets a child ignore the parent's active calls without keeping that task alive.
+_ACTIVE_FUNCTIONS: ContextVar[ActiveFunctions | None] = ContextVar(
+    "lclang_active_functions", default=None
 )
 
 
@@ -90,14 +94,17 @@ class LclFunctionValue:
            Concurrent calls in distinct tasks have independent recursion state.
         """
         key = id(self)
-        active = _ACTIVE_FUNCTIONS.get()
+        # A retained failure traceback also keeps this frame's local variables.
+        owner = ref(cast(asyncio.Task[object], asyncio.current_task()))
+        state = _ACTIVE_FUNCTIONS.get()
+        active = state[1] if state is not None and state[0]() is owner() else frozenset[int]()
         if key in active:
             raise LclEvaluationError(
                 "LCL function recursion is prohibited",
                 span=self.span,
                 code=LanguageErrorCode.E37_LCL_FUNCTION_RECURSION_IS_PROHIBITED,
             )
-        token = _ACTIVE_FUNCTIONS.set(active | {key})
+        token = _ACTIVE_FUNCTIONS.set((owner, active | {key}))
         try:
             values = bind_arguments(self.parameters, args, kwargs)
             resolver = ScopedResolver(values, self.closure)
@@ -108,7 +115,7 @@ class LclFunctionValue:
             )
             with (
                 scope,
-                internal_masked_scope(self.masked),
+                internal_masked_scope(self.masked or is_read_value_masked(self)),
                 scope_verbose_evaluation(self.definition_name or "<function>"),
                 scope_display_expression(
                     self.definition_name or "<function>", self.body, call=True

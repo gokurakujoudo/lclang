@@ -144,12 +144,11 @@ def parse_using(
 @guard_failure(
     LclValidationError, ConfigurationErrorCode.E13_CONFIG_DECLARATION_PARSING_NATIVE_FAILURE
 )
-def validate_definition_name(name: str, line: LogicalLine, origin: SourceOrigin) -> None:
+def validate_definition_name(name: str, line: LogicalLine) -> None:
     """Validate one top-level configuration binding spelling.
 
     :param name: Candidate spelling before the declaration colon.
     :param line: Owning declaration for diagnostic location.
-    :param origin: Owning source origin.
     :returns: ``None``.
     :raises LclConfigSyntaxError: If the spelling is not an allowed binding.
 

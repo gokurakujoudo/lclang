@@ -45,6 +45,9 @@ class RuntimeMetrics:
     :param writer_errors: Failed writer operations across sinks.
     :param rollover_count: Completed segment switches across files.
     :param sinks: Immutable sink snapshots keyed by console or file.name.
+    :param records_filtered: Completed records rejected by all sinks without error.
+    :param records_failed: Completed records with failures and no successful write.
+    :param peak_pending: Most records awaiting or undergoing dispatch at any time.
     """
 
     records_enqueued: int
@@ -52,6 +55,25 @@ class RuntimeMetrics:
     writer_errors: int
     rollover_count: int
     sinks: Mapping[str, SinkMetrics]
+    records_filtered: int = 0
+    records_failed: int = 0
+    peak_pending: int = 0
+
+    @property
+    def records_dispatched(self) -> int:
+        """Count each completed record once across all sinks.
+
+        :returns: The three mutually exclusive outcomes added together.
+        """
+        return self.records_written + self.records_filtered + self.records_failed
+
+    @property
+    def records_pending(self) -> int:
+        """Include the current record until every sink has handled it.
+
+        :returns: Admitted records still queued or being dispatched.
+        """
+        return self.records_enqueued - self.records_dispatched
 
 
 @guard_constructor(LclValidationError, LoggerErrorCode.E11_LOGGER_CONFIGURATION_NATIVE_FAILURE)
@@ -61,11 +83,29 @@ class Counters:
     def __init__(self) -> None:
         """Initialize unitless event counters from zero."""
         self.lock = RLock()
-        self.totals: dict[str, int] = dict.fromkeys(
-            ("records_enqueued", "records_written", "writer_errors", "rollover_count"),
-            0,
-        )
+        self.totals: dict[str, int] = {
+            "records_enqueued": 0,
+            "records_written": 0,
+            "records_filtered": 0,
+            "records_failed": 0,
+            "peak_pending": 0,
+            "writer_errors": 0,
+            "rollover_count": 0,
+        }
         self.sinks: dict[str, SinkMetrics] = {}
+
+    @guard_failure(LclLoggerError, LoggerErrorCode.E11_LOGGER_CONFIGURATION_NATIVE_FAILURE)
+    def record_admission(self) -> None:
+        """Update the peak while the producer holds the counter lock across queue insertion."""
+        totals = self.totals
+        totals["records_enqueued"] += 1
+        pending = (
+            totals["records_enqueued"]
+            - totals["records_written"]
+            - totals["records_filtered"]
+            - totals["records_failed"]
+        )
+        totals["peak_pending"] = max(totals["peak_pending"], pending)
 
     @guard_failure(LclLoggerError, LoggerErrorCode.E11_LOGGER_CONFIGURATION_NATIVE_FAILURE)
     def add(self, event: str, sink: str | None = None) -> None:

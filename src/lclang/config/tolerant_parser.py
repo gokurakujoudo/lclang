@@ -1,12 +1,12 @@
 """Configuration editor syntax with private evidence for static analysis.
 
 Defines ``parse_config_tolerant``, ``ConfigSourceTokens``, ``ConfigFragment``,
-``get_config_document``, ``get_config_fragments``, ``project_declaration``
-and ``recover_declaration``.
+``get_config_document``, ``get_config_fragments``, ``project_declaration``,
+``recover_declaration``, ``parse_config_revision`` and ``reparse_config``.
 """
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import cast
 
@@ -38,7 +38,7 @@ from lclang.error import (
 from lclang.error.operation_guard import guard_constructor, guard_failure
 from lclang.error.verbose_diagnostic import internal_verbose_scope
 from lclang.lang.ast import LclAstNode, LclJoinedString
-from lclang.lang.common.source_location import SourceSnapshot, SourceSpan
+from lclang.lang.common.source_location import SourceOrigin, SourceSnapshot, SourceSpan
 from lclang.lang.engine.lexer.source_tokens import SourceTokens, scan_editable_tokens
 from lclang.lang.engine.lexer.token_scanner import RECOVERY_LIMIT
 from lclang.lang.engine.parser.syntax_node import (
@@ -188,7 +188,36 @@ def parse_config_tolerant(
         raise LclValidationError(
             "document revision must be text", code=GeneralErrorCode.E11_MESSAGE_TYPE
         )
-    source = ConfigSourceIndex(text)
+    return parse_config_revision(ConfigSourceIndex(text), origin, revision)
+
+
+def reparse_config(original: TolerantParseResult) -> TolerantParseResult:
+    """Create fresh declarations for another introduction of the same revision.
+
+    :param original: First accepted configuration syntax from this import graph.
+    :returns: Independent tree and diagnostics sharing only immutable lexical data.
+    """
+    tokens = cast(ConfigSourceTokens, get_source_tokens(original))
+    return parse_config_revision(
+        cast(ConfigSourceIndex, tokens.source), tokens.origin, tokens.revision, tokens
+    )
+
+
+def parse_config_revision(
+    source: ConfigSourceIndex,
+    origin: SourceOrigin,
+    revision: str,
+    previous: ConfigSourceTokens | None = None,
+) -> TolerantParseResult:
+    """Parse each declaration with independent semantic nodes for this occurrence.
+
+    :param source: Coordinate index for the complete original text.
+    :param origin: Physical or logical origin for all source ranges.
+    :param revision: Version assigned by the host.
+    :param previous: Token view from this exact source, origin and revision.
+    :returns: Fresh syntax for a single introduction.
+    """
+    text = source.text
     snapshot = SourceSnapshot(text, source.get_position_at(0))
     extent = SourceSpan(
         origin, snapshot.start, source.get_position_at(len(text)), snapshot=snapshot
@@ -207,17 +236,18 @@ def parse_config_tolerant(
             target = get_assignment_target(line.text)
             if target is not None:
                 assignments.append((span, target))
-            # A truncated f-string may extend its last field to the lexer's EOF.
-            # Stop the editor stream before the declaration's final separator.
-            lexical = scan_editable_tokens(
-                mask_declaration_marker(line.text[: span.end.offset - line.start.offset]),
-                source,
-                origin,
-                line.start,
-                revision,
-                line_breaks=CONFIG_LINE_BREAKS,
-            )[0]
-            views.append(lexical)
+            if previous is None:
+                # A truncated f-string may extend its last field to the lexer's EOF.
+                # Stop the editor stream before the declaration's final separator.
+                lexical = scan_editable_tokens(
+                    mask_declaration_marker(line.text[: span.end.offset - line.start.offset]),
+                    source,
+                    origin,
+                    line.start,
+                    revision,
+                    line_breaks=CONFIG_LINE_BREAKS,
+                )[0]
+                views.append(lexical)
             try:
                 if failure is not None:
                     raise failure
@@ -234,32 +264,36 @@ def parse_config_tolerant(
                 else:
                     declarations.append(item)
             nodes.append(node)
-    breaks = re.finditer(rf"\r\n|[{re.escape(CONFIG_LINE_BREAKS)}]", text)
-    tokens = ConfigSourceTokens(
-        origin,
-        revision,
-        source,
-        tuple(t for view in views for t in view.tokens),
-        tuple(t for view in views for t in view.field_tokens),
-        tuple(
-            SourceSpan(
-                origin, source.get_position_at(a), source.get_position_at(b), snapshot=snapshot
-            )
-            for a, b in comments
-        ),
-        tuple(
-            SourceSpan(
-                origin,
-                source.get_position_at(m.start()),
-                source.get_position_at(m.end()),
-                snapshot=snapshot,
-            )
-            for m in breaks
-        ),
-        tuple(stream for view in views for stream in view.field_streams),
-        document=ConfigDocument(origin, version, tuple(declarations)),
-        fragments=tuple(fragments),
-    )
+    document = ConfigDocument(origin, version, tuple(declarations))
+    if previous is not None:
+        tokens = replace(previous, document=document, fragments=tuple(fragments))
+    else:
+        breaks = re.finditer(rf"\r\n|[{re.escape(CONFIG_LINE_BREAKS)}]", text)
+        tokens = ConfigSourceTokens(
+            origin,
+            revision,
+            source,
+            tuple(t for view in views for t in view.tokens),
+            tuple(t for view in views for t in view.field_tokens),
+            tuple(
+                SourceSpan(
+                    origin, source.get_position_at(a), source.get_position_at(b), snapshot=snapshot
+                )
+                for a, b in comments
+            ),
+            tuple(
+                SourceSpan(
+                    origin,
+                    source.get_position_at(m.start()),
+                    source.get_position_at(m.end()),
+                    snapshot=snapshot,
+                )
+                for m in breaks
+            ),
+            tuple(stream for view in views for stream in view.field_streams),
+            document=document,
+            fragments=tuple(fragments),
+        )
     root = SyntaxNode("config", extent, tuple(nodes))
     return build_parse_result(
         "config",

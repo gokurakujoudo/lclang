@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import logging
 from copy import copy
+from dataclasses import replace
 from typing import cast
 
 from lclang.error import LclError, LclLoggerError, LoggerErrorCode
 from lclang.error.exception_base import LclValidationError
-from lclang.error.native_wrap import wrap_failure
+from lclang.error.native_wrap import is_ordinary_failure, wrap_failure
 from lclang.error.operation_guard import guard_async_failure, guard_failure
 from lclang.lang.runtime import Frame
 from lclang.lang.runtime.frame.binding_lookup import find_scoped_binding
@@ -33,27 +34,25 @@ async def proxy_values(proxy: FrameProxy) -> dict[str, object]:
         try:
             value = await proxy.get(name)
         except Exception as error:
+            if not is_ordinary_failure(error):
+                raise
             path = ".".join((*proxy.path, name))
+            code = (
+                error.code
+                if isinstance(error, LclError)
+                else LoggerErrorCode.E13_CANNOT_RESOLVE_LOGGER_SETTING
+            )
             if isinstance(error, ExceptionGroup):
                 failure = wrap_failure(
                     cast(ExceptionGroup[Exception], error),
                     LclValidationError,
-                    (
-                        error.code
-                        if isinstance(error, LclError)
-                        else LoggerErrorCode.E13_CANNOT_RESOLVE_LOGGER_SETTING
-                    ),
+                    code,
                 )
                 failure.add_note(f"logger setting {path}")
                 raise failure from failure.__cause__
-            raise LclValidationError(
-                f"cannot resolve logger setting {path!r}",
-                code=(
-                    error.code
-                    if isinstance(error, LclError)
-                    else LoggerErrorCode.E13_CANNOT_RESOLVE_LOGGER_SETTING
-                ),
-            ) from error
+            invalid = LclValidationError(f"cannot resolve logger setting {path!r}", code=code)
+            invalid.field_path = path
+            raise invalid from error
         values[name] = await proxy_values(value) if isinstance(value, FrameProxy) else value
     return values
 
@@ -66,21 +65,21 @@ def verbose_config(config: LoggerHandlerConfig) -> LoggerHandlerConfig:
     :returns: Fresh configuration with DEBUG admission or a lower existing level.
     """
     console = dict(config.console)
-    if config.resolved_console().enabled:
-        console["level"] = min(config.resolved_console().level, logging.DEBUG)
-    files = {name: dict(mapping(value, name)) for name, value in config.file.items()}
+    resolved = config.resolved_console()
+    if resolved.enabled and resolved.level > logging.DEBUG:
+        console["level"] = logging.DEBUG
+    files = dict(config.file)
     for name, sink in config.resolved_files().items():
-        if sink.enabled:
-            files[name]["level"] = min(sink.level, logging.DEBUG)
-    return LoggerHandlerConfig(
+        if sink.enabled and sink.level > logging.DEBUG:
+            files[name] = {
+                **mapping(files[name], f"logger.file.{name}"),
+                "level": logging.DEBUG,
+            }
+    return replace(
+        config,
         level=min(level(config.level, "logger.level"), logging.DEBUG),
-        format=config.format,
         console=console,
         file=files,
-        takeover_loggers=config.takeover_loggers,
-        capture_warnings=config.capture_warnings,
-        timezone=config.timezone,
-        traceback_style=config.traceback_style,
     )
 
 
@@ -107,14 +106,16 @@ async def resolve_logger_config(frame: Frame, verbose: bool = False) -> LoggerHa
     elif isinstance(proxy, FrameProxy):
         values = await proxy_values(proxy)
     else:
-        raise LclValidationError(
+        invalid = LclValidationError(
             "logger must remain a FrameProxy configuration namespace",
             code=LoggerErrorCode.E13_LOGGER_MUST_REMAIN_A_FRAMEPROXY_CONFIGURATION_NAMESPACE,
         )
+        invalid.field_path = "logger"
+        raise invalid
     try:
         config = handler_config(values)
     except LclValidationError as error:
-        path = error.message.partition(":")[0]
+        path = error.field_path or "logger"
         failure = copy(error)
         failure.args = (f"{error.message} (source: {logger_source(frame, path)})",)
         raise failure from error.__cause__

@@ -12,11 +12,16 @@ caches, dependency sets, and canonical compositions use that ID. Configuration
 collections are detached and read-only. Classification and mapping caches are
 mutable implementation snapshots exposed through read-only views.
 
-`get_day_type(d)` classifies a date. `next_bd(d)` and `prev_bd(d)` are strict;
-`this_or_next_bd(d)` and `this_or_prev_bd(d)` retain `d` when it is already a
-business day. Functional and year-batch traversal searches at most
-`MAX_BUSINESS_DAY_GAP_DAYS` (1,000) days. `gen_year(year)` accepts years 1
-through 9999 and may omit undefined dates.
+`get_day_type(d)` classifies a date. `next_bd(d)` starts on the following day
+and `prev_bd(d)` starts on the preceding day. `this_or_next_bd(d)` and
+`this_or_prev_bd(d)` retain `d` when it is already a business day.
+
+Functional and year-batch calendars check up to `MAX_BUSINESS_DAY_GAP_DAYS`
+(1,000) days in the chosen direction. A business day exactly 1,000 days away
+counts. If the search reaches the limit or the end of the date range without
+a match, it raises `DateOperationOutOfScopeException`. Functional calendars
+reuse individual classifications. Year-batch calendars reuse loaded years.
+`gen_year(year)` accepts years 1 through 9999 and may omit undefined dates.
 
 - `DateOperationOutOfScopeException` retains `source_date` and `source_calendar`.
 - `CalendarCannotLoadException` retains the requested `calendar_id`.
@@ -24,8 +29,17 @@ through 9999 and may omit undefined dates.
   original traceback.
 - `UnappliedCalendarOperationException` reports a mapping without a source.
 
-These are ordinary Python exceptions. Through LCL, the evaluator wraps them in
-its normal source-aware `LclEvaluationError`.
+If a callback raises an LCL error, the calendar keeps its code, including
+application-defined codes. For an ordinary native failure, the code identifies
+the operation that failed. Inspect `__cause__` for the original exception.
+An ordinary exception group keeps its member order and nesting. Each calendar
+adds its context to the group once.
+
+Cancellation and iterator termination pass through the calendar boundary.
+For example, if a classifier raises `StopAsyncIteration`, the caller receives
+the same exception and the next lookup can retry that date. A group containing
+an iterator signal also passes through intact. Python converts `StopIteration`
+escaping a coroutine to `RuntimeError` under its normal coroutine rules.
 
 ## Storage strategies
 
@@ -150,11 +164,37 @@ The UTF-8 JSON object has exactly those arrays. Dates are unique strict strings
 and cannot overlap. Malformed, unsafe, or non-file matches raise
 `CalendarCannotLoadException`; absence lets the next loader try.
 
-`BDCalendarManager.use_calendar` shares one in-flight load per ID and event
-loop, shields waiter cancellation, caches only success, detects dependency
-cycles, and validates returned IDs. Calendar fallbacks are uncached; ID
-fallbacks recurse. `retire_calendar` removes a cached calendar and recursive
-dependants, optionally installing a replacement.
+### Concurrent loads and retirement
+
+`BDCalendarManager.use_calendar` shares a load among callers requesting the
+same ID on one event loop. Cancelling one caller leaves the load running for
+the others. The manager checks the returned ID and caches only successful
+loads. If a loader fails or declines the ID, the next request can try again,
+even when the event loop uses `asyncio.eager_task_factory`. A calendar passed
+as a fallback stays out of the cache. A fallback ID starts another lookup.
+
+`load_named_calendar(key)` bypasses the completed cache and starts or joins
+a load for that ID. While this refresh runs, `use_calendar(key)` can still
+return the previous cached calendar.
+
+Loaders can request other calendars through the manager. If two loaders
+start independently and each waits for the other, the manager raises
+`CalendarCannotLoadException`. The same check catches longer cycles.
+A loader also gets this error if it asks a child task to wait for the
+loader's own pending result. The check follows the load task, so another
+manager can load the same ID and a retired loader can request a fresh load.
+Independent loaders can still share a common dependency.
+
+`await manager.retire_calendar(key, replacement)` removes the cached calendar
+and its direct and indirect dependants. It returns the IDs it removed. If
+a dependency check pauses, the manager leaves any newer entries installed
+during that check in place.
+
+Retirement also takes effect while the first load is still running. Earlier
+callers can finish with the original result. Later callers get the
+replacement or start a fresh load if you omitted it. The old load cannot
+overwrite the new entry. Retiring a load with no cached entry returns an
+empty set.
 
 `use_calendar_manager(loaders)` appends a builtin loader last when needed.
 `use_file_system_hardcoded_calendar_loader(path)` accepts `Path` or text.

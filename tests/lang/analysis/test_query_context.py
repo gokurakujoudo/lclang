@@ -10,7 +10,7 @@ from lclang.lang.analysis.analysis_options import AnalysisOptions
 from lclang.lang.analysis.completions import Cursor, find_cursor, get_completions
 from lclang.lang.analysis.fragment_scopes import infer_fragments, visit_fragments
 from lclang.lang.analysis.inference_state import InferenceState
-from lclang.lang.analysis.query_index import QueryIndex, freeze_query_index
+from lclang.lang.analysis.query_index import QueryBuilder, QueryIndex, QuerySettings
 from lclang.lang.analysis.scope_resolution import ScopeResolver
 from lclang.lang.analysis.type_compatibility import NONE, UNKNOWN, make_named, make_union
 from lclang.lang.engine.parser.tolerant_parse_result import (
@@ -123,22 +123,25 @@ def query(marked: str, *, document_id: int = 0) -> tuple[QueryIndex, Cursor | No
     iterations = visit_fragments(resolver, result, roots)
     state = InferenceState(resolver.freeze(roots), frozen.declarations, AnalysisOptions())
     infer_fragments(state, roots, iterations)
-    expressions = dict(state.expressions)
-    expressions[-1] = TypedExpression(document_id + 1, result.document.span, UNKNOWN)
-    index = freeze_query_index(
-        state.scope,
-        state.symbols,
-        frozen.declarations,
-        expressions,
-        state.expected_types,
-        state.calls,
-        document_id=document_id,
-    )
-    expressions.clear()
+    state.expressions[-1] = TypedExpression(document_id + 1, result.document.span, UNKNOWN)
+    index = QueryBuilder(state).freeze_document(document_id, QuerySettings())
+    state.expressions.clear()
     state.expected_types.clear()
     state.calls.clear()
     state.symbols.clear()
     return index, find_cursor(index, result, result.source.get_position_at(position))
+
+
+def test_query_builder_ignores_roots_without_expression_evidence() -> None:
+    """A root skipped by inference supplies no ranges, literals or spread operands."""
+    syntax = parse_expression_tolerant("1")
+    resolver = ScopeResolver(get_source_tokens(syntax), 0, None, None, None, None)
+    resolver.select_bindings({})
+    roots = get_expression_fragments(syntax)
+    assert roots
+    state = InferenceState(resolver.freeze(roots), {}, AnalysisOptions())
+    index = QueryBuilder(state).freeze_document(0, QuerySettings())
+    assert not index.types and not index.spreads and not index.literals
 
 
 def test_incomplete_enum_argument_keeps_context_and_only_its_members() -> None:
@@ -416,17 +419,8 @@ def test_local_import_proxy_uses_the_qualified_parent_for_children() -> None:
     iterations = visit_fragments(resolver, syntax, roots, outer=local)
     state = InferenceState(resolver.freeze(roots), {}, AnalysisOptions())
     infer_fragments(state, roots, iterations)
-    index = freeze_query_index(
-        state.scope,
-        state.symbols,
-        state.declarations,
-        state.expressions,
-        state.expected_types,
-        state.calls,
-        document_id=4,
-        alias="one",
-        bindings={**resolver.bindings, **local},
-    )
+    settings = QuerySettings(alias="one", bindings={**resolver.bindings, **local})
+    index = QueryBuilder(state).freeze_document(4, settings)
     cursor = find_cursor(index, syntax, syntax.document.span.end)
     assert [item.label for item in get_completions(index, cursor)] == ["nav"]
 

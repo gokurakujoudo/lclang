@@ -197,7 +197,13 @@ def get_completions(index: QueryIndex, cursor: Cursor | None) -> tuple[Completio
         choices = complete_fields(index, cursor.field_prefix, span)
     elif context.syntax.receiver_span is not None:
         choices = complete_paths(index, cursor)
-        if context.receiver_type:
+        fields = index.records.get(get_range(context.syntax.receiver_span))
+        if fields is not None:
+            choices += tuple(
+                Completion(name, "attribute", name, "", span, make_union(s.type for s in options))
+                for name, options in fields.items()
+            )
+        elif context.receiver_type:
             choices += complete_members(index, context.receiver_type, span, cursor.prefix)
     else:
         choices = complete_names(cursor)

@@ -14,9 +14,10 @@ src/lclang/
     common/        identifiers, source locations, records, grammar version and markers
     ast/           immutable node families and visitor contracts
     types/         host declarations, signatures and frozen snapshots
-    analysis/      lexical scopes, binding selection and reference locations
+    analysis/      lexical scopes, expression types, diagnostics and editor queries
     engine/
       lexer/       tokens, string scanning and f-string scanning
+      operator_precedence.py  arithmetic ranks and associativity for parsing and printing
       parser/      Pratt core, displays, comprehensions and special forms
       printer/     precedence-aware canonical source rendering
       evaluator/   node-family evaluation handlers
@@ -62,6 +63,51 @@ Optional verbose diagnostics share one failure scope in `error/verbose_guard.py`
 The scope also supplies producer decorators through the standard-library
 `ContextDecorator`. Explicit display work uses the scope's `required` flag;
 the surrounding execution owns business exceptions and resource cleanup.
+
+## Name resolution across documents
+
+Start in `expression_analysis.resolve_expression_scope` for an expression
+or `expansion_index.index_expansion` for a configuration. Both visit the
+complete fragments of the editor's syntax tree. To debug a binding, follow
+its symbol ID, since the same spelling can name several declarations.
+
+`SymbolTable.derive_document` gives each occurrence of an imported file its
+own coordinates and diagnostics. The documents share a declaration list,
+visibility ranges, masks and references. A path expression needs the names
+available at that point in the file. `derive_target` keeps the declaration
+IDs but records those references separately, so a later override cannot
+change which file an earlier directive selected.
+
+## Tracing an expression type
+
+To add a container to expression analysis, follow the expression from its
+syntax to a call that uses the result. These files live in `lang/analysis/`.
+
+1. `type_inference.py` selects the container. `type_compatibility.py` builds
+   named types, generic applications and unions without issuing diagnostics.
+   The underlying `TypeDescriptor` lives in `lang/types/`.
+2. `container_inference.py` determines the item type. Comprehensions,
+   starred displays and incomplete editor expressions all use `infer_item`.
+3. `type_matching.py` decides which interfaces the container implements.
+   For example, an `AsyncIterator[int]` satisfies `AsyncIterable[int]`.
+   `generic_inference.py` uses the same projection to infer type arguments.
+4. `assignability.py` locates incompatible expressions. `call_checking.py`
+   reports the selected issue at that source range.
+
+## Docstring checks
+
+Write production docstrings in English using reStructuredText. Put each
+contract field on its own line. Indent the next line if the description
+continues. Use `:param name:` for arguments and `:ivar name:` for computed
+attributes such as dataclass fields declared with `field(init=False)`.
+Explain the result with `:returns:` and each intentional failure with
+`:raises ExceptionType:`. Different conditions can raise the same exception.
+
+`python -m scripts.check_project` checks for missing, empty and duplicate
+fields. It also flags parameter names that the signature rules out. For
+subclasses with inherited constructors, the checker leaves inherited names
+to review. Tests verify the behavior behind the text, including who closes
+a resource and what happens if a caller cancels a request.
 
 ## Test packages
 

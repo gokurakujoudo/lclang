@@ -1,4 +1,4 @@
-"""Find the source expressions responsible for an incompatible argument or field.
+"""Locate incompatible arguments, fields and individual container items in source.
 
 Defines ``check_assignment``, ``AssignmentContext`` and ``get_literal_value``.
 """
@@ -61,7 +61,7 @@ def check_assignment(
     :param actual: Static type of the expression.
     :param expected: Type required at this position.
     :param infer: Retrieve a nested expression's type.
-    :param declarations: Named types that may publish enum values.
+    :param declarations: Published class relationships and enum values.
     :param strict_enums: Reject even explicitly published string spellings when true.
     :returns: Precise issues, including warnings for permitted enum spellings.
     """
@@ -74,7 +74,7 @@ class AssignmentContext:
     """Share the same policy throughout nested checks.
 
     :param infer: Read cached expression types.
-    :param declarations: Named declarations for enum matching.
+    :param declarations: Published class relationships and enum values.
     :param strict_enums: Reject ordinary strings in enum positions.
     """
 
@@ -99,15 +99,15 @@ class AssignmentContext:
                 for t in options
                 if t.name != "tuple" or not t.args or t.args[-1].name == "Ellipsis"
             )
-            if any(accepts_type(actual, t) for t in options):
+            if any(accepts_type(actual, t, self.declarations) for t in options):
                 return ()
-        elif accepts_type(actual, expected):
+        elif accepts_type(actual, expected, self.declarations):
             if isinstance(value, (LclList, LclSet, LclTuple, LclDict)):
                 # Aggregate types cannot distinguish a bare tuple from the
                 # empty display. Check compatible displays at their own spans.
                 nested: list[tuple[CallIssue, ...]] = []
                 for t in options:
-                    if not accepts_type(actual, t):
+                    if not accepts_type(actual, t, self.declarations):
                         continue
                     issues = self.check_elements(value, t) if t.kind == "generic" else None
                     if not issues:

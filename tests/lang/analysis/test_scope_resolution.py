@@ -2,8 +2,9 @@
 
 import pytest
 
-from lclang.lang import parse_expression
-from lclang.lang.analysis.scope_resolution import index_expression
+from lclang.lang import parse_expression, parse_expression_tolerant
+from lclang.lang.analysis.expression_analysis import resolve_expression_scope
+from lclang.lang.analysis.scope_resolution import ScopeResolver
 from lclang.lang.analysis.symbols import Symbol, SymbolIndex
 from lclang.lang.ast import LclFunction, LclListComprehension, LclTry, LclWith
 from lclang.lang.engine.lexer.source_tokens import scan_source_tokens
@@ -12,12 +13,11 @@ from lclang.lang.types import TypeBinding, TypeDescriptor, TypeEnvironment
 
 def resolve(text: str, *names: str) -> SymbolIndex:
     """Index the input with optional host names and no runtime values."""
-    node = parse_expression(text)
     environment = TypeEnvironment()
     for name in names:
         environment.define_variable(name, TypeDescriptor("named", name="str"))
-    source = scan_source_tokens(text, origin=node.span.origin)
-    return index_expression(node, source=source, environment=environment.freeze())
+    scope, _ = resolve_expression_scope(parse_expression_tolerant(text), environment.freeze(), None)
+    return scope
 
 
 def visible(index: SymbolIndex, reference: int) -> dict[str, Symbol]:
@@ -150,14 +150,10 @@ def test_reference_identity_is_specific_to_the_tree_and_document_instance() -> N
             "name", TypeDescriptor("named", name="int"), description="Count", span=node.span
         )
     )
-    scope = index_expression(
-        node,
-        source=source,
-        environment=catalog.freeze(),
-        document_id=7,
-        parent_id=2,
-        introduction_span=node.span,
-    )
+    resolver = ScopeResolver(source, 7, catalog.freeze(), None, 2, node.span)
+    resolver.select_bindings({})
+    resolver.visit(node, {})
+    scope = resolver.freeze((node,))
     (symbol,) = scope.symbols
     assert scope.document.revision == "v1" and scope.document.parent_id == 2
     assert (
@@ -174,9 +170,7 @@ def test_reference_identity_is_specific_to_the_tree_and_document_instance() -> N
     assert (
         node == other and scope.get_reference(other) is None and scope.resolve_node(other) is None
     )
-    new = index_expression(
-        other, source=scan_source_tokens(text, origin=node.span.origin, revision="v2")
-    )
+    new, _ = resolve_expression_scope(parse_expression_tolerant(text, revision="v2"), None, None)
     assert new.document != scope.document and new.references[0].symbol_id is None
 
 

@@ -61,9 +61,10 @@ def test_documented_worker_drains_after_shutdown(shutdown: str) -> None:
         with (
             TemporaryDirectory() as directory,
             patch.dict(sys.modules, {"uvicorn_worker": module}),
-            patch.dict("os.environ", {"LOGGER_DIRECTORY": directory}),
+            pytest.MonkeyPatch.context() as environment,
             patch("signal.raise_signal", side_effect=replay),
         ):
+            environment.setenv("LOGGER_DIRECTORY", directory)
             worker = cast(type[Worker], execute_example(source, "logger.md")["LoggingWorker"])()
             worker.init_signals()
             if shutdown == "error":

@@ -8,22 +8,21 @@ from collections.abc import Mapping
 from datetime import date
 from types import MappingProxyType
 
-from lclang.error import LclError, LclUtilityError, UtilityErrorCode
+from lclang.error import LclUtilityError, UtilityErrorCode
 from lclang.error.calendar_exception import (
     CalendarLogicException,
     DateOperationOutOfScopeException,
-    wrap_calendar_failure,
+    wrap_calendar_operation,
 )
 from lclang.error.exception_base import LclValidationError
 from lclang.error.operation_guard import guard_async_failure, guard_constructor
 from lclang.utils.calendar.business_calendar import BDCalendar
 from lclang.utils.calendar.calendar_date_operation import (
     CALENDAR_ERRORS,
+    find_business_day,
     require_day_type,
-    safe_add_days,
     year_dates,
 )
-from lclang.utils.calendar.calendar_limit import MAX_BUSINESS_DAY_GAP_DAYS
 from lclang.utils.calendar.calendar_type import CalendarID, DayType
 
 
@@ -91,16 +90,11 @@ class YearBatchBDCalendar(BDCalendar):
         except CALENDAR_ERRORS:
             raise
         except Exception as error:
-            failure = wrap_calendar_failure(
+            failure = wrap_calendar_operation(
                 error,
-                CalendarLogicException(
-                    self.calendar_id,
-                    code=(
-                        error.code
-                        if isinstance(error, LclError)
-                        else UtilityErrorCode.E18_YEAR_GENERATOR_FAILURE
-                    ),
-                ),
+                self.calendar_id,
+                CalendarLogicException,
+                UtilityErrorCode.E18_YEAR_GENERATOR_FAILURE,
             )
             raise failure from failure.__cause__
         published: Mapping[date, DayType] = MappingProxyType(normalized)
@@ -124,12 +118,8 @@ class YearBatchBDCalendar(BDCalendar):
         :returns: Next business date.
         :raises DateOperationOutOfScopeException: If the search is exhausted.
         """
-        for offset in range(1, MAX_BUSINESS_DAY_GAP_DAYS + 1):
-            candidate = safe_add_days(d, offset)
-            if candidate is None:
-                break
-            if await self.get_day_type(candidate) is DayType.BusinessDay:
-                return candidate
+        if (result := await find_business_day(d, 1, self.get_day_type)) is not None:
+            return result
         raise DateOperationOutOfScopeException(d, self, code=UtilityErrorCode.E18_DATE_OUT_OF_SCOPE)
 
     @guard_async_failure(LclUtilityError, UtilityErrorCode.E18_CALENDAR_YEAR_BATCH_NATIVE_FAILURE)
@@ -140,10 +130,6 @@ class YearBatchBDCalendar(BDCalendar):
         :returns: Previous business date.
         :raises DateOperationOutOfScopeException: If the search is exhausted.
         """
-        for offset in range(1, MAX_BUSINESS_DAY_GAP_DAYS + 1):
-            candidate = safe_add_days(d, -offset)
-            if candidate is None:
-                break
-            if await self.get_day_type(candidate) is DayType.BusinessDay:
-                return candidate
+        if (result := await find_business_day(d, -1, self.get_day_type)) is not None:
+            return result
         raise DateOperationOutOfScopeException(d, self, code=UtilityErrorCode.E18_DATE_OUT_OF_SCOPE)

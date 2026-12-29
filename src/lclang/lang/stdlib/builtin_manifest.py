@@ -70,7 +70,6 @@ class StdlibEntry:
 
 
 @guard_constructor(LclValidationError, StandardLibraryErrorCode.E11_BUILTIN_MANIFEST_NATIVE_FAILURE)
-@guard_constructor(LclValidationError, StandardLibraryErrorCode.E11_BUILTIN_MANIFEST_NATIVE_FAILURE)
 @dataclass(frozen=True, slots=True, init=False)
 class StdlibManifest:
     """Describe one ordered root standard-library namespace.

@@ -109,9 +109,18 @@ a directory. Missing names become `lclang.<sink>.{pid}.log`. Templates support
 `{pid}` and `{process}`. Global level defaults to NOTSET. Warnings capture is
 opt-in. Verbose CLI execution lowers enabled output thresholds to DEBUG,
 without enabling disabled sinks or removing source filters.
-Disabled outputs retain their configured thresholds. Invalid fields include
-their complete logger path; CLI diagnostics also identify the defining source
-and position when available, or the owning configuration layer otherwise.
+Disabled outputs retain their configured thresholds. If a sink inherits DEBUG
+or a lower threshold from a template, verbose mode keeps that inheritance.
+It also keeps the configured timezone, traceback style and borrowed console
+stream. The CLI accepts the same rotation fields as `LoggerHandlerConfig`.
+
+For an invalid logger setting, read `LclValidationError.field_path` to find the
+field, for example `logger.file.audit.rotation.interval`. Replacing the whole
+namespace with a scalar gives the path `logger`. This attribute defaults to
+`None` for failures without a field. The CLI also reports the defining
+source and position when available, or the owning configuration layer.
+If evaluating a setting fails, the error identifies the leaf and retains its
+cause. Cancellation and iterator termination propagate unchanged.
 
 ## Public Python types
 
@@ -335,6 +344,14 @@ handlers retain stdlib semantics. Streams are borrowed and never closed.
 
 ## Permanent segments and shutdown
 
+Cancelling the task that waits for shutdown leaves cleanup running. The waiter
+observes the first cancellation after cleanup finishes, with any later failure
+in its cause chain. If cleanup itself raises `CancelledError`, the caller gets
+that original signal. The event loop receives no duplicate failure report.
+When both the scope body and shutdown fail, the report shows the body once.
+A failure in the separate join task keeps its own exception chain.
+Synchronous cleanup steps can refer back to the body with `(already shown)`.
+
 Each file is exclusively created at its permanent path, with UTC microseconds
 and a process-wide increasing sequence appended to its base name. The first
 line identifies that path. Rollover creates the next segment first, then ends
@@ -351,22 +368,31 @@ continue. Failed files recover into new segments without replaying possibly
 partial writes. Hardware failures may leave gaps. Forced process termination
 and permanently blocked I/O cannot guarantee delivery.
 
-`runtime.metrics` supplies immutable aggregate and per-sink snapshots with
-records_enqueued, records_written, writer_errors, rollover_count and paths.
-Aggregate `records_enqueued` counts records admitted to the process queue;
-aggregate `records_written` counts a record once if any sink successfully writes
-it. Sink counters count records selected for that sink and its successful writes.
-Metadata is excluded. Successful writes do not imply fsync durability.
+Read `runtime.metrics` once to compare counters from the same instant. Each
+snapshot is immutable. `records_enqueued` counts records the process accepted.
+`records_pending` includes both queued records and the one the writer is
+currently dispatching. `peak_pending` is the largest pending count since the
+scope opened. A completed drain leaves zero pending records, even when a sink
+failed or filtered every message.
 
-The public metrics do not expose queue depth. The difference between aggregate
-`records_enqueued` and `records_written` is not a backlog count: records can
-be filtered by every sink or fail to write, and a record can be in dispatch.
-Measure changes in the counters over time as admitted and successful output
-rates, while accounting for filtering and sink configuration. Monitor process
-memory and `writer_errors` as additional operational signals; these are not
-exact measurements of queued records either. If producers can outpace output,
-apply application-level rate or concurrency limits and plan for a potentially
-long drain at shutdown.
+Once all sinks have handled a record, `records_dispatched` increases by one.
+The same record contributes to exactly one of these totals.
+
+| Counter | Outcome |
+| --- | --- |
+| `records_written` | At least one sink wrote the record, even if another failed. |
+| `records_filtered` | No sink selected the record and no sink failed. |
+| `records_failed` | A sink failed and none wrote the record. |
+
+`writer_errors` counts failed operations, including flushes and closes. For
+example, if a file write succeeds and the console raises, both
+`records_written` and `writer_errors` increase. A successful write does not
+guarantee an `fsync`. File metadata and the shutdown sentinel never count as
+records. Per-sink snapshots track selections, writes, errors, segment changes
+(`rollover_count`) and file paths.
+
+The queue remains unbounded. If pending work keeps growing, limit producer
+concurrency or the logging rate and allow time for the writer to drain.
 
 ## Service entry points
 

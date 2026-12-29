@@ -43,24 +43,15 @@ def create_resolvers(
     root = ScopeResolver(
         get_source_tokens(graph.documents[0].syntax), 0, environment, standard_types, None, None
     )
-    resolvers = [root]
-    for document in graph.documents[1:]:
-        resolver = ScopeResolver(
+    return [root] + [
+        root.derive_document(
             get_source_tokens(document.syntax),
             document.document_id,
-            None,
-            None,
             document.parent_id,
             document.introduction_span,
         )
-        resolver.symbols = root.symbols
-        resolver.masked_names = root.masked_names
-        resolver.node_symbols = root.node_symbols
-        resolver.node_references = root.node_references
-        resolver.visibility = root.visibility
-        resolver.bindings = root.bindings
-        resolvers.append(resolver)
-    return resolvers
+        for document in graph.documents[1:]
+    ]
 
 
 def add_namespace(resolver: ScopeResolver, declaration: ConfigImport, name: str) -> Symbol:
